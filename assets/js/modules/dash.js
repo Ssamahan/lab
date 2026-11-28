@@ -51,6 +51,30 @@ function hero(){
    +'</div></section>';
 }
 
+/* A glanceable handover, calculated only from the current device's register.
+   A missing plan is not inferred from contract patterns. */
+function todayDesk(){
+  const iso=U.todayISO(),stats=S.sampleStats(),hasPlan=S.planCovers(iso);
+  const states=hasPlan?S.activeStaff().map(st=>S.shiftState(st,iso)):[];
+  const days=states.filter(st=>st.source==='plan'&&['day','daynight','worked'].includes(st.kind)).length;
+  const standby=states.filter(st=>st.source==='plan'&&st.kind==='secondcall').length;
+  const stocks=S.stockTrend(),low=stocks.filter(item=>item.low).length;
+  const tiles=[
+    {id:'staff',href:'#/roster',number:hasPlan?String(days):'—',unit:hasPlan?'on day duty':'no plan',title:'Working plan',detail:hasPlan?(standby?standby+' on second call · 2C':'No second call recorded'):'No stored working plan covers today',tone:hasPlan?'calm':'unknown',action:'Open working plan'},
+    {id:'referrals',href:'#/samples',number:String(stats.overdue),unit:'past target',title:'Referred samples',detail:stats.active+' active referral'+(stats.active===1?'':'s')+' on the register',tone:stats.overdue?'attention':'calm',action:'Review referrals'},
+    {id:'stock',href:'#/stock',number:stocks.length?String(low):'—',unit:stocks.length?'at reorder level':'no stock list',title:'Supplies',detail:stocks.length?'At or below recorded thresholds':'No consumable items recorded',tone:low?'attention':stocks.length?'calm':'unknown',action:'Open stock register'}
+  ];
+  return '<section class="today-desk" aria-labelledby="today-desk-title" data-today-desk>'
+   +'<div class="today-desk-head"><div><div class="today-desk-eyebrow"><span class="today-desk-mark" aria-hidden="true"></span> RULI LAB · DAILY HANDOVER</div>'
+   +'<h2 id="today-desk-title">Today, at a glance<span>.</span></h2><p>A clear starting point for the work on your register.</p></div>'
+   +'<div class="today-desk-date"><span>REGISTER DATE</span><b>'+U.esc(U.fmtDate(iso))+'</b><small>Based on this device’s records</small></div></div>'
+   +'<div class="today-desk-grid">'+tiles.map(t=>'<a class="today-desk-tile '+t.tone+'" data-desk="'+t.id+'" href="'+t.href+'">'
+     +'<div class="today-desk-tile-top"><span>'+U.esc(t.title)+'</span><span aria-hidden="true">↗</span></div>'
+     +'<div class="today-desk-metric"><strong>'+U.esc(t.number)+'</strong><span>'+U.esc(t.unit)+'</span></div>'
+     +'<div class="today-desk-detail">'+U.esc(t.detail)+'</div><div class="today-desk-link">'+U.esc(t.action)+' <span aria-hidden="true">→</span></div></a>').join('')+'</div>'
+   +'<div class="today-desk-foot">Counts are a snapshot, not a confirmation of attendance or stock. Open each register to verify.</div></section>';
+}
+
 function throughputCard(){
   const thr=S.monthlyThroughput(12);
   const reg=U.sum(thr,d=>d.registered), res=U.sum(thr,d=>d.resulted);
@@ -145,6 +169,7 @@ function kigaliHour(){ return +new Date().toLocaleString('en-GB',{hour:'2-digit'
 function dutyLabel(state,hour,isNight){
   if(state.kind==='leave') return {label:state.label,tone:'amber',rank:3};
   if(state.kind==='training') return {label:'In training',tone:'gold',rank:2};
+  if(state.kind==='secondcall') return {label:'Second call · at home',tone:'amber',rank:4};
   if(state.kind==='off') return {label:'At home',tone:'slate',rank:4};
   if(state.kind==='exited') return {label:'Exited',tone:'slate',rank:5};
   const night=state.kind==='night'||state.kind==='daynight';
@@ -305,7 +330,7 @@ M.render=function(root,params){
      columns, the worklist table takes the whole width because it is a table. */
   const cqi=LS.auth&&LS.auth.can('edit')&&S.cqiQuarterReminder?S.cqiQuarterReminder():null;
   const cqiBanner=cqi?'<div class="hint" role="status" style="margin-bottom:14px"><b>Quarter-end TB CQI review:</b> '+cqi.count+' recommendation'+(cqi.count===1?'':'s')+' not fully implemented. Quarter ends '+U.esc(U.fmtDate(cqi.end))+'. <a href="#/eqa?tab=cqi">Review implementation →</a></div>':'';
-  root.innerHTML=hero()+cqiBanner+kpiRow()
+  root.innerHTML=hero()+todayDesk()+cqiBanner+kpiRow()
    +'<div class="dash-flow" id="dashFlow">'
      +'<div class="dash-card" data-span="half">'+throughputCard()+'</div>'
      +'<div class="dash-card">'+dutyCard()+'</div>'
