@@ -1166,7 +1166,7 @@ SH.weeklySVG=function(data,opts){
   const labelW=560, gridX=pad+labelW;
   const colW=(W-pad*2-labelW)/Math.max(1,dates.length);
   const headH=48, dateH=36, rowH=92, dayH=80, nightH=80;
-  const top=446;
+  const top=446+(data.trainingConflicts&&data.overLimit&&data.overLimit.length?25:0);
   /* A recorded override is part of the record, so the signed sheet prints it. */
   const overrides=[]; // Overrides remain in the register and audit, not on the sheet.
   const orient=orientationLines(data.orientation||{}, alloc);
@@ -1181,7 +1181,8 @@ SH.weeklySVG=function(data,opts){
   g+=text(W/2,372,title,{size:42,weight:700,anchor:'middle',fill:'#12203C'});
   g+=rect(pad,398,W-pad*2,2,C.goldLine);
   g+=rect(pad,408,W-pad*2,6,C.goldLine);
-  if(data.trainingConflicts) g+=text(pad,435,'Training or UO conflicts omitted from this sheet — review the weekly roster and night cover.',{size:19,weight:700,fill:'#A93A47'});
+  if(data.trainingConflicts) g+=text(pad,435,'Roster conflicts omitted from this sheet — review the weekly roster and night cover.',{size:19,weight:700,fill:'#A93A47'});
+  if(data.overLimit&&data.overLimit.length) g+=text(pad,data.trainingConflicts?458:435,'More than five day staff: review 2C on '+data.overLimit.join(', ')+'.',{size:19,weight:700,fill:'#A93A47'});
 
   /* header: navy label block + two light rows of day then date, weekends in cream */
   g+=rect(pad,top,labelW,headH,C.band);
