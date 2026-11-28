@@ -267,37 +267,65 @@ function coverageReview(){
 /* Suggestions rotate through actual past 2C assignments and earlier suggestions.
    Only D is convertible: replacing DN would silently remove night cover, and UO
    is an unattended off day. No data are changed until reviewed. */
-function secondCallSuggestions(p){
- const key=monthKeyOf(),last={},plans=S.db().workingPlans||{};
- Object.keys(plans).sort().filter(m=>m<=key).forEach(m=>{
-  const q=plans[m]&&plans[m].primary;if(!q)return;
-  (q.dates||[]).forEach((date,i)=>{if(date.slice(0,7)!==m)return;
-   (q.staff||[]).forEach(st=>{if((st.codes||[])[i]==='2C' && date<key+'-01')last[String(st.name||'').trim().toLowerCase()]=date;});});
+function secondCallPerson(row){ return S.staffById(row.id)||S.staffByName(row.name)||row; }
+function secondCallKey(row){ const st=secondCallPerson(row);return st.id?'id:'+st.id:'name:'+String(st.name||'').trim().toLowerCase(); }
+function secondCallExcluded(row){ const st=secondCallPerson(row);return st.id==='s4'||/\baurelie\b/i.test(String(st.name||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')); }
+/* One current primary plan per date: prefer that calendar month's plan; if it
+   does not cover the date, use the latest earlier plan carrying it. This captures
+   cross-month spillovers without double-counting or resurrecting overridden days. */
+function secondCallHistory(before){
+ const plans=S.db().workingPlans||{},byDate={};
+ Object.keys(plans).sort().forEach(m=>{
+  const p=plans[m]&&plans[m].primary;if(!p)return;
+  (p.dates||[]).forEach((date,di)=>{
+   if(!date||date>=before||m>date.slice(0,7))return;
+   const prev=byDate[date],own=m===date.slice(0,7);
+   if(!prev||own||(!prev.own&&m>prev.month))byDate[date]={p,di,month:m,own};
+  });
  });
+ const events=[];Object.keys(byDate).sort().forEach(date=>{
+  const x=byDate[date],seen=new Set();
+  (x.p.staff||[]).forEach(row=>{
+   if((row.codes||[])[x.di]!=='2C')return;
+   const key=secondCallKey(row);if(seen.has(key))return;seen.add(key);
+   events.push({date,key,name:(secondCallPerson(row).name||row.name),excluded:secondCallExcluded(row)});
+  });
+ });
+ return events;
+}
+function secondCallSuggestions(p){
+ const key=monthKeyOf(),last={},end=U.addDays(key+'-01',32).slice(0,7)+'-01';
+ const history=secondCallHistory(end);let nextEvent=0;
  const results=[],cov=coverage(p);
- (p.dates||[]).forEach((date,di)=>{
+ (p.dates||[]).map((date,di)=>({date,di})).sort((a,b)=>a.date.localeCompare(b.date)).forEach(({date,di})=>{
+  while(nextEvent<history.length&&history[nextEvent].date<date){const e=history[nextEvent++];if(!last[e.key]||last[e.key]<e.date)last[e.key]=e.date;}
   if(date.slice(0,7)!==key)return;
   const existing=(p.staff||[]).filter(st=>(st.codes||[])[di]==='2C');
-  existing.forEach(st=>{last[String(st.name||'').trim().toLowerCase()]=date;});
-  if(cov[date].day<=5){if(existing.length)results.push({date,existing:existing.map(st=>st.name)});return;}
+  existing.forEach(st=>{last[secondCallKey(st)]=date;});
+  if(date<U.todayISO()||cov[date].day<=5){if(existing.length)results.push({date,existing:existing.map(st=>st.name)});return;}
   const candidates=(p.staff||[]).map((st,si)=>({st,si})).filter(({st})=>{
     if((st.codes||[])[di]!=='D'||S.leaveCodeFor(st.name,date))return false;
     const person=S.staffById(st.id)||S.staffByName(st.name);
-    if(!person||person.status!=='active')return false;
+    if(!person||person.status!=='active'||secondCallExcluded(st))return false;
     return !(S.db().trainings||[]).some(t=>!t.deleted&&!/^(cancelled|canceled|postponed)$/i.test(t.status||'')&&t.start&&date>=t.start&&date<=String(t.end||t.start)&&person&&(t.attendees||[]).includes(person.id));
   });
-  candidates.sort((a,b)=>String(last[String(a.st.name||'').trim().toLowerCase()]||'').localeCompare(String(last[String(b.st.name||'').trim().toLowerCase()]||''))||String(a.st.name).localeCompare(String(b.st.name)));
+  candidates.sort((a,b)=>String(last[secondCallKey(a.st)]||'').localeCompare(String(last[secondCallKey(b.st)]||''))||String(a.st.name).localeCompare(String(b.st.name)));
   if(!candidates.length){results.push({date,unavailable:true});return;}
-  const pick=candidates[0];last[String(pick.st.name||'').trim().toLowerCase()]=date;
+  const pick=candidates[0];last[secondCallKey(pick.st)]=date;
   results.push({date,si:pick.si,name:pick.st.name,count:cov[date].day});
  });
  return results;
 }
 function secondCallCard(){
- const p=plan();if(!p)return '';
- const items=secondCallSuggestions(p);
- return '<section class="card pad" data-second-call style="margin-bottom:14px"><h2>Second call · 2C</h2><p class="hint">At home but close to the hospital, available as backup; not counted as day staff. Suggestions appear on dates with more than five day staff, including the manager. A D shift is suggested; DN and unattended off (UO) are protected. The rotation uses recorded earlier 2C assignments and previews earlier suggestions. Review each suggestion before saving; you can choose another person in the shift editor. The plan is never changed automatically.</p>'
+ const p=plan();
+ const items=p?secondCallSuggestions(p):[],month=monthKeyOf(),end=U.addDays(month+'-01',32).slice(0,7)+'-01';
+ const history=secondCallHistory(end);
+ const active=S.activeStaff().filter(st=>!secondCallExcluded(st));
+ const rows=active.map(st=>{const turns=history.filter(e=>e.key===secondCallKey(st));return '<li>'+U.esc(st.name)+' · '+turns.length+' recorded'+(turns.length?' · '+turns.map(e=>U.esc(U.fmtDate(e.date))).join(', '):' · none in available plans')+'</li>';}).join('');
+ const excluded=history.filter(e=>e.excluded);
+ return '<section class="card pad" data-second-call style="margin-bottom:14px"><h2>Second call · 2C</h2><p class="hint">At home but close to the hospital, available as backup; not counted as day staff. Suggestions appear on dates with more than five day staff, including the manager. A D shift is suggested; DN and unattended off (UO) are protected. Everyone including the manager is eligible except Aurelie. The rotation gives priority to the eligible person whose last recorded or earlier proposed 2C is oldest; people with none on file come first. Review each suggestion before saving; you can choose another person in the shift editor. The plan is never changed automatically.</p>'
  +(items.length?'<ul>'+items.map(x=>'<li>'+U.esc(U.fmtDate(x.date))+' · '+(x.existing?'2C assigned: '+x.existing.map(U.esc).join(', '):x.unavailable?'No eligible D shift to suggest':U.esc(x.name)+' suggested · '+x.count+' day staff → '+(x.count-1)+' on site <button class="btn xs" data-second-call-review="'+x.si+'" data-date="'+x.date+'">Review 2C</button>')+'</li>').join('')+'</ul>':'<p class="small">No eligible dates or recorded second calls in this month.</p>')
+ +'<details data-second-call-history><summary>2C history and rotation · show staff and dates</summary><ul>'+rows+'</ul>'+(excluded.length?'<p class="hint">Existing excluded assignments retained for review: '+excluded.map(e=>U.esc(e.name)+' · '+U.esc(U.fmtDate(e.date))).join(', ')+'</p>':'')+'<p class="hint">Recorded 2C in current primary plans through this month, including future planned 2C. Suggestions are not saved history until confirmed; unconfirmed past suggestions are not projected. Overlapping dates use the calendar-month plan where present, otherwise the latest earlier covering plan.</p></details>'
  +'<p class="hint">Suggestions cover this calendar month only; dates carried into the next plan are reviewed there. History is limited to plans available on this device. Holidays, leave and training should be verified.</p></section>';
 }
 async function reviewSecondCall(si,date){
@@ -320,7 +348,7 @@ function gridView(){
   if(!p) return '<div class="card pad">'+UI.empty({art:'calendar',title:'No working plan for '+U.monthLabel(mk),
     body:'This month has never been generated or imported, and the console will not invent one — the plan in force is register data. Create a draft from staff patterns and approved leave, or add shifts cell by cell.',
     action:'<div class="row gap-sm" style="justify-content:center;flex-wrap:wrap"><button class="btn primary" data-empty-generate>'+UI.ic('sparkles',15)+' Generate draft</button><button class="btn" data-empty-blank>'+UI.ic('square-pen',15)+' Start a blank month</button></div>'
-      +(S.planMonths().filter(k=>k!==mk).length?'<div class="row wrap gap-sm" style="justify-content:center;margin-top:14px"><span class="xs faint">Stored plans:</span>'+S.planMonths().filter(k=>k!==mk).map(k=>'<button class="btn xs" data-open-month="'+k+'">'+U.ic('calendar-days',12)+U.esc(U.monthLabel(k))+'</button>').join('')+'</div>':'')})+'</div>';
+      +(S.planMonths().filter(k=>k!==mk).length?'<div class="row wrap gap-sm" style="justify-content:center;margin-top:14px"><span class="xs faint">Stored plans:</span>'+S.planMonths().filter(k=>k!==mk).map(k=>'<button class="btn xs" data-open-month="'+k+'">'+U.ic('calendar-days',12)+U.esc(U.monthLabel(k))+'</button>').join('')+'</div>':'')})+'</div>'+secondCallCard();
   const cov=coverage(p), rq=req();
   const head='<thead><tr><th class="staff-cell" style="z-index:4">Staff / day</th>'+p.dates.map(iso=>{
     const dow=U.dow(iso), today=iso===U.todayISO(), hol=displayHoliday(iso);
@@ -1489,12 +1517,13 @@ function shiftPicker(si,di){
            extended. If the plan cannot be read, this is the fallback that still
            leaves a complete block on the sheet. */
         if(code==='2C'){
+          if(secondCallExcluded(s)){error.textContent='Aurelie is excluded from second call. No shift was changed.';return;}
           const date=p.dates[di],before=cur,month=mk;
-          if(S.leaveCodeFor(s.name,date)||['AL','ML','PL','SL','CL','AA','WD','TR','BE'].includes(before)){error.textContent='Leave, training or before-employment entries cannot be replaced with 2C here.';return;}
+          if(S.leaveCodeFor(s.name,date)||S.trainingFor(s.name,date)||['AL','ML','PL','SL','CL','AA','WD','TR','BE'].includes(before)){error.textContent='Leave, training or before-employment entries cannot be replaced with 2C here.';return;}
           const others=(p.staff||[]).filter((row,i)=>i!==si&&(row.codes||[])[di]==='2C').map(row=>row.name);
           const ok=await UI.confirm({title:'Set second call?',body:'<p>'+U.esc(s.name)+' · '+U.esc(U.fmtDate(date))+' · '+U.esc(before||'blank')+' → 2C</p><p>At home near the hospital, not day cover. This is a manual override; review staffing, night shifts and service allocations.</p>'+(others.length?'<p>Already marked 2C on this date: '+others.map(U.esc).join(', ')+'. This will add another second call, not replace them.</p>':''),confirm:'Set 2C'});
           if(!ok)return;const now=plan();
-          if(mk!==month||!now||now.dates[di]!==date||!now.staff[si]||now.staff[si].name!==s.name||now.staff[si].codes[di]!==before||S.leaveCodeFor(s.name,date)){error.textContent='The plan or leave changed; reopen the shift and review again.';return;}
+          if(mk!==month||!now||now.dates[di]!==date||!now.staff[si]||now.staff[si].name!==s.name||now.staff[si].codes[di]!==before||S.leaveCodeFor(s.name,date)||S.trainingFor(s.name,date)){error.textContent='The plan or leave changed; reopen the shift and review again.';return;}
           assign(si,di,'2C');UI.closeTop();UI.toast('Second call saved · review coverage',{type:'ok'});return;
         }
         if(code==='AL'){ fillRun(si,di,'AL',15); UI.closeTop(); UI.toast('Annual leave · 15 days filled from '+U.fmtDate(p.dates[di]),{type:'ok'}); return; }
