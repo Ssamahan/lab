@@ -23,13 +23,24 @@ const trainingDays=t=>{
 };
 const countsForFifo=t=>!isInHouse(t) && trainingDays(t)>=3;
 const MIN_COUNTING_DAYS=3;
+/* Attendance is a recorded decision, not inferred from a scheduled date. Legacy
+   records without a status retain their historic interpretation after their end. */
+const trainingStatus=t=>String((t&&t.status)||'').trim().toLowerCase();
+const completedTraining=t=>!!(t&&t.start&&(!trainingStatus(t)||trainingStatus(t)==='completed')&&String(t.end||t.start)<=U.todayISO());
+const cancelledTraining=t=>/^(cancelled|canceled|postponed)$/.test(trainingStatus(t));
+const statusLabel=t=>{
+ const status=trainingStatus(t);
+ if(status==='completed'&&String(t.end||t.start)>U.todayISO())return 'Completed — future date; review status';
+ if(!status)return completedTraining(t)?'Historical (status not recorded)':'Scheduled (status not recorded)';
+ return status.charAt(0).toUpperCase()+status.slice(1);
+};
 /* The last session that served a turn — the one the waiting time is measured from. */
 const lastNameTraining=id=>{
-  const list=S.db().trainings.filter(t=>(t.attendees||[]).includes(id) && countsForFifo(t) && String(t.end||t.start)<=U.todayISO());
+  const list=S.db().trainings.filter(t=>(t.attendees||[]).includes(id) && countsForFifo(t) && completedTraining(t));
   return list.sort((a,b)=>String(b.end||b.start).localeCompare(String(a.end||a.start)))[0]||null;
 };
 /* Everything a person has attended, counting or not — the history is complete. */
-const allTrainingOf=id=>S.db().trainings.filter(t=>(t.attendees||[]).includes(id))
+const allTrainingOf=id=>S.db().trainings.filter(t=>(t.attendees||[]).includes(id) && completedTraining(t))
   .sort((a,b)=>String(b.start).localeCompare(String(a.start)));
 /* Waiting time is measured from the last training. A staff member who has never
    been trained waits from their first day of employment — the day is treated as
@@ -59,12 +70,12 @@ function scope(){
 function kpis(){
   const db=S.db(); const active=S.activeStaff();
   const year=U.fyLabel().slice(0,4);
-  const ytd=db.trainings.filter(t=>String(t.start).startsWith(year));
-  const certified=db.trainings.filter(certGiven).length;
+  const ytd=db.trainings.filter(t=>completedTraining(t)&&String(t.start).startsWith(year));
+  const certified=db.trainings.filter(t=>completedTraining(t)&&certGiven(t)).length;
   const waiting=active.map(s=>waitingDays(s));
   return '<div class="grid-12 stagger" style="margin-bottom:16px">'
    +'<div class="c3">'+UI.stat({label:'Trainings this FY',value:ytd.length,icon:'graduation-cap',formatted:'0',delta:12,note:U.sum(ytd,t=>(t.attendees||[]).length)+' attendances',spark:C.spark([3,5,4,7,6,8,7,9,8,10],{color:'var(--gold)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Staff trained',value:U.uniq(db.trainings.flatMap(t=>t.attendees||[])).length,icon:'users',formatted:'0',note:'Across '+db.trainings.length+' sessions',spark:C.spark([2,3,3,4,5,5,6,6,6,6],{color:'var(--pos)'})})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Staff trained',value:U.uniq(db.trainings.filter(completedTraining).flatMap(t=>t.attendees||[])).length,icon:'users',formatted:'0',note:'Across completed sessions',spark:C.spark([2,3,3,4,5,5,6,6,6,6],{color:'var(--pos)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Certified',value:certified,icon:'award',formatted:'0',note:'Sessions that issued certificates',spark:C.spark([1,2,4,5,7,9,10,12,13,14],{color:'var(--gold)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'FIFO wait (max)',value:Math.min(Math.max.apply(null,waiting),999),unit:'days',icon:'hourglass',formatted:'0',note:'Longest since last training',spark:C.spark(waiting.slice(0,10),{color:'var(--amber)'})})+'</div></div>';
 }
@@ -73,7 +84,7 @@ function kpis(){
    queue until the session is over — which is why the manager, booked for a session
    on Monday, is last on the list rather than somewhere in the middle of it. */
 const bookedFor=id=>S.db().trainings
-  .filter(t=>(t.attendees||[]).includes(id) && countsForFifo(t) && String(t.start)>U.todayISO())
+  .filter(t=>(t.attendees||[]).includes(id) && countsForFifo(t) && !cancelledTraining(t) && !completedTraining(t) && String(t.end||t.start)>=U.todayISO())
   .sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0]||null;
 /* Two people who went to the same session are level on days served, so the earlier
    history separates them: the number of days each of them had waited to reach that
@@ -81,7 +92,7 @@ const bookedFor=id=>S.db().trainings
    last time, so the next turn is owed to them. */
 function previousGap(s, last){
   if(!last) return null;
-  const before=S.db().trainings.filter(t=>(t.attendees||[]).includes(s.id) && countsForFifo(t)
+  const before=S.db().trainings.filter(t=>(t.attendees||[]).includes(s.id) && countsForFifo(t) && completedTraining(t)
     && String(t.start)<String(last.start))
     .sort((a,b)=>String(b.start).localeCompare(String(a.start)))[0];
   const from=before?(before.end||before.start):(s.joinDate||null);
@@ -140,7 +151,7 @@ function fifoView(){
    +'<div class="c5"><div class="col" style="gap:14px">'
      +UI.card({title:'Training by year',sub:'Sessions recorded, year by year',icon:'chart-bar',tools:'<a class="more" href="#/training?tab=history" style="color:var(--gold)">History '+UI.ic('arrow-right',12)+'</a>',body:'<div id="trYears"></div>'})
      +UI.card({title:'Upcoming & planned',sub:'Scheduled competency activity',icon:'calendar-days',body:(function(){
-        const up=S.db().trainings.filter(t=>t.start>=U.todayISO()).sort((a,b)=>String(a.start).localeCompare(String(b.start))).slice(0,4);
+        const up=S.db().trainings.filter(t=>t.start>=U.todayISO()&&!cancelledTraining(t)).sort((a,b)=>String(a.start).localeCompare(String(b.start))).slice(0,4);
         return up.length?up.map(t=>'<div class="list-row"><div class="lr-main"><div class="lr-title">'+U.esc(t.title)+'</div><div class="lr-sub">'+U.fmtDate(t.start)+' · '+U.esc(t.organizer||'—')+'</div></div><span class="pill gold">'+U.daysBetween(U.todayISO(),t.start)+'d</span></div>').join(''):'<p class="xs faint">No sessions scheduled. Use “Schedule training” to plan the next competency block.</p>';
       })()})
    +'</div></div></div>';
@@ -158,7 +169,7 @@ function registryView(){
   return '<div class="grid-12"><div class="c12"><div class="card table-card"><div class="toolbar"><div class="searchbox">'+UI.ic('search',15)+'<input class="input" id="trSearch" value="'+U.esc(q)+'" placeholder="Search training, organizer, attendee…"></div><span class="grow"></span><button class="btn sm" data-export>'+UI.ic('download',13)+'Export register</button><button class="btn primary sm" data-schedule>'+UI.ic('plus',13)+'Schedule training</button></div>'
    +'<div class="dt-scroll"><table class="dt"><thead><tr><th>Training</th><th>Organizer</th><th class="hide-sm">Location</th><th>Dates</th><th>Attendees</th><th>Certificate</th><th></th></tr></thead><tbody>'
    +list.map(t=>{ const names=(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).filter(Boolean);
-      return '<tr data-tr="'+t.id+'"><td><div class="primary-cell"><b>'+U.esc(t.title)+'</b><small>'+U.esc(t.status||'completed')+(t.audienceLabel?' · aimed at the '+U.esc(t.audienceLabel.toLowerCase()):'')+(t.fromLeave?' · from leave record':'')+'</small></div></td>'
+      return '<tr data-tr="'+t.id+'"><td><div class="primary-cell"><b>'+U.esc(t.title)+'</b><small>'+U.esc(statusLabel(t))+(t.audienceLabel?' · aimed at the '+U.esc(t.audienceLabel.toLowerCase()):'')+(t.fromLeave?' · from leave record':'')+'</small></div></td>'
       +'<td class="small">'+U.esc(t.organizer||'—')+'</td><td class="small hide-sm truncate" style="max-width:130px">'+U.esc(t.location||'—')+(t.facilityName?'<br><span class="faint">'+U.esc(t.facilityName)+'</span>':'')+'</td>'
       +'<td class="num">'+U.fmtDateShort(t.start)+(t.end&&t.end!==t.start?' – '+U.fmtDateShort(t.end):'')+'</td>'
       +'<td><div class="avatar-stack">'+names.slice(0,3).map(n=>U.avatar(n,'sm')).join('')+(names.length>3?'<span class="avatar sm" style="background:var(--surface-3);color:var(--text-muted)">+'+(names.length-3)+'</span>':'')+'</div></td>'
@@ -172,7 +183,7 @@ function historyView(){
   /* Every recorded session, newest first, grouped by calendar year — 2011, 2012,
      2019, 2022 and everything since. Nothing is truncated and no period is
      skipped: a year with one record is shown with its one record. */
-  const list=scope().slice().sort((a,b)=>String(b.start).localeCompare(String(a.start)));
+  const list=scope().filter(completedTraining).slice().sort((a,b)=>String(b.start).localeCompare(String(a.start)));
   const byYear=U.groupBy(list,t=>String(t.start).slice(0,4));
   const years=Object.keys(byYear).sort().reverse();
   return '<div class="grid-12">'
@@ -210,7 +221,7 @@ function trainingDrawer(id){
   const t=S.db().trainings.find(x=>x.id===id); if(!t) return;
   const names=(t.attendees||[]).map(a=>S.staffById(a)).filter(Boolean);
   UI.drawer({title:t.title,eyebrow:'Training record',sub:(t.organizer||'Internal')+' · '+U.fmtDate(t.start),body:
-    '<div class="row wrap" style="gap:6px;margin-bottom:14px">'+certPill(t)+(isInHouse(t)?'<span class="pill amber">in-house · does not count for FIFO</span>':'')+'<span class="pill slate">'+(t.end&&t.end!==t.start?U.daysBetween(t.start,t.end)+1+' days':'1 day')+'</span><span class="pill gold">'+U.esc(t.location||'—')+'</span></div>'
+    '<div class="row wrap" style="gap:6px;margin-bottom:14px"><span class="pill slate">'+U.esc(statusLabel(t))+'</span>'+certPill(t)+(isInHouse(t)?'<span class="pill amber">in-house · does not count for FIFO</span>':'')+'<span class="pill slate">'+(t.end&&t.end!==t.start?U.daysBetween(t.start,t.end)+1+' days':'1 day')+'</span><span class="pill gold">'+U.esc(t.location||'—')+'</span></div>'
     +(t.facilityName?'<div class="card pad" style="margin-bottom:14px"><div class="eyebrow">Host facility</div><div class="small strong">'+U.esc(t.facilityName)+'</div><div class="xs faint">'+U.esc(t.facilityType||'Facility')+' · '+U.esc(t.location||'Location not recorded')+'</div><a class="btn sm" style="margin-top:8px" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent(t.facilityName+' '+(t.location||'')+' Rwanda')+'">Find on Google Maps ↗</a><div class="hint">Confirm the correct result in Google Maps; the name has not been verified automatically.</div></div>':'')
     +'<div class="hint" style="margin-bottom:10px">Funding partner: '+U.esc(t.fundingPartner||'Not recorded')+'</div>'
     +'<div class="card pad" style="background:var(--surface-inset);margin-bottom:14px;padding:12px"><div class="row between"><div><div class="small strong">Certificates issued?</div><div class="xs faint">Not every session provides one — record it here rather than assuming.</div></div>'
@@ -254,10 +265,11 @@ function scheduleModal(id, opts){
      or whatever was used last time, or add the organiser that is missing. */
   const organisers=S.trainingOrganizers();
   const orgNow=t?(t.organizer||''):(organisers[0]||'');
+  const currentStatus=t?(trainingStatus(t)|| (completedTraining(t)?'completed':'scheduled')):(history?'completed':'scheduled');
   UI.modal({title:t?'Edit training record':(history?'Record a training already attended':'Schedule training'),width:'min(680px,100%)',
     sub:t?'Correct anything that was entered wrongly — the FIFO queue recalculates from these dates.'
       :history?'For a training that has already taken place — including years back. It joins the history at its real date.'
-      :'Adds to the registry and advances the FIFO queue.',
+      :'Schedules a session; completion must be confirmed after it takes place.',
     body:'<div class="form-grid"><div class="field span2"><label>Title</label><input class="input" id="trTitle" value="'+U.esc(t?t.title:'')+'" placeholder="e.g. GeneXpert module maintenance"></div>'
      +'<div class="field"><label>Organizer</label><select class="select" id="trOrg">'
        +organisers.map(o=>'<option value="'+U.esc(o)+'"'+(orgNow===o?' selected':'')+'>'+U.esc(o)+'</option>').join('')
@@ -269,6 +281,7 @@ function scheduleModal(id, opts){
        +'<div class="xs faint" style="margin-top:4px">Held at Ruli DH or online here? Then it does not serve a turn in the queue.</div></div>'
      +'<div class="field"><label for="trFacilityType">Host facility type</label><select class="select" id="trFacilityType">'+[['','Not recorded'],['Hotel','Hotel'],['Hospital','Hospital'],['Health centre','Health centre'],['District office','District office'],['Sector office','Sector office'],['Meeting room','Meeting room'],['Other','Other']].map(([v,l])=>'<option value="'+U.esc(v)+'"'+((t&&t.facilityType||'')===v?' selected':'')+'>'+U.esc(l)+'</option>').join('')+'</select></div>'
      +'<div class="field"><label for="trFacilityName">Host facility name</label><input class="input" id="trFacilityName" value="'+U.esc(t&&t.facilityName||'')+'" placeholder="e.g. hotel or hospital name"><div class="hint">Optional. Search Google Maps to check the name and location; it opens in a new tab.</div><button type="button" class="btn sm" data-find-facility style="margin-top:6px">Search Google Maps ↗</button></div>'
+     +'<div class="field span2"><label for="trStatus">Status</label><select class="select" id="trStatus">'+[['scheduled','Scheduled'],['completed','Completed'],['cancelled','Cancelled'],['postponed','Postponed']].concat(currentStatus&&!['scheduled','completed','cancelled','postponed'].includes(currentStatus)?[[currentStatus,'Existing: '+currentStatus]]:[]).map(([v,l])=>'<option value="'+v+'"'+(currentStatus===v?' selected':'')+'>'+l+'</option>').join('')+'</select><div class="hint">A scheduled session is not completed automatically. Mark it completed after attendance is confirmed.'+(t&&currentStatus==='completed'&&String(t.end||t.start)>U.todayISO()?' This record is marked completed with a future end date; please review it.':'')+'</div></div>'
      +'<div class="field"><label>Start</label><input class="input mono" type="date" id="trStart" value="'+(t?t.start:(history?'':U.addDays(U.todayISO(),7)))+'"></div>'
      +'<div class="field"><label>End</label><input class="input mono" type="date" id="trEnd" value="'+(t?t.end||t.start:(history?'':U.addDays(U.todayISO(),9)))+'"></div>'
      +'<div class="field"><label>Days · calculated</label><input class="input mono" id="trDays" readonly value="'+(t?trainingDays(t):'')+'"><div class="xs faint" style="margin-top:4px">A turn is only served by 3 days or more.</div></div>'
@@ -281,7 +294,7 @@ function scheduleModal(id, opts){
      +'<div class="field span2"><label class="row gap-sm" style="cursor:pointer"><input type="checkbox" id="trCert" style="accent-color:#C9A84C"'+(t&&certGiven(t)?' checked':'')+'><span class="small">This session issues certificates</span></label>'
      +'<div class="hint" style="margin-top:4px">Leave unticked for internal briefings — attendees show as <b>not certified</b>. Sessions held at Ruli DH never advance the FIFO queue.</div></div></div>',
     foot:'<button class="btn" data-close>Cancel</button>'+(t?'<button class="btn danger" data-del>'+UI.ic('trash-2',15)+'Delete</button>':'')+'<button class="btn primary" data-save>'+UI.ic('calendar-check',15)+(t?'Save changes':'Add to registry')+'</button>',
-    onMount:(el,close)=>{
+    onMount:(el)=>{
       const orgSel=el.querySelector('#trOrg'), orgNew=el.querySelector('#trOrgNew');
       el.querySelector('[data-find-facility]').onclick=()=>{ const name=el.querySelector('#trFacilityName').value.trim(); if(!name) return UI.toast('Enter a facility name first',{type:'warn'}); const loc=el.querySelector('#trLoc').value.trim(); window.open('https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(name+' '+loc+' Rwanda'),'_blank','noopener,noreferrer'); };
       orgSel.onchange=()=>{ orgNew.style.display=orgSel.value==='__new'?'':'none'; if(orgSel.value==='__new') orgNew.focus(); };
@@ -307,6 +320,9 @@ function scheduleModal(id, opts){
         const title=el.querySelector('#trTitle').value.trim();
         if(!title) return UI.toast('Give the training a title',{type:'warn'});
         if(!el.querySelector('#trStart').value) return UI.toast('Give the training a start date',{type:'warn'});
+        const start=el.querySelector('#trStart').value,end=el.querySelector('#trEnd').value||start,status=el.querySelector('#trStatus').value;
+        if(end<start) return UI.toast('The end date cannot be before the start date',{type:'warn'});
+        if(status==='completed'&&end>U.todayISO()) return UI.toast('A future training cannot be marked completed yet',{type:'warn'});
         const attendees=U.$$('[data-att]:checked',el).map(x=>x.value);
         const cert=el.querySelector('#trCert').checked;
         const organiser=orgSel.value==='__new'?(orgNew.value||'').trim():orgSel.value;
@@ -316,18 +332,18 @@ function scheduleModal(id, opts){
         const rec={title,organizer:organiser,location:el.querySelector('#trLoc').value,
           fundingPartner:el.querySelector('#trFunder').value.trim(),
           facilityType:el.querySelector('#trFacilityType').value,facilityName:el.querySelector('#trFacilityName').value.trim(),
-          start:el.querySelector('#trStart').value,end:el.querySelector('#trEnd').value,
+          start,end,
           description:el.querySelector('#trDesc').value,attendees,
           audience:audKey,audienceLabel:audKey?audLabel:'',
-          certificate:cert?'Certificate issued':'',certificateGiven:cert,status:'completed',completionDate:el.querySelector('#trEnd').value};
+          certificate:cert?'Certificate issued':'',certificateGiven:cert,status,completionDate:status==='completed'?((t&&t.completionDate)||end):null};
         if(t){
           S.commit(d=>{ const x=d.trainings.find(y=>y.id===t.id); if(x) Object.assign(x,rec); },
             {action:'training.edit',entity:'trainings',entityId:t.id,detail:title+' · '+attendees.length+' attendees'});
-          close(); UI.toast('Training record updated',{type:'ok'}); LS.shell.refresh(); return;
+          UI.closeTop(); UI.toast('Training record updated',{type:'ok'}); LS.shell.refresh(); return;
         }
         const created=Object.assign({id:U.uid('tr'),note:''},rec);
         S.commit(d=>{ d.trainings.unshift(created); },{action:'training.create',entity:'trainings',entityId:created.id,detail:title+' · '+attendees.length+' attendees'});
-        close(); UI.toast('Training added to the registry',{type:'ok'}); LS.shell.refresh();
+        UI.closeTop(); UI.toast(status==='scheduled'?'Training scheduled — not yet completed':'Training added to the registry',{type:'ok'}); LS.shell.refresh();
       };
       const del=el.querySelector('[data-del]');
       if(del) del.onclick=async()=>{
@@ -337,7 +353,7 @@ function scheduleModal(id, opts){
         if(!ok) return;
         S.commit(d=>{ d.trainings=(d.trainings||[]).filter(y=>y.id!==t.id); },
           {action:'training.delete',entity:'trainings',entityId:t.id,detail:t.title+' · '+U.fmtDate(t.start)});
-        close(); UI.toast('Training record deleted',{type:'warn'}); LS.shell.refresh();
+        UI.closeTop(); UI.toast('Training record deleted',{type:'warn'}); LS.shell.refresh();
       };
     }});
 }

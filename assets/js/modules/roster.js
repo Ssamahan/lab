@@ -202,17 +202,19 @@ function header(){
   const p=plan();
   const st=planState(p);
   const label=U.monthLabel(mk||U.monthKey());
-  return '<div class="page-head"><div><h1>Working plan</h1><div class="sub">A true calendar for the bench: staff × days, weekend shading, today marker, live coverage and a fairness ledger that survives scrutiny.</div>'
+  return '<div class="page-head"><div><h1>Working plan</h1><div class="sub">Staff shifts and coverage</div>'
    +'<div class="row wrap gap-sm" style="margin-top:8px"><span class="pill '+st.tone+'">'+UI.ic(st.official?'lock':'file-text',11)+U.esc(st.label)+'</span>'
-   +(p&&p.meta&&p.meta.label?'<span class="xs faint">'+U.esc(p.meta.label)+'</span>':'<span class="xs faint">Stored plans are never auto-generated — a month without a plan stays empty until someone creates one.</span>')+'</div></div>'
+   +'</div></div>'
    +'<div class="actions">'
      +'<div class="seg" style="margin-right:4px"><button data-nav="-1" aria-label="Previous month">'+UI.ic('chevron-left',14)+'</button><button data-nav="0" style="font-family:var(--font-mono);font-size:11px;min-width:92px">'+U.esc(label)+'</button><button data-nav="1" aria-label="Next month">'+UI.ic('chevron-right',14)+'</button></div>'
+     +'<details class="roster-more"><summary class="btn">More actions</summary><div class="roster-more-actions">'
      +(p?'<button class="btn" data-revision>Revision details</button>':'')
      +(p&&!(p.meta&&p.meta.official)?'<button class="btn" data-publish>'+UI.ic('badge-check',15)+' Publish plan</button>':'')
      +'<button class="btn" data-leavefill>'+UI.ic('calendar-check',15)+' Fill the leaves</button>'
      +'<button class="btn" data-generate>'+UI.ic('sparkles',15)+' Generate draft</button>'
      +'<button class="btn" data-patterns>'+UI.ic('layers',15)+' Patterns</button>'
      +'<button class="btn" data-print>'+UI.ic('printer',15)+' Print roster</button>'
+     +'</div></details>'
      +'<button class="btn primary" data-sheet>'+UI.ic('file-down',15)+' Export sheet</button>'
    +'</div></div>'
    +'<div class="filters" style="margin-bottom:12px">'+[['sheet','Official sheet'],['grid','Shift grid'],['week','Weekly roster'],['services','Lab services'],['fairness','Fairness'],['swaps','Swap requests']].map(([k,l])=>'<button class="filter-tab '+(view===k?'on':'')+'" data-view="'+k+'">'+l+'</button>').join('')+'</div>';
@@ -360,7 +362,7 @@ function gridView(){
       +'<span class="cn"><b class="'+(shortD?'crit':'ok')+'">'+c.day+'</b><i>/</i><b class="'+(shortN?'crit':'ok')+'">'+c.night+'</b></span>'
       +'</div>';
   };
-  return legend()
+  return '<details class="roster-legend"><summary>Shift key</summary>'+legend()+'</details>'
    +'<div class="card table-card plan-fit"><div class="dt-scroll"><table class="cal">'+head+'<tbody>'+body+'</tbody>'+footer+'</table></div>'
    +'<div class="card-foot"><span>'+(p.meta&&p.meta.official?'Official published plan — edits are audited':p.meta&&p.meta.transcribed?'Transcribed record of the paper plan — not published':p.meta&&p.meta.generated?'Draft generated from staff patterns':'Edited plan')+' · '+p.dates.length+' days'
      +(p.meta&&p.meta.carriedFrom?' · takes over from '+U.fmtDateShort(p.meta.carriedFrom)+' (previous month)':'')
@@ -1333,7 +1335,13 @@ function paint(){ sheetSVG=null;
   const head=rootEl.querySelector('#roHead');
   if(head) head.innerHTML=header();
   const host=rootEl.querySelector('#roBody'); if(!host) return;
-  host.innerHTML=holidayReview()+coverageReview()+secondCallCard()+trainingImpactCard()+(view==='sheet'?sheetView():view==='grid'?gridView():view==='week'?weekView():view==='services'?servicesView():view==='fairness'?fairnessView():swapsView());
+  const content=(view==='sheet'?sheetView():view==='grid'?gridView():view==='week'?weekView():view==='services'?servicesView():view==='fairness'?fairnessView():swapsView());
+  const training=trainingImpactCard();
+  host.innerHTML=content+'<div class="roster-insights" data-roster-insights>'+
+    (training?'<details><summary>Training conflicts · review</summary>'+training+'</details>':'')+
+    '<details><summary>Day coverage and comparison</summary>'+coverageReview()+'</details>'+
+    '<details><summary>Second call · 2C</summary>'+secondCallCard()+'</details>'+
+    '<details><summary>Public holidays</summary>'+holidayReview()+'</details></div>';
   U.$$('[data-view]',rootEl).forEach(b=>b.classList.toggle('on',b.dataset.view===view));
   wireBody();
 }
