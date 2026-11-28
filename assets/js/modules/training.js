@@ -25,13 +25,14 @@ const countsForFifo=t=>!isInHouse(t) && trainingDays(t)>=3;
 const MIN_COUNTING_DAYS=3;
 /* Attendance is a recorded decision, not inferred from a scheduled date. Legacy
    records without a status retain their historic interpretation after their end. */
-const trainingStatus=t=>String((t&&t.status)||'').trim().toLowerCase();
+const trainingStatus=t=>S.trainingEffectiveStatus(t);
 const completedTraining=t=>!!(t&&t.start&&(!trainingStatus(t)||trainingStatus(t)==='completed')&&String(t.end||t.start)<=U.todayISO());
 const cancelledTraining=t=>/^(cancelled|canceled|postponed)$/.test(trainingStatus(t));
 const statusLabel=t=>{
  const status=trainingStatus(t);
  if(status==='completed'&&String(t.end||t.start)>U.todayISO())return 'Completed — future date; review status';
  if(!status)return completedTraining(t)?'Historical (status not recorded)':'Scheduled (status not recorded)';
+ if(status==='completed'&&/^(scheduled|planned)$/i.test(String(t.status||'')))return 'Completed automatically · verify attendance';
  return status.charAt(0).toUpperCase()+status.slice(1);
 };
 /* The last session that served a turn — the one the waiting time is measured from. */
@@ -84,7 +85,7 @@ function kpis(){
    queue until the session is over — which is why the manager, booked for a session
    on Monday, is last on the list rather than somewhere in the middle of it. */
 const bookedFor=id=>S.db().trainings
-  .filter(t=>(t.attendees||[]).includes(id) && countsForFifo(t) && !cancelledTraining(t) && !completedTraining(t) && String(t.end||t.start)>=U.todayISO())
+  .filter(t=>(t.attendees||[]).includes(id) && !cancelledTraining(t) && !completedTraining(t) && String(t.end||t.start)>=U.todayISO())
   .sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0]||null;
 /* Two people who went to the same session are level on days served, so the earlier
    history separates them: the number of days each of them had waited to reach that
@@ -120,7 +121,7 @@ function fifoData(){
       const key=x=>{
         const i=baseline.indexOf(x.s.id);
         const newer=x.last&&String(x.last.end||x.last.start)>anchor?String(x.last.end||x.last.start):null;
-        if(x.booked)return '2|'+String(x.booked.start)+'|'+String(i<0?999:i).padStart(3,'0');
+        if(x.booked&&countsForFifo(x.booked))return '2|'+String(x.booked.start)+'|'+String(i<0?999:i).padStart(3,'0');
         if(newer)return '1|'+newer+'|'+String(i<0?999:i).padStart(3,'0');
         if(i<0)return '1|'+(x.s.joinDate&&x.s.joinDate>anchor?x.s.joinDate:anchor)+'|'+String(x.s.name);
         return '0|'+String(i).padStart(3,'0');
@@ -134,7 +135,7 @@ function fifoView(){
   const nextName=all.length?all[0].s.name:'';
   return '<div class="grid-12"><div class="c7">'+UI.card({title:'FIFO training queue',sub:'Manager-confirmed rotation · new staff follow the most recently served queue members',icon:'git-branch',
       tools:'<button class="btn sm" data-flow-download>'+UI.ic('download',13)+'Download flow</button> <button class="btn sm primary" data-schedule>'+UI.ic('plus',13)+'Schedule training</button>',
-      body:'<div class="xs faint" style="margin:0 0 8px">The confirmed queue starts with Patrick, Bernadette and Claudine. New staff join behind those already in the rotation. Later qualifying completed trainings move attendees to the back; booked attendees are shown at the back until their training. A turn is an external training of at least three days.</div>'
+      body:'<div class="xs faint" style="margin:0 0 8px">The confirmed queue starts with Patrick, Bernadette and Claudine. New staff join behind those already in the rotation. Later qualifying completed trainings move attendees to the back; qualifying bookings are shown at the back; shorter or in-house bookings are shown without changing queue order. A turn is an external training of at least three days.</div>'
         +'<div class="fifo-flow">'+all.map((x,i)=>{ const pct=Math.min(100,x.days/365*100);
         const isNext=i===0;
         return '<div class="list-row'+(isNext?' fifo-next':'')+'">'
@@ -147,7 +148,7 @@ function fifoView(){
         +(x.why?'<div class="xs" style="color:var(--warn);margin-top:2px">last: '+U.esc(x.why)+'</div>':'')+'</div>'
         +'<div style="width:96px"><div class="meter '+(x.days>365?'rose':x.days>240?'amber':'teal')+'"><i style="width:'+Math.min(100,pct)+'%"></i></div><div class="xs faint" style="margin-top:3px">'+(x.last?'returned '+U.fmtDate(x.last.end||x.last.start):(x.s.joinDate?'since '+U.fmtDate(x.s.joinDate):'never'))+'</div></div>'
         +'<span class="mono xs" style="width:56px;text-align:right;color:'+(x.days>365?'var(--crit)':'var(--text-muted)')+'">'+(x.days>=999?'—':x.days+'d')+'</span></div>'; }).join('')+'</div>',
-      foot:'<span>Confirmed starting order as at 11 November 2026 · later qualifying turns update it · bookings appear last</span><span class="mono">'+(nextName?'next: '+U.esc(nextName):all.length+' staff')+'</span>'})+'</div>'
+      foot:'<span>Confirmed starting order as at 11 November 2026 · later qualifying turns update it · qualifying bookings appear last</span><span class="mono">'+(nextName?'next: '+U.esc(nextName):all.length+' staff')+'</span>'})+'</div>'
    +'<div class="c5"><div class="col" style="gap:14px">'
      +UI.card({title:'Training by year',sub:'Sessions recorded, year by year',icon:'chart-bar',tools:'<a class="more" href="#/training?tab=history" style="color:var(--gold)">History '+UI.ic('arrow-right',12)+'</a>',body:'<div id="trYears"></div>'})
      +UI.card({title:'Upcoming & planned',sub:'Scheduled competency activity',icon:'calendar-days',body:(function(){
@@ -265,11 +266,11 @@ function scheduleModal(id, opts){
      or whatever was used last time, or add the organiser that is missing. */
   const organisers=S.trainingOrganizers();
   const orgNow=t?(t.organizer||''):(organisers[0]||'');
-  const currentStatus=t?(trainingStatus(t)|| (completedTraining(t)?'completed':'scheduled')):(history?'completed':'scheduled');
+  const currentStatus=t?(String(t.status||'').trim().toLowerCase()|| (completedTraining(t)?'completed':'scheduled')):(history?'completed':'scheduled');
   UI.modal({title:t?'Edit training record':(history?'Record a training already attended':'Schedule training'),width:'min(680px,100%)',
     sub:t?'Correct anything that was entered wrongly — the FIFO queue recalculates from these dates.'
       :history?'For a training that has already taken place — including years back. It joins the history at its real date.'
-      :'Schedules a session; completion must be confirmed after it takes place.',
+      :'Schedules a session; it completes automatically after the end date unless held.',
     body:'<div class="form-grid"><div class="field span2"><label>Title</label><input class="input" id="trTitle" value="'+U.esc(t?t.title:'')+'" placeholder="e.g. GeneXpert module maintenance"></div>'
      +'<div class="field"><label>Organizer</label><select class="select" id="trOrg">'
        +organisers.map(o=>'<option value="'+U.esc(o)+'"'+(orgNow===o?' selected':'')+'>'+U.esc(o)+'</option>').join('')
@@ -281,7 +282,8 @@ function scheduleModal(id, opts){
        +'<div class="xs faint" style="margin-top:4px">Held at Ruli DH or online here? Then it does not serve a turn in the queue.</div></div>'
      +'<div class="field"><label for="trFacilityType">Host facility type</label><select class="select" id="trFacilityType">'+[['','Not recorded'],['Hotel','Hotel'],['Hospital','Hospital'],['Health centre','Health centre'],['District office','District office'],['Sector office','Sector office'],['Meeting room','Meeting room'],['Other','Other']].map(([v,l])=>'<option value="'+U.esc(v)+'"'+((t&&t.facilityType||'')===v?' selected':'')+'>'+U.esc(l)+'</option>').join('')+'</select></div>'
      +'<div class="field"><label for="trFacilityName">Host facility name</label><input class="input" id="trFacilityName" value="'+U.esc(t&&t.facilityName||'')+'" placeholder="e.g. hotel or hospital name"><div class="hint">Optional. Search Google Maps to check the name and location; it opens in a new tab.</div><button type="button" class="btn sm" data-find-facility style="margin-top:6px">Search Google Maps ↗</button></div>'
-     +'<div class="field span2"><label for="trStatus">Status</label><select class="select" id="trStatus">'+[['scheduled','Scheduled'],['completed','Completed'],['cancelled','Cancelled'],['postponed','Postponed']].concat(currentStatus&&!['scheduled','completed','cancelled','postponed'].includes(currentStatus)?[[currentStatus,'Existing: '+currentStatus]]:[]).map(([v,l])=>'<option value="'+v+'"'+(currentStatus===v?' selected':'')+'>'+l+'</option>').join('')+'</select><div class="hint">A scheduled session is not completed automatically. Mark it completed after attendance is confirmed.'+(t&&currentStatus==='completed'&&String(t.end||t.start)>U.todayISO()?' This record is marked completed with a future end date; please review it.':'')+'</div></div>'
+     +'<div class="field span2"><label for="trStatus">Status</label><select class="select" id="trStatus">'+[['scheduled','Scheduled'],['completed','Completed'],['cancelled','Cancelled'],['postponed','Postponed']].concat(currentStatus&&!['scheduled','completed','cancelled','postponed'].includes(currentStatus)?[[currentStatus,'Existing: '+currentStatus]]:[]).map(([v,l])=>'<option value="'+v+'"'+(currentStatus===v?' selected':'')+'>'+l+'</option>').join('')+'</select><div class="hint">Scheduled sessions become completed automatically after the end date unless held below. Verify attendance.'+(t&&currentStatus==='completed'&&String(t.end||t.start)>U.todayISO()?' This record is marked completed with a future end date; please review it.':'')+'</div></div>'
+     +'<div class="field span2"><label class="row gap-sm"><input type="checkbox" id="trHold"'+(t&&t.holdScheduled?' checked':'')+'> Keep scheduled after end date (manual override)</label></div>'
      +'<div class="field"><label>Start</label><input class="input mono" type="date" id="trStart" value="'+(t?t.start:(history?'':U.addDays(U.todayISO(),7)))+'"></div>'
      +'<div class="field"><label>End</label><input class="input mono" type="date" id="trEnd" value="'+(t?t.end||t.start:(history?'':U.addDays(U.todayISO(),9)))+'"></div>'
      +'<div class="field"><label>Days · calculated</label><input class="input mono" id="trDays" readonly value="'+(t?trainingDays(t):'')+'"><div class="xs faint" style="margin-top:4px">A turn is only served by 3 days or more.</div></div>'
@@ -335,7 +337,7 @@ function scheduleModal(id, opts){
           start,end,
           description:el.querySelector('#trDesc').value,attendees,
           audience:audKey,audienceLabel:audKey?audLabel:'',
-          certificate:cert?'Certificate issued':'',certificateGiven:cert,status,completionDate:status==='completed'?((t&&t.completionDate)||end):null};
+          certificate:cert?'Certificate issued':'',certificateGiven:cert,status,holdScheduled:status==='scheduled'&&el.querySelector('#trHold').checked,completionDate:status==='completed'?((t&&t.completionDate)||end):null};
         if(t){
           S.commit(d=>{ const x=d.trainings.find(y=>y.id===t.id); if(x) Object.assign(x,rec); },
             {action:'training.edit',entity:'trainings',entityId:t.id,detail:title+' · '+attendees.length+' attendees'});

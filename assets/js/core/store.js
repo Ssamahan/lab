@@ -3672,6 +3672,18 @@ S.planCovers=function(iso){
   return !!(p&&(p.dates||[]).indexOf(iso)>=0&&(p.staff||[]).length);
 };
 
+/* Status is derived from dates without modifying offline records. A manager can
+   explicitly hold a scheduled session or cancel/postpone it. */
+S.trainingEffectiveStatus=function(t,today){
+  const raw=String((t&&t.status)||'').trim().toLowerCase(),end=String((t&&(t.end||t.start))||'');
+  if((raw==='scheduled'||raw==='planned')&&!t.holdScheduled&&end&&end<(today||U.todayISO()))return 'completed';
+  return raw;
+};
+S.trainingFor=function(who,iso){
+  const st=typeof who==='string'?(S.staffById(who)||S.staffByName(who)):who;
+  if(!st)return null;
+  return (S.db().trainings||[]).find(t=>t&&!t.deleted&&!/^(cancelled|canceled|postponed)$/.test(S.trainingEffectiveStatus(t))&&t.start&&iso>=t.start&&iso<=String(t.end||t.start)&&(t.attendees||[]).includes(st.id))||null;
+};
 /* One vocabulary for "where is this person today" — used by dashboard, roster, staff. */
 S.shiftState=function(who, iso){
   iso=iso||U.todayISO();
@@ -3685,6 +3697,8 @@ S.shiftState=function(who, iso){
   const lv=S.leaves().find(l=>l.staffId===staff.id && !/declin|reject/i.test(l.status||'') && iso>=l.from && iso<=l.to);
   if(lv) return {code:lv.type||'AL',kind:'leave',label:S.leaveTypeLabel(lv.type)+(lv.status==='Pending'?' (pending)':''),
     tone:lv.status==='Pending'?'amber':'blue',source:'leave',requestId:lv.id};
+  const training=S.trainingFor(staff,iso);
+  if(training) return {code:'TR',kind:'training',label:'Training · '+(training.title||'scheduled session'),tone:'gold',source:'training',trainingId:training.id};
   const code=S.codeFor(staff,iso);
   if(code){
     if(code==='2C') return {code,kind:'secondcall',label:'Second call · at home near hospital',tone:'amber',source:'plan'};
@@ -3779,11 +3793,13 @@ S.unitSetNight=function(start,date,name){
 S.nightCover=function(iso){
   const start=S.weekStart(iso);
   const manual=S.unitNight(start,iso);
-  if(manual) return {name:manual, source:'manual', code:'N'};
+  if(manual){if(S.trainingFor(manual,iso)) return {name:'',source:'training-conflict',conflictName:manual,code:''};return {name:manual, source:'manual', code:'N'};}
   const p=S.planForMonth(String(iso).slice(0,7));
   if(p&&(p.dates||[]).indexOf(iso)>=0){
     const di=p.dates.indexOf(iso);
-    const row=(p.staff||[]).find(st=>{ const c=(st.codes||[])[di]; return c==='N'||c==='DN'; });
+    const nightRows=(p.staff||[]).filter(st=>{ const c=(st.codes||[])[di]; return c==='N'||c==='DN'; });
+    const row=nightRows.find(st=>!S.trainingFor(st.name,iso));
+    if(!row&&nightRows.length) return {name:'',source:'training-conflict',conflictName:nightRows[0].name,code:''};
     if(row) return {name:row.name, source:'plan', code:(row.codes||[])[di], staff:row.id?S.staffById(row.id):S.staffByName(row.name)||null};
     return {name:'', source:'plan', code:''};
   }

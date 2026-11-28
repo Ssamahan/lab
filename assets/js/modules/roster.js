@@ -65,7 +65,7 @@ function coverage(p){
       if(!key||seen.has(key)) return; seen.add(key);
       const c=(s.codes||[])[di];
       /* Approved leave is overlaid on the grid, even if the stored shift remains. */
-      if(S.leaveCodeFor(name,iso)) return;
+      if(S.leaveCodeFor(name,iso)||S.trainingFor(name,iso)) return;
       if(c==='D'||c==='DN'||c==='UO') day++;
       if(c==='N'||c==='DN') night++;
     });
@@ -514,7 +514,7 @@ function weekView(){
   /* the weekend and a public holiday are one duty for the whole unit, so an empty
      bench there is not an empty slot — it is the rule */
   const unstaffed=dates.filter(iso=>!weekendish(iso))
-    .reduce((a,iso)=>a+svcs.filter(sv=>!cellStaff(iso,sv.name)).length,0);
+    .reduce((a,iso)=>a+svcs.filter(sv=>!cellStaff(iso,sv.name)||S.trainingFor(cellStaff(iso,sv.name),iso)).length,0);
   const conflicts=[], breaches=[];
   /* A Saturday, a Sunday and a public holiday carry one duty, not seven benches.
      Whoever the plan puts on the day works the unit whole, so a bench allocation
@@ -524,7 +524,7 @@ function weekView(){
     const n=cellStaff(iso,sv.name); if(!n) return;
     if(weekendish(iso)){ weekendCells.push({iso,svc:sv.name,staff:n}); return; }
     const st=statusOf(iso,n);
-    if(st && (st.kind==='off'||st.kind==='secondcall'||st.kind==='leave'||st.kind==='exited')) conflicts.push({iso,svc:sv.name,staff:n,state:st});
+    if(st && (st.kind==='off'||st.kind==='secondcall'||st.kind==='training'||st.kind==='leave'||st.kind==='exited')) conflicts.push({iso,svc:sv.name,staff:n,state:st});
     /* a hard block, or the reserve on a busy plan, without a recorded override
        is a rule breach — not a preference */
     const ctx=ctxOf(iso), ov=!!((overrides[iso]||{})[sv.name]);
@@ -546,7 +546,7 @@ function weekView(){
   const body=svcs.map((sv,serviceIndex)=>'<tr><td class="staff-cell"><div class="nm">'+U.esc(sv.name)+'</div><div class="rl mono">'+U.esc(sv.code)+' · min '+sv.min+'</div></td>'
     +dates.map(iso=>{
       const name=cellStaff(iso,sv.name); const st=name?statusOf(iso,name):null;
-      const danger=st&&(st.kind==='off'||st.kind==='secondcall'||st.kind==='leave'||st.kind==='exited');
+      const danger=st&&(st.kind==='off'||st.kind==='secondcall'||st.kind==='training'||st.kind==='leave'||st.kind==='exited');
       /* The shift code belongs on the working plan, not repeated in every service
          cell. Here a name is all the roster needs; a conflict is shown by colour. */
       const ov=(overrides[iso]||{})[sv.name];
@@ -573,11 +573,12 @@ function weekView(){
                 return covers>1?'<span class="xs mono" style="display:block;font-size:8.5px;color:var(--text-faint)">'+covers+' benches</span>':''; })()
         +(()=>{ const o=(orientMap[iso]||{})[name];
                 return o?'<span class="pill blue" style="font-size:8.5px;padding:1px 5px;margin-top:2px">W'+o.week+'</span>':''; })()
+        +(st&&st.kind==='training'?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">Training conflict · not available</span>':'')
         +(breach?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">rule</span>':'')
         +'</td>';
     }).join('')+'</tr>').join('');
   const load={};
-  dates.forEach(iso=>svcs.forEach(sv=>{ const n=cellStaff(iso,sv.name); if(n) load[n]=(load[n]||0)+1; }));
+  dates.forEach(iso=>svcs.forEach(sv=>{ const n=cellStaff(iso,sv.name); if(n&&!S.trainingFor(n,iso)) load[n]=(load[n]||0)+1; }));
   const maxLoad=Math.max.apply(null,Object.values(load).concat([1]));
   return '<div class="row between wrap gap-sm" style="margin-bottom:10px">'
     +'<div class="seg"><button data-wknav="-1" aria-label="Previous week">'+UI.ic('chevron-left',14)+'</button><button data-wknav="0" style="font-family:var(--font-mono);font-size:11px;min-width:150px">'+U.esc(weekNavLabel(start))+'</button><button data-wknav="1" aria-label="Next week">'+UI.ic('chevron-right',14)+'</button></div>'
@@ -602,7 +603,7 @@ function weekView(){
           :n.source==='plan'?'<span class="pill teal" style="font-size:8.5px;padding:1px 5px;margin-top:2px">plan</span>'
           :n.source==='pattern'?'<span class="pill slate" style="font-size:8.5px;padding:1px 5px;margin-top:2px">pattern</span>':'';
         return '<td class="day '+(U.dow(iso)>=5?'wkend':'')+'" data-night="'+iso+'" style="cursor:pointer"'+(nm?' data-tip="'+U.esc(nm+' · '+(n.source==='plan'?'from the working plan':'set '+n.source))+'"':'')+'>'
-          +(nm?'<span class="small pn-wrap" style="display:block;line-height:1.3">'+U.nameHTML(String(nm),{cls:'weekly-name'})+'</span>':'<span class="xs faint">—</span>')+tag+'</td>'; }).join('')
+          +(nm?'<span class="small pn-wrap" style="display:block;line-height:1.3">'+U.nameHTML(String(nm),{cls:'weekly-name'})+'</span>':n.source==='training-conflict'?'<span class="pill rose">Training conflict · review night</span>':'<span class="xs faint">—</span>')+tag+'</td>'; }).join('')
     +'</tr></tfoot></table></div>'
     +'<div class="card-foot"><span>Click any weekday cell to allocate a staff member · '+svcs.length+' services · plan read: '+U.esc(planMonthLabel(dates))+'</span><span class="mono">'+dates.length+' days</span></div></div></div>'
     +'<div class="c3"><div class="col" style="gap:14px">'
@@ -838,6 +839,7 @@ function servicePicker(iso,svc){
     onMount:(el,close)=>{
       el.querySelector('[data-save]').onclick=async()=>{
         const name=el.querySelector('#alStaff').value;
+        if(name&&S.trainingFor(name,iso)) return UI.toast('This person is scheduled for training on this date and cannot be allocated to a bench.',{type:'warn'});
         const why=el.querySelector('#alWhy').value.trim();
         const who=name?S.staffByName(name):null;
         const mustOverride=!!(who&&whyBlocked(who));
@@ -1017,6 +1019,7 @@ function nightModal(iso){
     onMount:(el,close)=>{
       el.querySelector('[data-nt-save]').onclick=()=>{
         const name=el.querySelector('#ntPick').value;
+        if(name&&S.trainingFor(name,iso)) return UI.toast('This person is scheduled for training on this date. Choose different night cover.',{type:'warn'});
         S.commit(d=>{ d.unitRosters=d.unitRosters||{}; if(!d.unitRosters[start]) d.unitRosters[start]={weekStart:start,assignments:{}};
           const w=d.unitRosters[start]; w.night=w.night||{}; if(name) w.night[iso]=name; else delete w.night[iso]; },
           {action:'roster.night',entity:'unitRosters',entityId:start,detail:'Night '+U.fmtDate(iso)+' → '+(name||'unassigned')});
@@ -1597,12 +1600,14 @@ async function exportWeek(fmt,svg,filename,data){
   }catch(e){ UI.toast('Export failed · '+(e&&e.message||e),{type:'err',duration:7000}); }
 }
 function weekData(){
-  const start=weekStart(), dates=S.weekDates(start), alloc=allocationOf(start), night={}, day={}, weekend={}, displayHolidays={};
+  const start=weekStart(), dates=S.weekDates(start), rawAlloc=allocationOf(start), alloc={}, night={}, day={}, weekend={}, displayHolidays={};
+  let trainingConflicts=0;
+  dates.forEach(iso=>{alloc[iso]={};Object.entries(rawAlloc[iso]||{}).forEach(([svc,name])=>{if(!S.trainingFor(name,iso))alloc[iso][svc]=name;else trainingConflicts++;});if(S.nightCover(iso).source==='training-conflict')trainingConflicts++;});
   dates.forEach(iso=>{const h=displayHoliday(iso);if(h) displayHolidays[iso]=h.name;});
   dates.forEach(iso=>{ const n=S.nightCover(iso).name; if(n) night[iso]=n; });
   dates.forEach(iso=>{ const d=dayDutyOf(iso); if(d.length) day[iso]=d; if(weekendish(iso)) weekend[iso]=weekendLabel(iso); });
   const wRec=(S.db().unitRosters||{})[start]||{};
-  return {weekStart:start,dates,services:rosterServices(),alloc,night,dayDuty:day,weekend,displayHolidays,temperature:temperatureWeek(dates,alloc),
+  return {weekStart:start,dates,services:rosterServices(),alloc,night,dayDuty:day,weekend,displayHolidays,trainingConflicts,temperature:temperatureWeek(dates,alloc),
     overrides:wRec.overrides||{},orientation:wRec.orientation||{},planLabel:planMonthLabel(dates)};
 }
 /* Kept as the one call the sheet builders use; the plan does the deciding. */

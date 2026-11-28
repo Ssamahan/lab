@@ -1185,6 +1185,7 @@ SH.weeklySVG=function(data,opts){
   g+=text(W/2,372,title,{size:42,weight:700,anchor:'middle',fill:'#12203C'});
   g+=rect(pad,398,W-pad*2,2,C.goldLine);
   g+=rect(pad,408,W-pad*2,6,C.goldLine);
+  if(data.trainingConflicts) g+=text(pad,435,'Training conflicts omitted from this sheet — review the weekly roster and night cover.',{size:19,weight:700,fill:'#A93A47'});
 
   /* header: navy label block + two light rows of day then date, weekends in cream */
   g+=rect(pad,top,labelW,headH,C.band);
