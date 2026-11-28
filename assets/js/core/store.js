@@ -3710,7 +3710,7 @@ S.shiftState=function(who, iso){
     if(code==='BE') return {code,kind:'off',label:'Before employment',tone:'slate',source:'plan'};
     if(code==='MS') return {code,kind:'training',label:'Mentorship — outbreaks surveillance and HIV service delivery',tone:'gold',source:'plan'};
     if(code==='OFF'||code==='W') return {code,kind:'off',label:'At home',tone:'slate',source:'plan'};
-    if(code==='UO') return {code,kind:'worked',label:'Worked a day due as rest (unattended off)',tone:'gold',source:'plan'};
+    if(code==='UO') return {code,kind:'off',label:'Unattended off',tone:'slate',source:'plan'};
     if(code==='RBW') return {code,kind:'off',label:'Rest before work',tone:'slate',source:'plan'};
 
   }
@@ -3793,7 +3793,7 @@ S.unitSetNight=function(start,date,name){
 S.nightCover=function(iso){
   const start=S.weekStart(iso);
   const manual=S.unitNight(start,iso);
-  if(manual){if(S.trainingFor(manual,iso)) return {name:'',source:'training-conflict',conflictName:manual,code:''};return {name:manual, source:'manual', code:'N'};}
+  if(manual){if(S.codeFor(S.staffByName(manual),iso)==='UO') return {name:'',source:'uo-conflict',conflictName:manual,code:''};if(S.trainingFor(manual,iso)) return {name:'',source:'training-conflict',conflictName:manual,code:''};return {name:manual, source:'manual', code:'N'};}
   const p=S.planForMonth(String(iso).slice(0,7));
   if(p&&(p.dates||[]).indexOf(iso)>=0){
     const di=p.dates.indexOf(iso);
