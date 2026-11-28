@@ -279,8 +279,7 @@ function secondCallSuggestions(p){
   if(date.slice(0,7)!==key)return;
   const existing=(p.staff||[]).filter(st=>(st.codes||[])[di]==='2C');
   existing.forEach(st=>{last[String(st.name||'').trim().toLowerCase()]=date;});
-  if(existing.length){results.push({date,existing:existing.map(st=>st.name)});return;}
-  if(isRest(date)||cov[date].day<=5)return;
+  if(cov[date].day<=5){if(existing.length)results.push({date,existing:existing.map(st=>st.name)});return;}
   const candidates=(p.staff||[]).map((st,si)=>({st,si})).filter(({st})=>{
     if((st.codes||[])[di]!=='D'||S.leaveCodeFor(st.name,date))return false;
     const person=S.staffById(st.id)||S.staffByName(st.name);
@@ -297,7 +296,7 @@ function secondCallSuggestions(p){
 function secondCallCard(){
  const p=plan();if(!p)return '';
  const items=secondCallSuggestions(p);
- return '<section class="card pad" data-second-call style="margin-bottom:14px"><h2>Second call · 2C</h2><p class="hint">At home but close to the hospital, available as backup; not counted as day staff. Suggestions appear on ordinary weekdays with more than five day staff, including the manager. A D shift is suggested; DN and unattended off (UO) are protected. The rotation uses recorded earlier 2C assignments and previews earlier suggestions. Review each suggestion before saving; you can choose another person in the shift editor. The plan is never changed automatically.</p>'
+ return '<section class="card pad" data-second-call style="margin-bottom:14px"><h2>Second call · 2C</h2><p class="hint">At home but close to the hospital, available as backup; not counted as day staff. Suggestions appear on dates with more than five day staff, including the manager. A D shift is suggested; DN and unattended off (UO) are protected. The rotation uses recorded earlier 2C assignments and previews earlier suggestions. Review each suggestion before saving; you can choose another person in the shift editor. The plan is never changed automatically.</p>'
  +(items.length?'<ul>'+items.map(x=>'<li>'+U.esc(U.fmtDate(x.date))+' · '+(x.existing?'2C assigned: '+x.existing.map(U.esc).join(', '):x.unavailable?'No eligible D shift to suggest':U.esc(x.name)+' suggested · '+x.count+' day staff → '+(x.count-1)+' on site <button class="btn xs" data-second-call-review="'+x.si+'" data-date="'+x.date+'">Review 2C</button>')+'</li>').join('')+'</ul>':'<p class="small">No eligible dates or recorded second calls in this month.</p>')
  +'<p class="hint">Suggestions cover this calendar month only; dates carried into the next plan are reviewed there. History is limited to plans available on this device. Holidays, leave and training should be verified.</p></section>';
 }
@@ -510,6 +509,7 @@ function weekView(){
   const uo=(iso,name)=>S.codeFor(S.staffByName(name),iso)==='UO';
   /* the weekend and a public holiday are one duty for the whole unit, so an empty
      bench there is not an empty slot — it is the rule */
+  const excess=dates.filter(iso=>dutyContext(iso).duty.length>5);
   const unstaffed=dates.filter(iso=>!weekendish(iso))
     .reduce((a,iso)=>a+svcs.filter(sv=>!cellStaff(iso,sv.name)||S.trainingFor(cellStaff(iso,sv.name),iso)||uo(iso,cellStaff(iso,sv.name))).length,0);
   const conflicts=[], breaches=[];
@@ -529,10 +529,11 @@ function weekView(){
     let g=gate(ctx.rules[n],sv.name,{alone:ctx.alone,override:ov});
     if(g.ok&&!ov){
       const r=ctx.rules[n];
-      if(r&&r.reserve&&!reserveAllowed(r,ctx.planCount))
-        g={ok:false,why:r.name+' is reserve cover — the plan carries '+ctx.planCount+' staff (limit '+r.reserveMax+')'};
+      if(r&&r.reserve&&!reserveAllowed(r,reserveCount(r,ctx)))
+        g={ok:false,why:r.name+' is reserve cover — '+reserveCount(r,ctx)+' other/core staff on duty (limit '+r.reserveMax+'); manager helps at lunch'};
     }
     if(!g.ok) breaches.push({iso,svc:sv.name,staff:n,why:g.why});
+    if(sv.name==='Parasitology'&&ctx.planCount>3&&cellStaff(iso,'TB/Molecular')&&cellStaff(iso,'TB/Molecular')!==n) breaches.push({iso,svc:sv.name,staff:n,why:'Parasitology and TB should be covered by one person when more than three staff are on day duty'});
     if(sv.name==='Parasitology'&&ctx.planCount>2&&cellStaff(iso,'Reception')===n) breaches.push({iso,svc:sv.name,staff:n,why:'Reception and Parasitology must be separate when more than two staff are on duty'});
   }));
   const head='<thead><tr><th class="staff-cell" style="z-index:4">Service</th>'+dates.map(iso=>{
@@ -559,12 +560,13 @@ function weekView(){
       let g=name?gate(ctx.rules[name],sv.name,{alone:ctx.alone,override:!!ov}):{ok:true};
       if(g.ok&&name&&!ov){
         const r=ctx.rules[name];
-        if(r&&r.reserve&&!reserveAllowed(r,ctx.planCount))
-          g={ok:false,why:r.name+' is reserve cover — the plan carries '+ctx.planCount+' staff (limit '+r.reserveMax+')'};
+        if(r&&r.reserve&&!reserveAllowed(r,reserveCount(r,ctx)))
+          g={ok:false,why:r.name+' is reserve cover — '+reserveCount(r,ctx)+' other/core staff on duty (limit '+r.reserveMax+'); manager helps at lunch'};
       }
       const pairBreach=!!name&&ctx.planCount>2&&((sv.name==='Parasitology'&&cellStaff(iso,'Reception')===name)||(sv.name==='Reception'&&cellStaff(iso,'Parasitology')===name));
-      const breach=!!name&&(!g.ok||pairBreach);
-      const tip=danger?st.label+' — not on duty that day':pairBreach?'Reception and Parasitology must be separate when more than two staff are on duty':breach?g.why:'';
+      const tbMismatch=!!name&&ctx.planCount>3&&['Parasitology','TB/Molecular'].includes(sv.name)&&cellStaff(iso,'Parasitology')&&cellStaff(iso,'TB/Molecular')&&cellStaff(iso,'Parasitology')!==cellStaff(iso,'TB/Molecular');
+      const breach=!!name&&(!g.ok||pairBreach||tbMismatch);
+      const tip=danger?st.label+' — not on duty that day':tbMismatch?'Parasitology and TB should be covered by one person':pairBreach?'Reception and Parasitology must be separate when more than two staff are on duty':breach?g.why:'';
       return '<td class="day '+(U.dow(iso)>=5?'wkend':'')+' '+(displayHoliday(iso)?'holiday':'')+' '+(iso===U.todayISO()?'today':'')+'" data-wcell="'+iso+'|'+U.esc(sv.name)+'" style="cursor:pointer;min-width:104px"'+(tip?' data-tip="'+U.esc(tip)+'"':'')+'>'
         +(name?'<span class="small pn-wrap'+(danger||breach?' warn-name':'')+'" style="display:block;line-height:1.3">'+U.nameHTML(String(name),{cls:'weekly-name'})+'</span>'
           :'<span class="xs faint">—</span>')
@@ -580,7 +582,7 @@ function weekView(){
   const load={};
   dates.forEach(iso=>svcs.forEach(sv=>{ const n=cellStaff(iso,sv.name); if(n&&!S.trainingFor(n,iso)&&!uo(iso,n)) load[n]=(load[n]||0)+1; }));
   const maxLoad=Math.max.apply(null,Object.values(load).concat([1]));
-  return '<div class="row between wrap gap-sm" style="margin-bottom:10px">'
+  return (excess.length?'<div class="hint" role="status"><b>Too many day staff — review 2C:</b> '+excess.map(d=>U.esc(U.fmtDate(d))).join(', ')+'. Auto-allocation skips these dates until the working plan is reviewed; saved assignments remain unchanged.</div>':'')+'<div class="row between wrap gap-sm" style="margin-bottom:10px">'
     +'<div class="seg"><button data-wknav="-1" aria-label="Previous week">'+UI.ic('chevron-left',14)+'</button><button data-wknav="0" style="font-family:var(--font-mono);font-size:11px;min-width:150px">'+U.esc(weekNavLabel(start))+'</button><button data-wknav="1" aria-label="Next week">'+UI.ic('chevron-right',14)+'</button></div>'
     +'<div class="row gap-sm"><span class="pill '+(conflicts.length?'amber':'teal')+'">'+conflicts.length+' allocation conflict'+(conflicts.length===1?'':'s')+'</span>'
     +'<span class="pill '+(breaches.length?'rose':'teal')+'">'+breaches.length+' rule '+(breaches.length===1?'breach':'breaches')+'</span>'
@@ -652,7 +654,7 @@ function postsCard(){
     body:rows
       +'<div class="hint" style="margin-top:8px">'+(n<=3
         ? 'At three or fewer day staff, phlebotomy + haematology cover parasitology, and biochemistry + serology cover TB. Reception joins parasitology only at two or fewer.'
-        : 'The posts above reflect today’s available staff and configured bench rules.')
+        : 'With three or more other staff on duty, the manager is not assigned a bench and can help at lunch. The posts reflect available staff and bench rules.')
       +'</div>'});
 }
 /* New technologists: where the thirty-day rotation has them today, and when they
@@ -722,11 +724,11 @@ function benchRulesModal(name){
       +'<div class="field"><label>Home bench</label>'+sel(r.home,'brHome')+'</div>'
       +'<div class="field"><label>Alternative bench</label>'+sel(r.alt,'brAlt')+'</div>'
       +'<div class="field"><label>Alternative quota (days a month)</label><input class="input" id="brAltMax" type="number" min="0" max="31" value="'+r.altMax+'"></div>'
-      +'<div class="field"><label>Reserve threshold</label><input class="input" id="brResMax" type="number" min="0" max="20" value="'+r.reserveMax+'"></div>'
+      +'<div class="field"><label>Reserve threshold</label><input class="input" id="brResMax" type="number" min="0" max="20" value="'+r.reserveMax+'"'+(r.manager?' disabled':'')+'></div>'
       +'</div>'
       +'<div class="field" style="margin-top:10px"><label>Never works these benches (hard block)</label>'+checks(r.never,'never')+'</div>'
       +'<div class="field" style="margin-top:10px"><label>Only when alone on the unit</label>'+checks(r.solo,'solo')+'</div>'
-      +'<label class="row gap-sm" style="margin-top:12px;cursor:pointer"><input type="checkbox" id="brReserve"'+(r.reserve?' checked':'')+' style="accent-color:var(--gold)"><span class="small">Reserve cover — on the weekly roster only when the day\'s plan has no more than the threshold above</span></label>'
+      +'<label class="row gap-sm" style="margin-top:12px;cursor:pointer"><input type="checkbox" id="brReserve"'+(r.reserve?' checked':'')+(r.manager?' disabled':'')+' style="accent-color:var(--gold)"><span class="small">Reserve cover — the manager covers a bench with at most two other day staff; with three or more, helps at lunch</span></label>'
       +'<div class="hint" style="margin-top:10px">A hard block can still be overridden for a single cell, with a reason and your name recorded against it. The reason remains in the audit record.</div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-br-save>'+UI.ic('check',15)+'Save rules</button>',
     onMount:(el,close)=>{
@@ -813,7 +815,7 @@ function servicePicker(iso,svc){
   /* Anyone who may not work this bench is still selectable — with the reason shown —
      because a manager may override it; the override is recorded, not silent. */
   const whyBlocked=s=>{
-    if(!reserveAllowed(rules[s.name]||{},planCount)) return 'reserve · plan has '+planCount+' staff (limit '+(rules[s.name].reserveMax)+')';
+    if(!reserveAllowed(rules[s.name]||{},reserveCount(rules[s.name],{duty:onDuty,core}))) return 'reserve · '+reserveCount(rules[s.name],{duty:onDuty,core})+' other/core staff (limit '+rules[s.name].reserveMax+')';
     const g=gate(rules[s.name],svc,{alone});
     if(!g.ok) return g.why;
     /* the working plan is the authority: a person the plan has at home, on leave or
@@ -840,6 +842,7 @@ function servicePicker(iso,svc){
         const name=el.querySelector('#alStaff').value;
         if(name&&S.codeFor(S.staffByName(name),iso)==='UO') return UI.toast('UO is unattended off; this person cannot be allocated.',{type:'warn'});
         if(name&&S.trainingFor(name,iso)) return UI.toast('This person is scheduled for training on this date and cannot be allocated to a bench.',{type:'warn'});
+        if(name&&rules[name]&&rules[name].reserve&&!reserveAllowed(rules[name],reserveCount(rules[name],{duty:onDuty,core}))) return UI.toast('Reserve staff are not assigned to a bench when three other staff are on day duty; the manager can help at lunch.',{type:'warn'});
         const existing=(allocationOf(start)[iso]||{});
         if(name&&planCount>2&&((svc==='Parasitology'&&existing.Reception===name)||(svc==='Reception'&&existing.Parasitology===name))) return UI.toast('Reception cannot also cover Parasitology unless only two staff are on duty.',{type:'warn'});
         const why=el.querySelector('#alWhy').value.trim();
@@ -887,8 +890,9 @@ function rulesOf(name){
     rare: [].concat(st.rareBench||[]).filter(b=>never.indexOf(b)<0),
     never,
     solo: [].concat(st.soloBench||[]).filter(b=>never.indexOf(b)<0),
-    reserve: !!st.reserveOnly,
-    reserveMax: st.reserveMinDay==null?2:st.reserveMinDay
+    manager: /^laboratory manager$/i.test(st.role||''),
+    reserve: !!st.reserveOnly||/^laboratory manager$/i.test(st.role||''),
+    reserveMax: /^laboratory manager$/i.test(st.role||'')?2:(st.reserveMinDay==null?2:st.reserveMinDay)
   };
 }
 function benchPlan(){
@@ -906,6 +910,7 @@ function gate(r, bench, ctx){
   return {ok:true};
 }
 function reserveAllowed(r, planCount){ return !r.reserve || planCount<=r.reserveMax; }
+function reserveCount(r,ctx){return r&&r.manager?ctx.duty.filter(x=>x.name!==r.name).length:ctx.core.length;}
 function altUsedThisMonth(name, bench, monthKey){
   const db=S.db(); let n=0;
   Object.keys(db.unitRosters||{}).forEach(w=>{
@@ -918,7 +923,7 @@ function altUsedThisMonth(name, bench, monthKey){
 /* Posts combine benches by available day staff. On three or fewer (including
    reserve staff), Phlebotomy + Hematology cover Parasitology and Bio + Serology
    cover TB. Reception can share Parasitology only at two or fewer. Larger days
-   retain the configurable split and Bio/Ser thresholds for non-reserve staff. */
+   pair Parasitology with TB and retain the configurable split and Bio/Ser thresholds for non-reserve staff. */
 const POST_BASE=[
   {key:'REC', services:['Reception']},
   {key:'PHL', services:['Phlebotomy']},
@@ -931,8 +936,8 @@ const POST_DEFAULTS={splitManyAt:6, mergeBioSerBelow:5, mergeReceptionBelow:4};
 function postModel(){
   const st=(S.settings&&S.settings())||{};
   const m=Object.assign({},POST_DEFAULTS,st.rosterModel||{});
-  const r=(S.staffByName&&S.activeStaff().filter(x=>x.reserveOnly)[0])||{};
-  m.reserveMax=r.reserveMinDay==null?2:r.reserveMinDay;
+  const r=(S.staffByName&&S.activeStaff().filter(x=>/^laboratory manager$/i.test(x.role||''))[0])||{};
+  m.reserveMax=r.id?2:(r.reserveMinDay==null?2:r.reserveMinDay);
   return m;
 }
 function shortBench(b){ return b==='TB/Molecular'?'TB':b; }
@@ -965,16 +970,7 @@ function postGroupsFor(n,coreCount){
     if(bio&&reg.includes('TB/Molecular')) bio.services.push('TB/Molecular');
     if(n<=2) merge(['REC','PHL+HAE+PBT']);
   } else {
-  if((coreCount==null?n:coreCount)<m.splitManyAt){
-    merge(['PHL','HAE']);
-    const para=groups.find(g=>g.key==='PBT');
-    const ph=groups.find(g=>g.key==='PHL+HAE');
-    if(para&&ph&&para.services.includes('Parasitology')){
-      ph.services.push('Parasitology');
-      para.services=para.services.filter(b=>b!=='Parasitology');
-      groups=groups.filter(g=>g.services.length);
-    }
-  }
+  if((coreCount==null?n:coreCount)<m.splitManyAt) merge(['PHL','HAE']);
   if((coreCount==null?n:coreCount)<m.mergeBioSerBelow) merge(['BIO','SER']);            /* one person does both */
   }
   return groups.map(g=>Object.assign({},g,{
@@ -1052,13 +1048,14 @@ function autoAllocate(){
   const start=weekStart(), dates=S.weekDates(start), mkOf=String(start).slice(0,7);
   const rules=benchPlan();
   let posts=0, servicesFilled=0, skipped=0, reservePosts=0, cleared=0, split=0, weekendCleared=0, weekendKept=0;
-  const openNames=[];
+  const openNames=[], overLimit=dates.filter(iso=>dutyContext(iso).duty.length>5);
   S.commit(d=>{
     d.unitRosters=d.unitRosters||{}; if(!d.unitRosters[start]) d.unitRosters[start]={weekStart:start,assignments:{}};
     const w=d.unitRosters[start];
     w.overrides=w.overrides||{}; w.auto=w.auto||{};
     const altTally={};
     dates.forEach(iso=>{
+      if(overLimit.includes(iso)) return; /* review 2C before generating; preserve existing allocations */
       /* ——— a Saturday, a Sunday or a public holiday ———
          The plan carries one duty for the whole unit, so the service grid is left
          blank: whoever the plan puts on the day works the unit, and the day is
@@ -1093,7 +1090,7 @@ function autoAllocate(){
       const gateFor=(name,bench)=>{
         if(total>2&&((bench==='Parasitology'&&day.Reception===name)||(bench==='Reception'&&day.Parasitology===name))) return {ok:false,why:'Reception and Parasitology must be separate'};
         const group=groups.find(g=>g.services.includes(bench));
-        const requiredGroup=group&&(total<=3||group.services.includes('Phlebotomy')&&group.services.includes('Hematology')&&group.services.includes('Parasitology'));
+        const requiredGroup=group&&(total<=3||group.services.includes('Parasitology')&&group.services.includes('TB/Molecular'));
         if(requiredGroup&&group.services.some(b=>day[b]&&day[b]!==name)) return {ok:false,why:'Combined post already has another person'};
         return gate(rules[name],bench,{alone,override:!!ovr[bench]});
       };
@@ -1124,7 +1121,7 @@ function autoAllocate(){
         if(post.services.length>1) split++;
       };
       const freePool=()=>{ const used=held(); return duty.filter(x=>used.indexOf(x.name)<0); };
-      const mayBeOnPlan=x=>!reserveOf(x.name)||n<=postModel().reserveMax;
+      const mayBeOnPlan=x=>reserveAllowed(rules[x.name]||{},reserveCount(rules[x.name],{duty,core}));
       const couldCover=(x,post)=>mayBeOnPlan(x)&&post.services.every(b=>gateFor(x.name,b).ok);
       const openPost=g=>g.services.some(b=>!placedOn(b));
 
@@ -1133,9 +1130,9 @@ function autoAllocate(){
       const orient=orientationFor(iso);
       Object.keys(orient).forEach(name=>{
         const person=duty.filter(x=>x.name===name)[0];
-        if(!person) return;
+        if(!person||!mayBeOnPlan(person)) return;
         const plan=orient[name];
-        const allowed=plan.benches.filter(b=>rosterServices().some(sv=>sv.name===b)&&!placedOn(b)&&gateFor(name,b).ok);
+        const allowed=plan.benches.filter(b=>!(total>3&&['Parasitology','TB/Molecular'].includes(b))&&rosterServices().some(sv=>sv.name===b)&&!placedOn(b)&&gateFor(name,b).ok);
         allowed.forEach(b=>write(b,person));
         w.orientation=w.orientation||{}; w.orientation[iso]=w.orientation[iso]||{};
         w.orientation[iso][name]={week:plan.week,label:plan.weekLabel,benches:plan.benches};
@@ -1166,7 +1163,7 @@ function autoAllocate(){
         /* best partial: the post where this person may work the most benches */
         let best=null, bestN=0;
         remaining.forEach(g=>{
-          if(g.services.includes('Phlebotomy')&&g.services.includes('Hematology')&&g.services.includes('Parasitology')) return;
+          if(g.services.includes('Parasitology')&&g.services.includes('TB/Molecular')) return;
           const allowed=g.services.filter(b=>!placedOn(b)&&gateFor(x.name,b).ok);
           if(allowed.length>bestN){ bestN=allowed.length; best={g,allowed}; }
         });
@@ -1191,7 +1188,7 @@ function autoAllocate(){
       /* 3 — the manager never sits on a day that carries more than his threshold. */
       Object.keys(day).forEach(bench=>{
         const who=day[bench]; if(isTemperatureTask(bench)||!who||ovr[bench]) return;
-        if(reserveOf(who)&&n>postModel().reserveMax){ delete day[bench]; delete w.auto[iso][bench]; cleared++; }
+        if(reserveOf(who)&&!reserveAllowed(rules[who],reserveCount(rules[who],{duty,core}))&&w.auto[iso][bench]===who){ delete day[bench]; delete w.auto[iso][bench]; cleared++; }
       });
       /* ——— every bench gets a name ———
          One person may hold more than one bench: with four people on duty and seven
@@ -1205,7 +1202,7 @@ function autoAllocate(){
       rosterServices().forEach(sv=>{
         if(placedOn(sv.name)) return;
         const g=groups.find(g=>g.services.includes(sv.name));
-        const group=g&&(total<=3||g.services.includes('Phlebotomy')&&g.services.includes('Hematology')&&g.services.includes('Parasitology'))?g:null;
+        const group=g&&(total<=3||g.services.includes('Parasitology')&&g.services.includes('TB/Molecular'))?g:null;
         const cand=duty.filter(x=>mayBeOnPlan(x)&&gateFor(x.name,sv.name).ok&&(!group||group.services.every(b=>gateFor(x.name,b).ok)))
           .sort((a,b)=>(benchCount[a.name]||0)-(benchCount[b.name]||0)
             ||rankFor(a.name,[sv.name])-rankFor(b.name,[sv.name])
@@ -1225,8 +1222,9 @@ function autoAllocate(){
   if(cleared) bits.push(cleared+' auto slot'+(cleared===1?'':'s')+' withdrawn by a bench rule');
   if(weekendCleared) bits.push(weekendCleared+' weekend cell'+(weekendCleared===1?'':'s')+' cleared — the unit runs as one duty there');
   if(weekendKept) bits.push(weekendKept+' weekend cell'+(weekendKept===1?'':'s')+' kept from a by-hand allocation');
+  if(overLimit.length) bits.push('Review 2C before allocating: '+overLimit.map(U.fmtDateShort).join(', '));
   if(skipped) bits.push(skipped+' left open: '+U.uniq(openNames).join(', '));
-  UI.toast(bits.join(' · '),{type:skipped?'warn':'ok',duration:skipped?7000:5200});
+  UI.toast(bits.join(' · '),{type:skipped||overLimit.length?'warn':'ok',duration:skipped||overLimit.length?7000:5200});
 }
 /* ——— Nights ——————————————————————————————————————————————
    The night week has three owners, not seven:
@@ -1627,12 +1625,21 @@ async function exportWeek(fmt,svg,filename,data){
 function weekData(){
   const start=weekStart(), dates=S.weekDates(start), rawAlloc=allocationOf(start), alloc={}, night={}, day={}, weekend={}, displayHolidays={};
   let trainingConflicts=0;
-  dates.forEach(iso=>{alloc[iso]={};Object.entries(rawAlloc[iso]||{}).forEach(([svc,name])=>{if(!S.trainingFor(name,iso)&&S.codeFor(S.staffByName(name),iso)!=='UO')alloc[iso][svc]=name;else trainingConflicts++;});if(['training-conflict','uo-conflict'].includes(S.nightCover(iso).source))trainingConflicts++;});
+  dates.forEach(iso=>{
+    alloc[iso]={};const ctx=dutyContext(iso),raw=rawAlloc[iso]||{};
+    const mismatched=ctx.planCount>3&&raw.Parasitology&&raw['TB/Molecular']&&raw.Parasitology!==raw['TB/Molecular'];
+    Object.entries(raw).forEach(([svc,name])=>{
+      const r=ctx.rules[name],state=S.shiftState(name,iso);
+      const blocked=S.trainingFor(name,iso)||S.codeFor(S.staffByName(name),iso)==='UO'||state.kind==='secondcall'||(r&&r.manager&&!reserveAllowed(r,reserveCount(r,ctx)))||(mismatched&&['Parasitology','TB/Molecular'].includes(svc));
+      if(!blocked)alloc[iso][svc]=name;else trainingConflicts++;
+    });
+    if(['training-conflict','uo-conflict'].includes(S.nightCover(iso).source))trainingConflicts++;
+  });
   dates.forEach(iso=>{const h=displayHoliday(iso);if(h) displayHolidays[iso]=h.name;});
   dates.forEach(iso=>{ const n=S.nightCover(iso).name; if(n) night[iso]=n; });
   dates.forEach(iso=>{ const d=dayDutyOf(iso); if(d.length) day[iso]=d; if(weekendish(iso)) weekend[iso]=weekendLabel(iso); });
   const wRec=(S.db().unitRosters||{})[start]||{};
-  return {weekStart:start,dates,services:rosterServices(),alloc,night,dayDuty:day,weekend,displayHolidays,trainingConflicts,temperature:temperatureWeek(dates,alloc),
+  return {weekStart:start,dates,services:rosterServices(),alloc,night,dayDuty:day,weekend,displayHolidays,trainingConflicts,overLimit:dates.filter(iso=>dutyContext(iso).duty.length>5),temperature:temperatureWeek(dates,alloc),
     overrides:wRec.overrides||{},orientation:wRec.orientation||{},planLabel:planMonthLabel(dates)};
 }
 /* Kept as the one call the sheet builders use; the plan does the deciding. */

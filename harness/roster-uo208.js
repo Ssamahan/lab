@@ -13,7 +13,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  for(const day of dates.slice(0,3)){
   const x=a[day];assert(x.Reception&&x.Phlebotomy&&x.Hematology&&x.Parasitology&&x.Biochemistry&&x.Serology&&x['TB/Molecular'],day+' incomplete '+JSON.stringify(x));
   if(day===dates[1]){assert.equal(x.Phlebotomy,x.Hematology);assert.equal(x.Phlebotomy,x.Parasitology);assert.equal(x.Biochemistry,x.Serology);assert.equal(x.Biochemistry,x['TB/Molecular']);}
-  if(day===dates[2]){assert.equal(x.Phlebotomy,x.Hematology);assert.equal(x.Phlebotomy,x.Parasitology);}
+  if(day===dates[2]){assert.equal(x.Phlebotomy,x.Hematology);assert.equal(x.Parasitology,x['TB/Molecular']);}
   if(day!==dates[0])assert.notEqual(x.Reception,x.Parasitology);
  }
  assert(!Object.values(week.auto[dates[3]]).includes(people[4].name));assert.equal(a[dates[3]].Reception,people[4].name);assert.equal(JSON.stringify(db.workingPlans),before);
