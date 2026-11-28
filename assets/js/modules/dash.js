@@ -56,7 +56,7 @@ function hero(){
 function todayDesk(){
   const iso=U.todayISO(),stats=S.sampleStats(),hasPlan=S.planCovers(iso);
   const states=hasPlan?S.activeStaff().map(st=>S.shiftState(st,iso)):[];
-  const days=states.filter(st=>st.source==='plan'&&['day','daynight','worked'].includes(st.kind)).length;
+  const days=states.filter(st=>st.source==='plan'&&['day','daynight'].includes(st.kind)).length;
   const standby=states.filter(st=>st.source==='plan'&&st.kind==='secondcall').length;
   const stocks=S.stockTrend(),low=stocks.filter(item=>item.low).length;
   const tiles=[

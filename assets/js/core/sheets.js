@@ -35,11 +35,7 @@ const CODE={
   ABS: {bg:'#FBECEE',   fg:'#B03A48', label:'ABS', key:'ABS — Unexcused absence (recorded)'},
   /* The two codes the department's own paper plans have always used. */
   RBW: {bg:'#F4F1E6',   fg:'#7A6428', label:'RBW', key:'RBW — Off duty (rest before work)'},
-  /* A day that was due as rest and was worked instead. The manager enters it by
-     hand: it is not a leave, not an absence, and it does not pay anybody's debt —
-     it names the day the department owes back. It reads in the same grey as OFF,
-     because on the sheet the two are the same kind of day: a day at rest. Only the
-     letter tells them apart. */
+  /* Unattended off: not available for roster duty. */
   UO:  {bg:C.OFF_BG,    fg:C.offInk,  label:'UO',  key:'UO — Unattended off'},
   AA:  {bg:'#F3E9F6',   fg:'#6B3C7A', label:'AA',  key:'AA — Authorised absence'},
   H:   {bg:'#FBECEE',   fg:'#B03A48', label:'H',   key:'H — Public holiday'},
@@ -1185,7 +1181,7 @@ SH.weeklySVG=function(data,opts){
   g+=text(W/2,372,title,{size:42,weight:700,anchor:'middle',fill:'#12203C'});
   g+=rect(pad,398,W-pad*2,2,C.goldLine);
   g+=rect(pad,408,W-pad*2,6,C.goldLine);
-  if(data.trainingConflicts) g+=text(pad,435,'Training conflicts omitted from this sheet — review the weekly roster and night cover.',{size:19,weight:700,fill:'#A93A47'});
+  if(data.trainingConflicts) g+=text(pad,435,'Training or UO conflicts omitted from this sheet — review the weekly roster and night cover.',{size:19,weight:700,fill:'#A93A47'});
 
   /* header: navy label block + two light rows of day then date, weekends in cream */
   g+=rect(pad,top,labelW,headH,C.band);
