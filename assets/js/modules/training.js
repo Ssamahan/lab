@@ -66,7 +66,7 @@ const certGiven=t=>t.certificateGiven!=null ? !!t.certificateGiven : /cert/i.tes
 const certLabel=t=>certGiven(t)?'Certified':'Not certified';
 const certPill=t=>certGiven(t)?'<span class="pill teal">'+UI.ic('badge-check',10)+'Certified</span>':'<span class="pill slate">Not certified</span>';
 function scope(){
-  return S.db().trainings.filter(t=>!q || [t.title,t.organizer,t.location,t.facilityName,t.facilityType,(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join(' ')].join(' ').toLowerCase().indexOf(q.toLowerCase())>=0);
+  return S.db().trainings.filter(t=>!q || [t.title,t.organizer,t.location,t.facilityName,t.facilityType,t.fieldCatchment,(t.fieldCenters||[]).join(' '),(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join(' ')].join(' ').toLowerCase().indexOf(q.toLowerCase())>=0);
 }
 function kpis(){
   const db=S.db(); const active=S.activeStaff();
@@ -172,7 +172,7 @@ function registryView(){
    +'<div class="dt-scroll"><table class="dt"><thead><tr><th>Training</th><th>Organizer</th><th class="hide-sm">Location</th><th>Dates</th><th>Attendees</th><th>Certificate</th><th></th></tr></thead><tbody>'
    +list.map(t=>{ const names=(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).filter(Boolean);
       return '<tr data-tr="'+t.id+'"><td><div class="primary-cell"><b>'+U.esc(t.title)+'</b><small>'+U.esc(statusLabel(t))+(t.labTraining===false?' · non-lab · no FIFO turn':'')+(t.audienceLabel?' · aimed at the '+U.esc(t.audienceLabel.toLowerCase()):'')+(t.fromLeave?' · from leave record':'')+'</small></div></td>'
-      +'<td class="small">'+U.esc(t.organizer||'—')+'</td><td class="small hide-sm truncate" style="max-width:130px">'+U.esc(t.location||'—')+(t.facilityName?'<br><span class="faint">'+U.esc(t.facilityName)+'</span>':'')+'</td>'
+      +'<td class="small">'+U.esc(t.organizer||'—')+'</td><td class="small hide-sm truncate" style="max-width:130px">'+U.esc(t.location||'—')+(t.trainingSetting==='field'?'<br><span class="faint">'+U.esc(t.fieldScope==='all'?'Field · all health centres':'Field · '+(t.fieldCenters||[]).join(', '))+'</span>':t.facilityName?'<br><span class="faint">'+U.esc(t.facilityName)+'</span>':'')+'</td>'
       +'<td class="num">'+U.fmtDateShort(t.start)+(t.end&&t.end!==t.start?' – '+U.fmtDateShort(t.end):'')+'</td>'
       +'<td><div class="avatar-stack">'+names.slice(0,3).map(n=>U.avatar(n,'sm')).join('')+(names.length>3?'<span class="avatar sm" style="background:var(--surface-3);color:var(--text-muted)">+'+(names.length-3)+'</span>':'')+'</div></td>'
       +'<td>'+certPill(t)+'</td>'
@@ -224,6 +224,7 @@ function trainingDrawer(id){
   const names=(t.attendees||[]).map(a=>S.staffById(a)).filter(Boolean);
   UI.drawer({title:t.title,eyebrow:'Training record',sub:(t.organizer||'Internal')+' · '+U.fmtDate(t.start),body:
     '<div class="row wrap" style="gap:6px;margin-bottom:14px"><span class="pill slate">'+U.esc(statusLabel(t))+'</span>'+certPill(t)+(t.labTraining===false?'<span class="pill slate">non-lab · no turn served</span>':isInHouse(t)?'<span class="pill amber">in-house · does not count for FIFO</span>':'')+'<span class="pill slate">'+(t.end&&t.end!==t.start?U.daysBetween(t.start,t.end)+1+' days':'1 day')+'</span><span class="pill gold">'+U.esc(t.location||'—')+'</span></div>'
+    +(t.trainingSetting==='field'?'<div class="card pad" style="margin-bottom:14px"><div class="eyebrow">Field-based training</div><div class="small strong">'+U.esc(t.fieldScope==='all'?'All health centres in the catchment':(t.fieldCenters||[]).join(', ')||'Centres not recorded')+'</div><div class="xs faint">'+U.esc(t.fieldCatchment||'Catchment not recorded')+'</div></div>':'')
     +(t.facilityName?'<div class="card pad" style="margin-bottom:14px"><div class="eyebrow">Host facility</div><div class="small strong">'+U.esc(t.facilityName)+'</div><div class="xs faint">'+U.esc(t.facilityType||'Facility')+' · '+U.esc(t.location||'Location not recorded')+'</div><a class="btn sm" style="margin-top:8px" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent(t.facilityName+' '+(t.location||'')+' Rwanda')+'">Find on Google Maps ↗</a><div class="hint">Confirm the correct result in Google Maps; the name has not been verified automatically.</div></div>':'')
     +'<div class="hint" style="margin-bottom:10px">Funding partner: '+U.esc(t.fundingPartner||'Not recorded')+'</div>'
     +'<div class="card pad" style="background:var(--surface-inset);margin-bottom:14px;padding:12px"><div class="row between"><div><div class="small strong">Certificates issued?</div><div class="xs faint">Not every session provides one — record it here rather than assuming.</div></div>'
@@ -265,6 +266,9 @@ function scheduleModal(id, opts){
   const att=t?(t.attendees||[]):[];
   /* Organisers are a picklist, and the list grows from the form: choose RBC, WHO
      or whatever was used last time, or add the organiser that is missing. */
+  const centres=U.uniq((S.db().catalog.healthCenters||[]).map(h=>String(h.name||'').trim()).filter(n=>n&&!/^ruli\s*dh$/i.test(n)));
+  const selected=Array.isArray(t&&t.fieldCenters)?t.fieldCenters:[];
+  const extra=selected.filter(n=>!centres.some(c=>c.toLowerCase()===String(n).toLowerCase()));
   const organisers=S.trainingOrganizers();
   const orgNow=t?(t.organizer||''):(organisers[0]||'');
   const currentStatus=t?(String(t.status||'').trim().toLowerCase()|| (completedTraining(t)?'completed':'scheduled')):(history?'completed':'scheduled');
@@ -283,6 +287,8 @@ function scheduleModal(id, opts){
        +'<div class="xs faint" style="margin-top:4px">Held at Ruli DH or online here? Then it does not serve a turn in the queue.</div></div>'
      +'<div class="field"><label for="trFacilityType">Host facility type</label><select class="select" id="trFacilityType">'+[['','Not recorded'],['Hotel','Hotel'],['Hospital','Hospital'],['Health centre','Health centre'],['District office','District office'],['Sector office','Sector office'],['Meeting room','Meeting room'],['Other','Other']].map(([v,l])=>'<option value="'+U.esc(v)+'"'+((t&&t.facilityType||'')===v?' selected':'')+'>'+U.esc(l)+'</option>').join('')+'</select></div>'
      +'<div class="field"><label for="trFacilityName">Host facility name</label><input class="input" id="trFacilityName" value="'+U.esc(t&&t.facilityName||'')+'" placeholder="e.g. hotel or hospital name"><div class="hint">Optional. Search Google Maps to check the name and location; it opens in a new tab.</div><button type="button" class="btn sm" data-find-facility style="margin-top:6px">Search Google Maps ↗</button></div>'
+     +'<div class="field span2"><label for="trSetting">Training setting</label><select class="select" id="trSetting"><option value="standard"'+(!t||t.trainingSetting!=='field'?' selected':'')+'>Single venue / other</option><option value="field"'+(t&&t.trainingSetting==='field'?' selected':'')+'>Field-based · health centre visits</option></select></div>'
+     +'<div class="field span2" id="trFieldSection"'+(t&&t.trainingSetting==='field'?'':' hidden')+'><label for="trCatchment">Hospital or catchment area</label><input class="input" id="trCatchment" value="'+U.esc(t&&t.fieldCatchment||'')+'" placeholder="e.g. Ruli District Hospital catchment"><label for="trFieldScope">Health centres covered</label><select class="select" id="trFieldScope"><option value="all"'+(t&&t.fieldScope==='all'?' selected':'')+'>All health centres in the catchment</option><option value="selected"'+(!t||t.fieldScope!=='all'?' selected':'')+'>Select or enter specific centres</option></select><div id="trCenterChoices"><p class="hint">Choose from centres already in this laboratory’s catalog. These suggestions may not apply to other hospitals.</p><div style="display:flex;flex-wrap:wrap;gap:6px">'+centres.map((name,i)=>'<label class="row gap-sm" style="padding:5px 9px;border:1px solid var(--border);border-radius:8px"><input type="checkbox" data-field-center value="'+U.esc(name)+'"'+(selected.some(n=>String(n).toLowerCase()===name.toLowerCase())?' checked':'')+'><span class="xs">'+U.esc(name)+'</span></label>').join('')+'</div><label for="trExtraCenters">Other centres (one name per line)</label><textarea class="textarea" id="trExtraCenters" placeholder="Enter names not listed above">'+U.esc(extra.join('\n'))+'</textarea></div><p class="hint">“All” records the intended coverage, not a verified list of centres. Field setting does not change attendee availability or existing FIFO rules.</p></div>'
      +'<div class="field span2"><label for="trStatus">Status</label><select class="select" id="trStatus">'+[['scheduled','Scheduled'],['completed','Completed'],['cancelled','Cancelled'],['postponed','Postponed']].concat(currentStatus&&!['scheduled','completed','cancelled','postponed'].includes(currentStatus)?[[currentStatus,'Existing: '+currentStatus]]:[]).map(([v,l])=>'<option value="'+v+'"'+(currentStatus===v?' selected':'')+'>'+l+'</option>').join('')+'</select><div class="hint">Scheduled sessions become completed automatically after the end date unless held below. Verify attendance.'+(t&&currentStatus==='completed'&&String(t.end||t.start)>U.todayISO()?' This record is marked completed with a future end date; please review it.':'')+'</div></div>'
      +'<div class="field span2"><label class="row gap-sm"><input type="checkbox" id="trHold"'+(t&&t.holdScheduled?' checked':'')+'> Keep scheduled after end date (manual override)</label></div>'
      +'<div class="field"><label>Start</label><input class="input mono" type="date" id="trStart" value="'+(t?t.start:(history?'':U.addDays(U.todayISO(),7)))+'"></div>'
@@ -300,6 +306,10 @@ function scheduleModal(id, opts){
     foot:'<button class="btn" data-close>Cancel</button>'+(t?'<button class="btn danger" data-del>'+UI.ic('trash-2',15)+'Delete</button>':'')+'<button class="btn primary" data-save>'+UI.ic('calendar-check',15)+(t?'Save changes':'Add to registry')+'</button>',
     onMount:(el)=>{
       const orgSel=el.querySelector('#trOrg'), orgNew=el.querySelector('#trOrgNew');
+      const setting=el.querySelector('#trSetting'),fieldScope=el.querySelector('#trFieldScope');
+      const updateField=()=>{el.querySelector('#trFieldSection').hidden=setting.value!=='field';el.querySelector('#trCenterChoices').hidden=fieldScope.value!=='selected';};
+      setting.onchange=updateField;fieldScope.onchange=updateField;updateField();
+
       el.querySelector('[data-find-facility]').onclick=()=>{ const name=el.querySelector('#trFacilityName').value.trim(); if(!name) return UI.toast('Enter a facility name first',{type:'warn'}); const loc=el.querySelector('#trLoc').value.trim(); window.open('https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(name+' '+loc+' Rwanda'),'_blank','noopener,noreferrer'); };
       orgSel.onchange=()=>{ orgNew.style.display=orgSel.value==='__new'?'':'none'; if(orgSel.value==='__new') orgNew.focus(); };
       const recap=()=>{ const a=el.querySelector('#trStart').value, b=el.querySelector('#trEnd').value;
@@ -327,6 +337,10 @@ function scheduleModal(id, opts){
         const start=el.querySelector('#trStart').value,end=el.querySelector('#trEnd').value||start,status=el.querySelector('#trStatus').value;
         if(end<start) return UI.toast('The end date cannot be before the start date',{type:'warn'});
         if(status==='completed'&&end>U.todayISO()) return UI.toast('A future training cannot be marked completed yet',{type:'warn'});
+        const field=setting.value==='field',scope=fieldScope.value;
+        const chosen=U.$$('[data-field-center]:checked',el).map(x=>x.value).concat(el.querySelector('#trExtraCenters').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean));
+        const fieldCenters=[];chosen.forEach(name=>{if(!fieldCenters.some(x=>x.toLowerCase()===name.toLowerCase()))fieldCenters.push(name);});
+        if(field&&scope==='selected'&&!fieldCenters.length)return UI.toast('Choose or enter at least one health centre',{type:'warn'});
         const attendees=U.$$('[data-att]:checked',el).map(x=>x.value);
         const cert=el.querySelector('#trCert').checked;
         const organiser=orgSel.value==='__new'?(orgNew.value||'').trim():orgSel.value;
@@ -334,6 +348,7 @@ function scheduleModal(id, opts){
         const audKey=el.querySelector('#trAudience')?el.querySelector('#trAudience').value:'';
         const audLabel=(AUDIENCE.find(a=>a[0]===audKey)||[])[1]||'';
         const rec={title,organizer:organiser,location:el.querySelector('#trLoc').value,
+          trainingSetting:field?'field':'standard',fieldScope:field?scope:(t&&t.fieldScope||''),fieldCatchment:field?el.querySelector('#trCatchment').value.trim():(t&&t.fieldCatchment||''),fieldCenters:field&&scope==='selected'?fieldCenters:(t&&Array.isArray(t.fieldCenters)?t.fieldCenters:[]),
           fundingPartner:el.querySelector('#trFunder').value.trim(),
           facilityType:el.querySelector('#trFacilityType').value,facilityName:el.querySelector('#trFacilityName').value.trim(),
           start,end,
@@ -375,7 +390,7 @@ function wireBody(){
   r.querySelectorAll('[data-schedule]').forEach(b=>b.onclick=()=>scheduleModal());
   r.querySelectorAll('[data-history]').forEach(b=>b.onclick=()=>scheduleModal(null,{history:true}));
   r.querySelectorAll('[data-export]').forEach(b=>b.onclick=()=>{
-    const rows=[['Title','Organizer','Funding partner','Location','Host facility type','Host facility name','Start','End','Attendees','Certificate','Intended for lab staff','Counts for FIFO']].concat(S.db().trainings.map(t=>[t.title,t.organizer,t.fundingPartner||'',t.location,t.facilityType||'',t.facilityName||'',t.start,t.end,(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join('; '),certLabel(t),t.labTraining===false?'no':'yes',countsForFifo(t)?'yes':'no']));
+    const rows=[['Title','Organizer','Funding partner','Location','Host facility type','Host facility name','Training setting','Catchment','Health centres covered','Start','End','Attendees','Certificate','Intended for lab staff','Counts for FIFO']].concat(S.db().trainings.map(t=>[t.title,t.organizer,t.fundingPartner||'',t.location,t.facilityType||'',t.facilityName||'',t.trainingSetting==='field'?'Field-based':'Single venue / other',t.trainingSetting==='field'?t.fieldCatchment||'':'',t.trainingSetting==='field'?(t.fieldScope==='all'?'All health centres':(t.fieldCenters||[]).join('; ')):'',t.start,t.end,(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join('; '),certLabel(t),t.labTraining===false?'no':'yes',countsForFifo(t)?'yes':'no']));
     U.exportCSV('training-register-'+U.todayISO()+'.csv',rows,{title:'Training registry',actor:LS.auth.user.name}); UI.toast('Training register exported',{type:'ok'});
   });
   r.querySelectorAll('[data-tr]').forEach(tr=>tr.onclick=()=>trainingDrawer(tr.dataset.tr));

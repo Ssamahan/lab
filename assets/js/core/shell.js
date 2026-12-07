@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.190';
+const APP_VERSION='6.9.191';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -691,7 +691,7 @@ function commandItems(){
     if(!t.title) return;
     const attendees=(t.attendees||[]).map(id=>(S.staffById(id)||{}).name||'').join(' ');
     items.push({group:'Trainings',label:t.title,meta:[t.start,t.location].filter(Boolean).join(' · '),
-      search:[t.organizer,t.fundingPartner,t.location,t.facilityName,t.facilityType,attendees].filter(Boolean).join(' '),
+      search:[t.organizer,t.fundingPartner,t.location,t.facilityName,t.facilityType,t.fieldCatchment,(t.fieldCenters||[]).join(' '),attendees].filter(Boolean).join(' '),
       icon:'graduation-cap',run:()=>SH.go('training',{tab:'registry',q:t.title})});
   });
   return items;
