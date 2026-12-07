@@ -39,4 +39,4 @@ const binary=require('@sparticuz/chromium');
   if(errors.length)throw Error(errors.join(' | '));
   console.log('Visitor mobile roster and training cards fit at 320, 390 and 700 pixels; desktop table retained.');
  }finally{await browser.close();}
-})().catch(e=>{console.error(e);process.exitCode=1});
+})().catch(e=>{console.error(e); console.log('::error title=Mobile layout test::'+String(e.stack||e).replace(/%/g,'%25').replace(/\r/g,'%0D').replace(/\n/g,'%0A'));process.exitCode=1});
