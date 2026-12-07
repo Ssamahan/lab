@@ -132,26 +132,39 @@ function kpis(){
    +'<div class="c3">'+UI.stat({label:'Reimbursed',value:d.reimb,unit:'RWF',icon:'banknote',formatted:U.fmtNum(d.reimb),delta:mov(m.map(x=>x.reimb)),note:d.list.length+' sessions · avg '+U.fmtNum(avg.reimb)+' each',spark:spark(m.map(x=>x.reimb),'var(--pos)')})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Expenses',value:d.exp,unit:'RWF',icon:'receipt',formatted:U.fmtNum(d.exp),delta:mov(m.map(x=>x.exp)),note:'avg '+U.fmtNum(avg.exp)+' a session',spark:spark(m.map(x=>x.exp),'var(--amber)')})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Net balance',value:d.balance,unit:'RWF',icon:'wallet',formatted:U.fmtNum(d.balance),delta:mov(m.map(x=>x.net)),note:d.balance>=0?'Reimbursed less expenses':'Expenses exceed reimbursements',spark:spark(m.map(x=>x.net),'var(--gold)')})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Pending claims',value:d.pending,unit:'RWF',icon:'clock',formatted:U.fmtNum(d.pending),note:d.list.filter(t=>sumReimb(t)<sumExp(t)).length+' sessions open',spark:spark(m.map(x=>Math.max(0,x.exp-x.reimb)),'var(--crit)')})+'</div></div>'
+   +'<div class="c3">'+UI.stat({label:'Uncovered expenses',value:d.pending,unit:'RWF',icon:'clock',formatted:U.fmtNum(d.pending),note:d.list.filter(t=>sumReimb(t)<sumExp(t)).length+' sessions · recorded gap, not verified claims',spark:spark(m.map(x=>Math.max(0,x.exp-x.reimb)),'var(--crit)')})+'</div></div>'
    +'<div class="card pad" style="margin-bottom:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">'
-     +'<span class="pill teal">'+UI.ic('check-check',12)+'Reconciled</span>'
+     +'<span class="pill slate">'+UI.ic('clipboard-list',12)+'Ledger coverage</span>'
      +'<span class="small grow">'+U.fmtNum(reconciled.exp)+' RWF recorded expenses · '+U.fmtNum(reconciled.reimb)+' RWF reimbursed · <b class="mono">net '+U.fmtNum(reconciled.net)+' RWF</b> across '+reconciled.covered+' ledger sessions.</span>'
      +'<span class="xs faint">'+reconciled.covered+' of '+reconciled.registry+' trainings in the roster carry a revenue line'
        +(reconciled.missing?', '+reconciled.missing+' still to log — <a href="#/training">open the roster</a>':' — every one of them logged')
        +(reconciled.unlinked?' · '+reconciled.unlinked+' ledger row'+(reconciled.unlinked===1?'':'s')+' not linked to the roster':'')+'</span></div>';
 }
+function trainingAnalysis(){
+  const d=data(), groups={};
+  d.list.forEach(t=>activeExpenses(t).forEach(e=>{const category=catLabel(e);groups[category]=(groups[category]||0)+(Number(e.amount)||0);}));
+  const categories=Object.keys(groups).sort((a,b)=>groups[b]-groups[a]||a.localeCompare(b));
+  const gap=d.list.filter(t=>sumExp(t)>sumReimb(t)).slice().sort((a,b)=>(sumExp(b)-sumReimb(b))-(sumExp(a)-sumReimb(a)));
+  const recovery=d.exp?Math.round(d.reimb/d.exp*1000)/10:null;
+  const costRows=categories.map(k=>'<li><span>'+U.esc(k)+'</span><strong>'+U.fmtRWF(groups[k])+'</strong></li>').join('');
+  const gapRows=gap.slice(0,5).map(t=>'<li><span>'+U.esc(t.title)+'</span><strong>'+U.fmtRWF(sumExp(t)-sumReimb(t))+'</strong></li>').join('');
+  return '<section class="training-analysis" aria-label="Training finance analysis">'
+    +'<div class="card pad"><h3>What the recorded numbers show</h3><p>'+ (d.list.length ? (recovery===null?'No recorded expenses; a reimbursement percentage cannot be calculated.':'Recorded reimbursements are '+U.fmtNum(recovery)+'% of recorded expenses. Reimbursement minus expenses is '+U.fmtRWF(d.balance)+'.') : 'No training finance sessions recorded yet.') +'</p><p class="xs faint">These are recorded amounts, not proof of payment or approved claims. Uncovered expenses total '+U.fmtRWF(d.pending)+' across '+gap.length+' session'+(gap.length===1?'':'s')+'; surpluses in other sessions are not deducted from this gap.</p></div>'
+    +'<div class="card pad"><h3>Expenses by category</h3>'+(costRows?'<ul class="finance-analysis-list">'+costRows+'</ul>':'<p class="xs faint">No expenses recorded.</p>')+'</div>'
+    +'<div class="card pad"><h3>Largest uncovered sessions</h3>'+(gapRows?'<ul class="finance-analysis-list">'+gapRows+'</ul>':'<p class="xs faint">No sessions have recorded expenses above reimbursements.</p>')+'</div></section>';
+}
 function table(){
   const d=data();
   return '<div class="grid-12"><div class="c8"><div class="card table-card"><div class="toolbar"><div class="searchbox">'+UI.ic('search',15)+'<input class="input" id="revSearch" placeholder="Search session, organizer…"></div><span class="grow"></span><button class="btn sm" data-add>'+UI.ic('plus',13)+'Log session</button><button class="btn sm" data-export>'+UI.ic('download',13)+'Export</button></div>'
-   +'<div class="dt-scroll"><table class="dt" id="revTable"><thead><tr><th>Session</th><th class="hide-sm">Organizer</th><th>Dates</th><th>Expenses</th><th>Reimbursed</th><th>Net</th><th>Status</th></tr></thead><tbody>'
+   +'<div class="dt-scroll revenue-ledger-scroll"><table class="dt revenue-ledger" id="revTable"><thead><tr><th>Session</th><th class="hide-sm">Organizer</th><th>Dates</th><th>Expenses</th><th>Reimbursed</th><th>Net</th><th>Status</th></tr></thead><tbody>'
    +d.list.map(t=>{ const e=sumExp(t),r=sumReimb(t),net=r-e;
       const isLinked=!!t.linkedTraining;
       return '<tr data-rev="'+t.id+'"><td><div class="primary-cell"><b>'+U.esc(t.title)
         +(isLinked?' <span class="rep-tag" title="This session is a training in the roster">roster</span>':'')+'</b>'
         +'<small>'+U.esc(t.location||'—')+'</small></div></td>'
-      +'<td class="small hide-sm">'+U.esc(t.organizer||'—')+'</td><td class="num">'+U.fmtDateShort(t.start)+'</td>'
-      +'<td class="num">'+U.fmtNum(e)+'</td><td class="num" style="color:var(--pos)">'+U.fmtNum(r)+'</td><td class="num" style="color:'+(net>=0?'var(--pos)':'var(--crit)')+'">'+(net>=0?'+':'')+U.fmtNum(net)+'</td>'
-      +'<td>'+(r>=e?'<span class="pill teal">settled</span>':'<span class="pill amber">pending</span>')+'</td></tr>'; }).join('')
+      +'<td class="small hide-sm" data-label="Organizer">'+U.esc(t.organizer||'—')+'</td><td class="num" data-label="Start date">'+U.fmtDateShort(t.start)+'</td>'
+      +'<td class="num" data-label="Expenses · RWF">'+U.fmtNum(e)+'</td><td class="num" data-label="Received · RWF" style="color:var(--pos)">'+U.fmtNum(r)+'</td><td class="num" data-label="Net · RWF" style="color:'+(net>=0?'var(--pos)':'var(--crit)')+'">'+(net>=0?'+':'')+U.fmtNum(net)+'</td>'
+      +'<td data-label="Recorded status">'+(!activeExpenses(t).length&&!activeReimb(t).length?'<span class="pill slate">no amounts</span>':r>=e?'<span class="pill teal">covered</span>':'<span class="pill amber">uncovered</span>')+'</td></tr>'; }).join('')
    +'</tbody></table></div><div class="card-foot"><span>All amounts in RWF · admin-only module</span><span class="mono strong" style="color:'+(d.balance>=0?'var(--pos)':'var(--crit)')+'">Net '+U.fmtRWF(d.balance)+'</span></div></div></div>'
    +'<div class="c4"><div class="col" style="gap:14px">'
     +UI.card({title:'Reimbursement sources',sub:'Where funds came from',icon:'building-2',body:(function(){
@@ -159,10 +172,10 @@ function table(){
       const keys=Object.keys(g); const max=Math.max.apply(null,keys.map(k=>g[k]).concat([1]));
       return keys.length?keys.map(k=>'<div style="margin-bottom:9px"><div class="row between"><span class="xs">'+U.esc(k)+'</span><span class="mono xs faint">'+U.fmtNum(g[k])+'</span></div><div class="meter teal" style="margin-top:4px"><i style="width:'+(g[k]/max*100)+'%"></i></div></div>').join(''):'<p class="xs faint">No reimbursements recorded.</p>';
     })()})+'</div></div></div>'
-   +'<div class="grid-12" style="margin-top:14px"><div class="c4">'+averagesCard()+'</div><div class="c8">'+UI.card({title:'Monthly cash flow',sub:'Expenses against reimbursements, month by month',icon:'chart-line',
+   +'<div class="grid-12" style="margin-top:14px"><div class="c4">'+averagesCard()+'</div><div class="c8">'+UI.card({title:'By training start month',sub:'Recorded totals grouped by session start, not payment date',icon:'chart-line',
       tools:'<span class="pill gold">RWF</span><span class="pill teal">reimbursed</span><span class="pill amber">expenses</span>',
       body:'<div id="revChart"></div>',
-      foot:'<span>Hover a month for exact figures</span><span class="mono">'+d.list.length+' sessions</span>'})+'</div></div>';
+      foot:'<span>Grouped by session start month · hover for exact figures</span><span class="mono">'+d.list.length+' sessions</span>'})+'</div></div>';
 }
 /* A ticket records places actually entered by the user, not a GPS trace. Google
    supplies a suggested driving route and may choose different roads than the vehicle. */
@@ -605,11 +618,13 @@ M.render=function(root,params){
   const d=data();
   root.innerHTML='<div class="page-head"><div><h1>Training and travel finance</h1><div class="sub">Separate records with a combined overview.</div></div></div>'
    +'<div class="row" role="group" aria-label="Finance views" style="gap:8px;flex-wrap:wrap">'+[['combined','Combined dashboard'],['training','Training dashboard'],['travel','Travel dashboard']].map(([id,label])=>'<button class="btn '+(revenueTab===id?'primary':'')+'" data-finance-tab="'+id+'" aria-pressed="'+(revenueTab===id)+'">'+label+'</button>').join('')+'</div>'
-   +(revenueTab==='combined'?financeDashboard(true):revenueTab==='travel'?financeDashboard(false)+travelView():'<div class="page-head"><div><h2>Training revenue</h2><div class="sub">Training sessions, expenses and reimbursements.</div></div><div class="actions"><button class="btn" data-export>'+UI.ic('download',15)+' Export</button><button class="btn primary" data-add>'+UI.ic('plus',15)+' Log session</button></div></div>'+kpis()+'<div id="revenueMaps"><div class="hint">Loading training maps…</div></div>'+table());
+   +(revenueTab==='combined'?financeDashboard(true):revenueTab==='travel'?financeDashboard(false)+travelView():'<div class="page-head"><div><h2>Training revenue</h2><div class="sub">Training sessions, expenses and reimbursements.</div></div><div class="actions"><button class="btn" data-export>'+UI.ic('download',15)+' Export</button><button class="btn primary" data-add>'+UI.ic('plus',15)+' Log session</button></div></div>'+kpis()+trainingAnalysis()+table()+'<details class="training-map-section"><summary>Training locations and map</summary><div id="revenueMaps"><div class="hint">Loading training maps…</div></div></details>');
   root.querySelectorAll('[data-finance-tab]').forEach(b=>b.onclick=()=>{revenueTab=b.dataset.financeTab;M.render(root,params);});
   if(revenueTab==='travel'){mountTravel(root);return;}
   if(revenueTab!=='training')return;
-  mountMaps(root);
+  const mapSection=root.querySelector('.training-map-section');
+  let mapsMounted=false;
+  mapSection.addEventListener('toggle',()=>{if(mapSection.open&&!mapsMounted){mapsMounted=true;mountMaps(root);}});
   root.querySelector('[data-add]').onclick=addSession;
   root.querySelector('[data-export]').onclick=()=>{
     const rows=[['Session','Organizer','Location','Start','End','Expenses','Reimbursed','Net']].concat(d.list.map(t=>{ const e=sumExp(t),r=sumReimb(t); return [t.title,t.organizer,t.location,t.start,t.end,e,r,r-e]; }));

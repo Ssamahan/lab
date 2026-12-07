@@ -1,0 +1,67 @@
+# System administrator sign-in: preview and cutover requirements
+
+`sysadmin-preview.html` is a **read-only administrator trial**, not an administrator console. It checks the fixed username `sysadmin`, authenticates the existing administrator identity with Supabase Auth, validates confirmed identity and active Admin role, enrolls or challenges a TOTP factor, and requires an AAL2 token before showing a verification message. It never creates a legacy local session, persists credentials/tokens, or changes the register. After verified MFA, an explicit button can read the protected server register into memory to summarize training finance; it does not import the snapshot into the device. The existing staff recovery page sends Supabase password-recovery email; no recovery link or code is handled by developers. The owner may explicitly choose to test enrollment in this read-only trial; losing the authenticator is not resolved by password reset, so explain that limitation before enrollment. The preview provides a QR and manual authenticator key; robust enrollment recovery remains needed.
+
+## Critical: not yet a secure administrator console
+
+The existing `lab_registers` legacy anonymous SELECT policy and authenticated write policies are broader than administrator access. The existing Admin RPCs check role but do not require AAL2. The application uses browser-local role/session checks and its legacy sync uses broad grants. An AAL2 check in a browser, or merely adding a login page, **does not protect data**. The invitation administration endpoint and other sensitive surfaces also require independent authorization review. Do not link or advertise this preview as production admin login or automatically bridge it into the legacy console.
+
+## Required next steps
+
+1. Audit every table, view, RPC, storage bucket, edge function and legacy sync credential; design least-privilege policies, enforcing active Admin identity and `auth.jwt()->>'aal' = 'aal2'` on **every** sensitive server read and write. Test anonymous, ordinary authenticated, revoked, Admin AAL1 and Admin AAL2 access, including direct REST access and bypass paths. Provide narrowly scoped public visitor snapshots and separate staff permissions without exposing the register.
+2. Finish token lifecycle, server-verified session restoration, sign-out, expiration, MFA enrollment/recovery and rate limiting. Enforce server assurance; do not trust JWT decoding or browser-local flags for authorization. Test an enrolled factor, incorrect code, revoked role, expiration, recovery with an existing factor, and account recovery without an authenticator. Never collect password, codes, QR keys or reset links in chat, logs, or test artifacts.
+3. Integrate the protected API with a conflict-safe, revision-checked local-first sync. Preserve pending offline edits, unsynchronized data and backups; do not replace an existing device's register or force a push. Test concurrent edits and ambiguous writes.
+4. Validate recovery emails and MFA end-to-end using the owner acting directly in their browser. Check redirect origins, email provider, session revocation and account recovery risks; do not send a reset automatically or weaken MFA to work around delivery.
+5. Stage, back up, test and obtain an explicit cutover window before changing existing policies. Legacy visitors and staff clients must be migrated first; revoking existing grants prematurely risks loss of access or stranded offline work. Rollback must preserve records and pending queues.
+
+## Staged work (not deployed)
+
+- `supabase/admin-register-mfa.sql` adds separate AAL2 + active Admin register RPCs with row locking, revision conflict detection and incomplete-document rejection. This is additive only: **the old table and RPC paths remain bypasses**. Locally tested with PGlite, not against Supabase or real JWTs. It does not provide offline reconciliation, restrict other endpoints, or secure production.
+- `secureMfaAdminSync` uses only those RPCs and tracks a separate baseline bound to project origin and JWT subject. Decoding JWT claims here is only a precaution for associating the local baseline; authorization is server-side. Pending pre-cutover work and divergent snapshots are held. It is not integrated with the console. Existing legacy automatic sync, the month vault and other code can still run independently; a cutover must quiesce them and handle already in-flight calls before using this path.
+- The isolated login preview now provides a locally rendered authenticator QR with manual key fallback, clears it on cancel or verification, and ignores late verification responses after cancellation. An unverified factor is removed on ordinary cancellation on a best-effort basis. If cancellation overlaps verification or cleanup fails, factor state must be checked on the server; do not blindly delete a potentially verified factor. Real browser, provider and recovery testing remain required.
+
+## Additional live permission audit (read-only)
+
+The main project also has `lab_register_history` authenticated read/insert policies with `true`, and `lab_report_months` authenticated read/insert/update/delete policies with `true`. `lab_patient_names` policies use the older `lab_is_staff()` predicate, not the new AAL2/Admin check. Tables also have broad grants, including TRUNCATE, which is not governed by row-level policies; actual exposed execution paths and ownership must be tested before changing them. The visitor snapshot publisher and legacy Admin RPCs use role without AAL2. The deployed staff invitation gateway verifies identity and Admin membership but does not require AAL2 before sending mail or using its service key. Staff catalog and roster draft RPCs intentionally use staff roles; decide their minimum assurance separately rather than accidentally removing staff access. A complete cutover must cover these surfaces and inventory other exposed objects, secrets and service-role code; this list is not exhaustive. No live access changes or invitations were made.
+
+### Invitation administration staging
+
+`supabase/admin-mfa-check.sql` and `scripts/staff-invite-mfa-gateway.cjs` stage an additional server-side gate for invitations. The gateway checks the caller's bearer token with the database, which checks both AAL2 and active Admin membership, before any service-key invitation request. The existing role lookup remains a second check. These files are not installed or wired into the deployed Edge function; the existing invitation endpoint still permits an active Admin at AAL1. The checks and simulated provider tests do not eliminate the race between a membership check and an external invitation operation, and do not establish production readiness. Cutover still needs deployment coordination, revocation behavior and end-to-end verification.
+
+### Offline reconciliation prototype
+
+`assets/js/core/mfa-reconciliation.js` contains isolated, read-only comparison and three-way proposal helpers. The proposal requires a **known common ancestor**; it merges independent object changes, treats concurrently changed arrays as conflicts, and returns no draft if any conflict exists. Nothing writes or publishes. This is not wired to the app and cannot reconcile pre-cutover devices that lack a trustworthy ancestor. A safe user review/backup flow, verified ancestor provenance, review of sensitive fields, all-or-nothing application, in-flight edit checks and revision-checked publishing remain necessary. Do not infer a common ancestor merely from local revision state.
+
+### Fixed-address password recovery in the preview
+
+The isolated sysadmin preview now offers a direct reset request to the fixed confirmed administrator email, using only the existing approved site-origin recovery redirect. It never asks for an address or creates a local administrator session; no message is sent until the user clicks. Tests simulate success and failure. This targets the main Supabase Auth project only, not the separate private-names project or legacy local password. Password recovery does not remove a TOTP factor; safe recovery from a lost authenticator still needs an independently designed and tested process. This preview is not deployed and is not an integrated login.
+
+### Public snapshot publisher staging
+
+`supabase/public-snapshot-mfa.sql` adds a separate MFA-gated wrapper around the reviewed, revision-checked public snapshot publisher. Local PostgreSQL-compatible tests cover anonymous, AAL1, inactive, Viewer, anonymous-session and Admin AAL2 access, plus review, allowlist and revision conflicts. This additive wrapper is not installed or integrated. The existing publisher remains an AAL1 bypass, so no overall security claim can be made until the old path is closed in the coordinated migration.
+
+### Direct-access cutover simulation
+
+`harness/admin-mfa-cutover217.js` creates an isolated representative PostgreSQL database, demonstrates the legacy anonymous table and AAL1 Admin RPC bypasses, then simulates revoking direct grants (including TRUNCATE) and old RPC execute privileges. It tests that active AAL2 Admin can still use CAS, AAL1 and revoked users cannot, and a Viewer can access only the separate staff projection. This is not a migration and covers neither all objects nor real Supabase, in-flight legacy clients, visitor replacement, private-project integration or offline reconciliation. Applying those revokes live now would break current workflows and strand unsynchronized work.
+
+### Live additive read foundation (not cutover)
+
+A narrow additive migration installed `lab_require_mfa_admin()` and `lab_mfa_admin_read_register()` in the main project. Both require a server-verified AAL2 token and an active, non-anonymous Admin via `lab_my_access_role()`. Anonymous EXECUTE was verified absent, authenticated EXECUTE present. The guarded write RPC, invitation changes, revocations, client integration and MFA enrollment are not installed. The existing broad legacy paths remain open; this migration does not protect the entire register and does not make sign-in functional. No register records were changed.
+
+`assets/js/core/mfa-session.js` is an isolated, memory-only session prototype. It checks the server identity and AAL2/Admin RPC before accepting an MFA-verified session and after every token refresh; concurrent refreshes coalesce and sign-out prevents delayed refresh from restoring access. It is not wired to the console or preview. No browser session persistence, offline sign-in, lost-authenticator recovery, private-names federation or production security cutover is provided. Server authorization must still be enforced for every sensitive operation; the session object is not an authorization boundary.
+
+### Protected read-only finance preview (not deployed)
+
+The read-only `sysadmin-preview.html` now uses the memory-only session component after password and TOTP verification, and requires the live AAL2/Admin RPC before enabling its read-only finance button. Only a user action invokes `lab_mfa_admin_read_register`; the page computes a small financial summary in memory and discards the response on sign-out. It never saves, syncs, reconciles, publishes, changes the local register or creates a legacy console session. A rejected read or sign-out during a read shows no data. Automated tests use fake credentials and records; no real login has been tested.
+
+This is not the full console connection. The existing legacy register paths remain broad and the console still uses device-local passwords. Supabase MFA factor enrollment, WebView behavior, password recovery, role revocation, live data completeness, cross-project private names, and full server-authorized read/write integration all require end-to-end testing and a safe cutover. Do not advertise this preview as production-ready or invite enrollment yet.
+
+### Baseline comparison and automated checks
+
+The staged MFA sync now compares JSON objects without relying on key order (PostgreSQL `jsonb` can reorder keys), while still treating array order as significant. If the protected remote snapshot and the device snapshot are semantically identical, it records the revision without importing or replacing the local register. A difference, a pending pre-cutover queue, or a different user/project still stops for reconciliation. This is not a full reconciliation implementation and does not quiesce the legacy sync loop.
+
+A CI job now runs the isolated MFA, session lifecycle, sync preservation, invitation, snapshot and cutover-simulation tests on pull requests. These tests use synthetic users and records and do not prove the production legacy permissions are closed. A subsequent live metadata check still found anonymous SELECT on `lab_registers` and authenticated SELECT/UPDATE/TRUNCATE grants on `lab_registers`, `lab_register_history` and `lab_report_months`; effective access also depends on RLS for operations it covers. These legacy grants have not been changed. Coordinated migration and real end-to-end login and authorization checks remain blockers.
+
+### Re-checking a still-valid session
+
+The staged session now checks the server's current MFA/Admin gate before each use of an unexpired access token, so a role revocation blocks the next protected operation rather than waiting for token expiry. A failed check or network error fails closed. This protects only code using the staged session and the AAL2 endpoints; it does not restrict the live legacy endpoints or create a console session.

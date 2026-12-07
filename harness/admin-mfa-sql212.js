@@ -1,0 +1,30 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{PGlite}=require('@electric-sql/pglite');
+(async()=>{const db=new PGlite();try{
+ await db.exec(`create role anon;create role authenticated;create schema auth;
+ create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb$$;
+ create function auth.uid() returns uuid language sql stable as $$select nullif(auth.jwt()->>'sub','')::uuid$$;
+ create table public.lab_access_members(user_id uuid primary key,role text,active boolean);
+ create function public.lab_my_access_role() returns text language sql stable security definer set search_path='' as $$select m.role from public.lab_access_members m where m.user_id=auth.uid() and m.active is true and coalesce((auth.jwt()->>'is_anonymous')::boolean,true) is false$$;
+ create table public.lab_registers(id text primary key,data jsonb not null,revision bigint not null,updated_at timestamptz default now(),client_id text,updated_by text);
+ create function public.bump_revision() returns trigger language plpgsql as $$begin new.revision=old.revision+1;return new;end$$;
+ create trigger bump before update on public.lab_registers for each row execute function public.bump_revision();
+ insert into public.lab_registers(id,data,revision) values('ruli-dh','{"samples":[],"workingPlans":{"saved":true}}',12);
+ insert into public.lab_access_members values('11111111-1111-4111-8111-111111111111','Admin',true),('22222222-2222-4222-8222-222222222222','Viewer',true),('33333333-3333-4333-8333-333333333333','Admin',false);`);
+ await db.exec(fs.readFileSync(path.join(__dirname,'../supabase/admin-register-mfa.sql'),'utf8'));
+ await db.exec(fs.readFileSync(path.join(__dirname,'../supabase/admin-mfa-check.sql'),'utf8'));
+ const claims=async(c)=>db.query("select set_config('request.jwt.claims',$1,false)",[JSON.stringify(c)]);
+ const run=sql=>db.query(sql),read=()=>run('select public.lab_mfa_admin_read_register() as result');
+ const write=()=>run(`select public.lab_mfa_admin_write_register(12,'{"samples":[],"workingPlans":{"saved":true}}','device') as rev`);
+ const denied=async(fn)=>assert.rejects(fn,e=>e.code==='42501');
+ await db.exec('set role anon');await denied(read);await denied(write);await denied(()=>run('select public.lab_require_mfa_admin()'));await db.exec('reset role');
+ await db.exec('set role authenticated');
+ for(const c of [{},{sub:'11111111-1111-4111-8111-111111111111',aal:'aal1',is_anonymous:false},{sub:'22222222-2222-4222-8222-222222222222',aal:'aal2',is_anonymous:false},{sub:'33333333-3333-4333-8333-333333333333',aal:'aal2',is_anonymous:false},{sub:'11111111-1111-4111-8111-111111111111',aal:'aal2',is_anonymous:true}]){await claims(c);await denied(read);await denied(write);await denied(()=>run('select public.lab_require_mfa_admin()'));}
+ await claims({sub:'11111111-1111-4111-8111-111111111111',aal:'aal2',is_anonymous:false});
+ let check=await run('select public.lab_require_mfa_admin() as allowed');assert.equal(check.rows[0].allowed,true);
+ let r=await read();assert.equal(r.rows[0].result.revision,12);assert.equal(r.rows[0].result.data.workingPlans.saved,true);
+ await assert.rejects(()=>run(`select public.lab_mfa_admin_write_register(12,'{"samples":[]}'::jsonb,'device')`),e=>e.code==='22023');
+ r=await write();assert.equal(Number(r.rows[0].rev),13);await assert.rejects(write,e=>e.code==='40001');
+ r=await read();assert.equal(r.rows[0].result.revision,13);assert.equal(r.rows[0].result.data.workingPlans.saved,true);
+ console.log('admin-mfa-sql212: isolated PostgreSQL tests for anon, AAL1, roles, inactive users, AAL2, CAS and incomplete snapshots passed');
+ }finally{await db.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
