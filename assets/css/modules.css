@@ -1128,3 +1128,5 @@ body{font-family:var(--font-ui);background:var(--bg);color:var(--text)}
  .revenue-ledger td[data-label]:before{content:attr(data-label);display:block;font-size:10px;color:var(--text-muted);font-weight:600;margin-bottom:3px}
  .revenue-ledger td.hide-sm{display:block!important}
 }
+.auth-server-trial{display:flex;flex-direction:column;gap:4px;border:1px solid #cce5de;border-radius:9px;background:#f2faf7;padding:11px 13px;margin-top:16px}.auth-server-trial a{color:#0f766e;font-weight:700;font-size:12px;text-decoration:none}.auth-server-trial span{font-size:11px;color:#60786f;line-height:1.45}
+[data-theme="ink"] .auth-server-trial{background:#1d332d;border-color:#34574b}[data-theme="ink"] .auth-server-trial a{color:#5eead4}[data-theme="ink"] .auth-server-trial span{color:#bdd6cc}
