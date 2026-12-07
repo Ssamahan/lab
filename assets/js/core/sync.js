@@ -856,16 +856,33 @@ function applyRemote(remote){
 /* Explicit migration path: no legacy table fallback and no automatic overwrite of
    a device's pre-cutover queue. Only a server-verified Admin token can use the RPCs.
    This does not enable the cutover or replace the existing sync cycle yet. */
-SY.secureAdminSync=async function(token){
+/* The verified read anchors a revision to both project and authenticated subject.
+   The server still validates every token and authorizes every request; these
+   untrusted decoded fields are only a client-side safeguard against wrong baselines. */
+function mfaBaselineIdentity(token,endpoint){
+  try{
+    const part=String(token).split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
+    const claims=JSON.parse(atob(part));const url=new URL(endpoint);
+    if(typeof claims.sub!=='string'||!claims.sub||claims.aal!=='aal2'||url.protocol!=='https:')return null;
+    return {subject:claims.sub,endpoint:url.origin};
+  }catch(_){return null;}
+}
+async function guardedAdminSync(token,strictMfa){
   if(busy) return {ok:false,reason:'busy'};
   const c=cfg();
   if(!window.LSAdminTransport||!c.url||!c.key) throw new Error('Secure sync is not configured');
-  const transport=window.LSAdminTransport.createAdminTransport({endpoint:c.url,key:c.key,fetch:window.fetch.bind(window)});
+  const factory=strictMfa?window.LSAdminTransport.createMfaAdminTransport:window.LSAdminTransport.createAdminTransport;
+  if(typeof factory!=='function') throw new Error('Secure sync is not configured');
+  const transport=factory({endpoint:c.url,key:c.key,fetch:window.fetch.bind(window)});
+  const baseKey=strictMfa?'mfaSecureBaseRevision':'secureBaseRevision';
+  const identity=strictMfa?mfaBaselineIdentity(token,c.url):null;
+  if(strictMfa&&!identity) return {ok:false,reason:'invalid_session'};
   busy=true;
   try{
     const pending=S.pendingChanges?S.pendingChanges():0;
     if(pending){
-      const base=state().secureBaseRevision;
+      const stored=state()[baseKey];
+      const base=strictMfa&&stored&&stored.subject===identity.subject&&stored.endpoint===identity.endpoint?stored.revision:strictMfa?null:stored;
       if(!Number.isSafeInteger(base)||base<1) return {ok:false,reason:'needs_reconciliation'};
       const snapshot=JSON.stringify(S.db());
       const data=JSON.parse(snapshot);
@@ -874,7 +891,7 @@ SY.secureAdminSync=async function(token){
       const revision=await transport.write(token,base,data,deviceId());
       // Only acknowledge the exact snapshot sent, never edits made in flight.
       if(S.clearPending&&S.pendingChanges()===pending&&JSON.stringify(S.db())===snapshot) S.clearPending();
-      setState({secureBaseRevision:revision,lastRevision:revision,lastPushAt:U.nowISO(),lastError:null});
+      setState({[baseKey]:strictMfa?Object.assign({revision},identity):revision,lastRevision:revision,lastPushAt:U.nowISO(),lastError:null});
       return {ok:true,action:'written',revision};
     }
     const before=JSON.stringify(S.db());
@@ -885,10 +902,13 @@ SY.secureAdminSync=async function(token){
     // Do not choose either document until a human-safe reconciliation exists.
     if(JSON.stringify(remote.data)!==before) return {ok:false,reason:'needs_reconciliation'};
     applyRemote(remote);
-    setState({secureBaseRevision:remote.revision});
+    setState({[baseKey]:strictMfa?Object.assign({revision:remote.revision},identity):remote.revision});
     return {ok:true,action:'read',revision:remote.revision};
   }finally{busy=false;}
-};
+}
+SY.secureAdminSync=token=>guardedAdminSync(token,false);
+/* Staged only: never fall back to legacy RPCs, and never trust their revision baseline. */
+SY.secureMfaAdminSync=token=>guardedAdminSync(token,true);
 
 /* A pulled change should be on screen at once — but never under the user's fingers.
    If a field has focus, the redraw waits for the field to lose it. */

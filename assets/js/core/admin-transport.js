@@ -3,7 +3,7 @@
 (function(root){
 'use strict';
 function failure(code){const error=new Error(code);error.code=code;return error;}
-function createAdminTransport(config){
+function createTransport(config,names){
  let url;
  try{url=new URL(config.endpoint);}catch(_){throw new Error('Invalid transport configuration');}
  if(url.protocol!=='https:'||url.username||url.password||url.pathname!=='/'||url.search||url.hash||
@@ -27,7 +27,7 @@ function createAdminTransport(config){
  }
  return {
   async read(token){
-   const result=await call('lab_admin_read_register',token,{},false);
+   const result=await call(names.read,token,{},false);
    if(!result||!result.data||typeof result.data!=='object'||Array.isArray(result.data)||
       !Number.isSafeInteger(result.revision)||result.revision<1)throw failure('invalid_response');
    return result;
@@ -35,12 +35,14 @@ function createAdminTransport(config){
   async write(token,revision,data,clientId){
    if(!Number.isSafeInteger(revision)||revision<1||!data||typeof data!=='object'||Array.isArray(data)||
       typeof clientId!=='string'||clientId.length<1||clientId.length>128)throw failure('invalid_request');
-   const result=await call('lab_admin_write_register',token,{p_expected_revision:revision,p_data:data,p_client_id:clientId},true);
+   const result=await call(names.write,token,{p_expected_revision:revision,p_data:data,p_client_id:clientId},true);
    if(!Number.isSafeInteger(result)||result<=revision)throw failure('unknown_write');
    return result;
   }
  };
 }
-if(typeof module==='object'&&module.exports)module.exports={createAdminTransport};
-else root.LSAdminTransport={createAdminTransport};
+function createAdminTransport(config){return createTransport(config,{read:'lab_admin_read_register',write:'lab_admin_write_register'});}
+function createMfaAdminTransport(config){return createTransport(config,{read:'lab_mfa_admin_read_register',write:'lab_mfa_admin_write_register'});}
+if(typeof module==='object'&&module.exports)module.exports={createAdminTransport,createMfaAdminTransport};
+else root.LSAdminTransport={createAdminTransport,createMfaAdminTransport};
 })(typeof window!=='undefined'?window:globalThis);
