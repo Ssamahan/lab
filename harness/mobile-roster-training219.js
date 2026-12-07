@@ -1,0 +1,21 @@
+const {boot,ok,done}=require('./env');
+(async()=>{
+ const {w,go,errors}=await boot('#/roster'), d=w.document,S=w.LS.store,U=w.LSU;
+ const days=S.weekDates(S.weekStart(U.todayISO())), start=days[0], staff=S.activeStaff()[0];
+ days.forEach(day=>{const m=day.slice(0,7),ds=days.filter(x=>x.slice(0,7)===m);S.db().workingPlans[m]={primary:{dates:ds,staff:[{id:staff.id,name:staff.name,codes:ds.map(()=> 'D')}]}};});
+ S.db().unitRosters[start]={weekStart:start,assignments:{[days[0]]:{Reception:staff.name}}};
+ d.querySelector('[data-view="week"]').click(); await new Promise(r=>setTimeout(r,100));
+ ok(d.querySelectorAll('.weekly-mobile .week-day-card').length===7,'one mobile roster card per day');
+ const first=d.querySelector('.weekly-mobile .week-day-card');
+ ok(first.textContent.includes('Reception')&&first.textContent.includes(staff.name),'full service and assigned name are shown');
+ ok(first.querySelector('[data-wcell]')&&first.querySelector('[data-night]'),'mobile allocation and night handlers retain target data');
+ ok([...d.querySelectorAll('.weekly-mobile .week-day-card')].slice(5).every(x=>x.textContent.includes('Unit duty')),'weekend duty remains shown');
+ ok([...d.querySelectorAll('.weekly-mobile .week-day-card')].every(x=>x.textContent.includes('Temperature monitoring')&&x.textContent.includes('Night')),'daily monitoring and night cover retained');
+ const long='A very long training title covering infection prevention and advanced laboratory quality assurance across health centres';
+ S.db().trainings.unshift({id:'mobile219',title:long,organizer:'Example organizer',location:'Kigali',start:'2026-01-01',end:'2026-01-02',attendees:[staff.id]});
+ await go('#/training'); d.querySelector('[data-search-training]').click();
+ const row=d.querySelector('[data-tr="mobile219"]');
+ ok(row&&row.querySelector('.primary-cell b').textContent===long,'training title remains complete');
+ ok(row&&['Organizer','Location','Dates','Attendees','Certificate'].every(x=>row.querySelector('[data-label="'+x+'"]')),'training details retain labels and content');
+ ok(!errors.length,'no runtime errors',errors.join(' | '));done('mobile-roster-training219');
+})().catch(e=>{console.error(e);process.exit(1)});

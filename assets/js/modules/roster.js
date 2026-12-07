@@ -570,8 +570,7 @@ function weekView(){
       +'<div style="font-family:var(--font-mono);font-size:10.5px;color:'+(today?'var(--gold)':'var(--text-muted)')+'">'+U.parseISO(iso).getDate()+'</div>'
       +(we||hol?'<div style="font-size:8.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--gold)">'+U.esc(hol?'holiday':'unit duty')+'</div>':'')+'</th>';
   }).join('')+'</tr></thead>';
-  const body=svcs.map((sv,serviceIndex)=>'<tr><td class="staff-cell"><div class="nm">'+U.esc(sv.name)+'</div><div class="rl mono">'+U.esc(sv.code)+' · min '+sv.min+'</div></td>'
-    +dates.map(iso=>{
+  const serviceCell=(iso,sv,serviceIndex)=>{
       const name=cellStaff(iso,sv.name); const st=name?statusOf(iso,name):null;
       const danger=st&&(st.kind==='off'||st.kind==='secondcall'||st.kind==='training'||st.kind==='leave'||st.kind==='exited');
       /* The shift code belongs on the working plan, not repeated in every service
@@ -606,7 +605,20 @@ function weekView(){
         +(name&&uo(iso,name)?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">UO conflict · not available</span>':'')
         +(breach?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">rule</span>':'')
         +'</td>';
-    }).join('')+'</tr>').join('');
+    };
+  const body=svcs.map((sv,serviceIndex)=>'<tr><td class="staff-cell"><div class="nm">'+U.esc(sv.name)+'</div><div class="rl mono">'+U.esc(sv.code)+' · min '+sv.min+'</div></td>'
+    +dates.map(iso=>serviceCell(iso,sv,serviceIndex)).join('')+'</tr>').join('');
+  // Day cards preserve full names, conflict warnings and the same allocation handlers.
+  const mobileWeek=dates.map(iso=>{
+    const holiday=displayHoliday(iso), isUnit=weekendish(iso), night=S.nightCover(iso);
+    const rows=isUnit
+      ? '<tr><th scope="row">Unit duty</th>'+serviceCell(iso,svcs[0]||{name:'',code:'',min:0},0).replace(/ rowspan="[0-9]+"/,'')+'</tr>'
+      : svcs.map(sv=>'<tr><th scope="row">'+U.esc(sv.name)+'</th>'+serviceCell(iso,sv,0)+'</tr>').join('');
+    const nightText=night.name?U.esc(night.name):night.source==='training-conflict'?'Training conflict · review night':night.source==='uo-conflict'?'UO conflict · review night':'—';
+    return '<section class="week-day-card'+(holiday?' holiday':'')+'"><h3>'+U.esc(U.DOWL[U.dow(iso)]+' · '+U.fmtDate(iso))+(isUnit?' <small>'+U.esc(holiday?holiday.name:weekendLabel(iso)+' · unit duty')+'</small>':'')+'</h3>'
+      +'<table><tbody>'+rows+'<tr><th scope="row">Temperature monitoring <small>Additional task</small></th><td>'+U.esc(temperature[iso]||'—')+'</td></tr>'
+      +'<tr><th scope="row">Night <small>17:00–08:00</small></th><td data-night="'+iso+'">'+nightText+(night.source==='manual'?' · by hand':night.source==='plan'?' · plan':night.source==='pattern'?' · pattern':'')+'</td></tr></tbody></table></section>';
+  }).join('');
   const load={};
   dates.forEach(iso=>svcs.forEach(sv=>{ const n=cellStaff(iso,sv.name); if(n&&!S.trainingFor(n,iso)&&!uo(iso,n)) load[n]=(load[n]||0)+1; }));
   const maxLoad=Math.max.apply(null,Object.values(load).concat([1]));
@@ -623,7 +635,7 @@ function weekView(){
     +'<button class="btn sm" data-week-pdf>'+UI.ic('file-text',13)+' PDF</button>'
     +'<button class="btn sm" data-week-xlsx>'+UI.ic('table-2',13)+' XLSX</button>'
     +'<button class="btn sm primary" data-week-sheet>'+UI.ic('file-down',13)+' Sheet</button></div></div>'
-    +'<div class="grid-12"><div class="c9"><div class="card table-card"><div class="dt-scroll" style="max-height:none"><table class="cal"><thead>'+head.slice(7)+'<tbody>'+body+'</tbody>'
+    +'<div class="grid-12"><div class="c9"><div class="card table-card weekly-roster-card"><div class="dt-scroll weekly-desktop" style="max-height:none"><table class="cal"><thead>'+head.slice(7)+'<tbody>'+body+'</tbody>'
     +'<tfoot>'
     +'<tr data-temperature-row><td class="staff-cell"><div class="nm">Temperature monitoring · additional task</div><div class="rl">Suggested day-duty staff reads and records on log sheets · not a service</div></td>'
     +dates.map(iso=>'<td class="day '+(weekendish(iso)?'wkend':'')+'">'+(temperature[iso]?'<span class="small pn-wrap">'+temperature[iso].split(' · ').map(n=>U.nameHTML(n,{cls:'weekly-name'})).join('<br>')+'</span>':'<span class="xs faint">—</span>')+'</td>').join('')+'</tr>'
@@ -634,7 +646,7 @@ function weekView(){
           :n.source==='pattern'?'<span class="pill slate" style="font-size:8.5px;padding:1px 5px;margin-top:2px">pattern</span>':'';
         return '<td class="day '+(U.dow(iso)>=5?'wkend':'')+'" data-night="'+iso+'" style="cursor:pointer"'+(nm?' data-tip="'+U.esc(nm+' · '+(n.source==='plan'?'from the working plan':'set '+n.source))+'"':'')+'>'
           +(nm?'<span class="small pn-wrap" style="display:block;line-height:1.3">'+U.nameHTML(String(nm),{cls:'weekly-name'})+'</span>':n.source==='training-conflict'?'<span class="pill rose">Training conflict · review night</span>':n.source==='uo-conflict'?'<span class="pill rose">UO conflict · review night</span>':'<span class="xs faint">—</span>')+tag+'</td>'; }).join('')
-    +'</tr></tfoot></table></div>'
+    +'</tr></tfoot></table></div><div class="weekly-mobile">'+mobileWeek+'</div>'
     +'<div class="card-foot"><span>Click any weekday cell to allocate a staff member · '+svcs.length+' services · plan read: '+U.esc(planMonthLabel(dates))+'</span><span class="mono">'+dates.length+' days</span></div></div></div>'
     +'<div class="c3"><div class="col" style="gap:14px">'
       +UI.card({title:'Weekly allocation',sub:'Services covered per staff member',icon:'users',body:Object.keys(load).length?Object.keys(load).sort((a,b)=>load[b]-load[a]).map(n=>'<div style="margin-bottom:8px"><div class="row between"><span class="xs truncate">'+U.esc(n)+'</span><span class="mono xs faint">'+load[n]+'</span></div>'+UI.meter(load[n]/maxLoad*100,'teal')+'</div>').join(''):'<p class="xs faint">No allocations this week.</p>'})
