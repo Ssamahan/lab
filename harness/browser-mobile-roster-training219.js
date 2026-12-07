@@ -15,7 +15,7 @@ const binary=require('@sparticuz/chromium');
     ds.forEach(d=>{const month=d.slice(0,7),dates=ds.filter(x=>x.slice(0,7)===month);S.db().workingPlans[month]={primary:{dates,staff:[{id:p.id,name:p.name,codes:dates.map(()=> 'D')}]}};});
     S.db().unitRosters[ds[0]]={weekStart:ds[0],assignments:{[ds[0]]:{Reception:p.name}}};
     S.db().trainings.unshift({id:'mobile219',title:'A very long training title covering infection prevention and advanced laboratory quality assurance across health centres',organizer:'Example organizer',location:'Kigali',start:'2026-01-01',end:'2026-01-02',attendees:[p.id]});
-    LS.auth.user=LS.auth.VISITOR;LS.shell.route();
+    LS.auth.user=LS.auth.VISITOR; S.db().trainings.unshift({id:'mobile219',title:'A very long training title covering infection prevention and advanced laboratory quality assurance across health centres',organizer:'Example organizer',location:'Kigali',start:'2026-01-01',end:'2026-01-02',attendees:[]}); LS.shell.route();
   });
   await page.locator('[data-view="week"]').click();
   for(const width of [320,390,700]){
