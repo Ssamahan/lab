@@ -11,3 +11,5 @@ External HTTPS links open in a browser. Email recovery links may open in another
 The GitHub Actions workflow uploads a zip containing the APK as a test artifact (retained 90 days). A GitHub account may be needed to download it. Install only after reviewing these limitations; Android may warn about installing an APK outside the Play Store.
 
 The CI smoke test installs and launches the APK on a fresh Android 12 emulator, force-stops and relaunches it without clearing data. It does not establish that login, offline persistence, report loading, export or synchronization work on real devices. The APK artifact is the same build tested in that workflow run.
+
+A manually dispatched Android APK workflow publishes its emulator-tested debug build as a public GitHub prerelease, with a direct APK asset. This remains a test: each manual run produces a different debug signature and cannot safely upgrade a previous installation. No release signing key is stored in this repository.
