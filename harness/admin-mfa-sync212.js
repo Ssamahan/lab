@@ -15,7 +15,10 @@ const assert=require('node:assert/strict'),{boot}=require('./env'),{createMfaAdm
  let r=await sy.secureMfaAdminSync(admin);assert.equal(r.reason,'needs_reconciliation');assert.equal(S.pendingChanges(),count);assert.equal(writes,0);assert.equal(legacy,0);
  S.clearPending();remote.data=JSON.parse(JSON.stringify(S.db()));remote.data.settings.remoteOnly='other';
  r=await sy.secureMfaAdminSync(admin);assert.equal(r.reason,'needs_reconciliation');assert.equal(S.settings().pending,'keep');assert.equal(sy.state().mfaSecureBaseRevision,undefined);
- remote.data=JSON.parse(JSON.stringify(S.db()));r=await sy.secureMfaAdminSync(admin);assert.equal(r.action,'read');assert.equal(sy.state().mfaSecureBaseRevision.revision,80);
+ const reverse=value=>Array.isArray(value)?value.map(reverse):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).reverse().map(k=>[k,reverse(value[k])])):value;
+ remote.data=reverse(JSON.parse(JSON.stringify(S.db())));const originalDb=S.db(),originalSnapshot=JSON.stringify(S.db());r=await sy.secureMfaAdminSync(admin);assert.equal(r.action,'read');assert.equal(sy.state().mfaSecureBaseRevision.revision,80);assert.strictEqual(S.db(),originalDb);assert.equal(JSON.stringify(S.db()),originalSnapshot);
+ // Array ordering matters even where object-key ordering does not.
+ if(remote.data.staff.length>1){remote.data.staff.reverse();r=await sy.secureMfaAdminSync(admin);assert.equal(r.reason,'needs_reconciliation');assert.strictEqual(S.db(),originalDb);}
  S.commit(d=>{d.settings.pending='first';});hook=()=>S.commit(d=>{d.settings.pending='edited-during-send';});r=await sy.secureMfaAdminSync(admin);assert.equal(r.revision,81);assert(S.pendingChanges()>0);assert.equal(S.settings().pending,'edited-during-send');assert.equal(legacy,0);
  r=await sy.secureMfaAdminSync(token('admin-two'));assert.equal(r.reason,'needs_reconciliation');assert.equal(S.settings().pending,'edited-during-send');
  r=await sy.secureMfaAdminSync(token('admin-one','aal1'));assert.equal(r.reason,'invalid_session');

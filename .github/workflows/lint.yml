@@ -45,3 +45,30 @@ jobs:
           python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/lab-mobile-http.log 2>&1 &
           node harness/browser-mobile-roster-training219.js
           node harness/browser-revenue-analysis221.js
+  staged-security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: harness/package-lock.json
+      - name: Install isolated test dependencies
+        working-directory: harness
+        run: npm ci
+      - name: Test MFA and offline preservation with simulated users and data
+        working-directory: harness
+        run: |
+          node sysadmin-preview211.js
+          node mfa-session220.js
+          node admin-mfa-sql212.js
+          node admin-mfa-sync212.js
+          node secure-admin-sync193.js
+          node staff-invite-mfa213.js
+          node mfa-reconciliation214.js
+          node public-snapshot-mfa216.js
+          node admin-mfa-cutover217.js

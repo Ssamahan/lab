@@ -867,6 +867,16 @@ function mfaBaselineIdentity(token,endpoint){
     return {subject:claims.sub,endpoint:url.origin};
   }catch(_){return null;}
 }
+// jsonb does not preserve object-key order. An order-sensitive comparison can
+// strand an otherwise identical register after a server round trip. Arrays do
+// retain order: treating them as sets could silently lose meaningful edits.
+function sameJsonValue(a,b){
+  if(a===b)return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
+  if(Array.isArray(a)||Array.isArray(b))return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>sameJsonValue(v,b[i]));
+  const keys=Object.keys(a),other=Object.keys(b);
+  return keys.length===other.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&sameJsonValue(a[k],b[k]));
+}
 async function guardedAdminSync(token,strictMfa){
   if(busy) return {ok:false,reason:'busy'};
   const c=cfg();
@@ -900,8 +910,13 @@ async function guardedAdminSync(token,strictMfa){
       return {ok:false,reason:'local_changed'};
     // An empty queue alone does not prove this device has every remote record.
     // Do not choose either document until a human-safe reconciliation exists.
-    if(JSON.stringify(remote.data)!==before) return {ok:false,reason:'needs_reconciliation'};
-    applyRemote(remote);
+    if(strictMfa){
+      if(!sameJsonValue(remote.data,JSON.parse(before))) return {ok:false,reason:'needs_reconciliation'};
+      // Identical data need no import: retain the exact device register and queue.
+    }else{
+      if(JSON.stringify(remote.data)!==before) return {ok:false,reason:'needs_reconciliation'};
+      applyRemote(remote);
+    }
     setState({[baseKey]:strictMfa?Object.assign({revision:remote.revision},identity):remote.revision});
     return {ok:true,action:'read',revision:remote.revision};
   }finally{busy=false;}
