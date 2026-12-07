@@ -1112,3 +1112,19 @@ body{font-family:var(--font-ui);background:var(--bg);color:var(--text)}
   .dt.training-registry .primary-cell{padding:0}
   .weekly-roster-card .card-foot{flex-wrap:wrap;gap:6px}
 }
+
+/* Training finance: readable analysis first, full-width session cards on phones. */
+.training-analysis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 0 16px}
+.training-analysis h3{font-size:14px;margin:0 0 9px}.training-analysis p{line-height:1.5;margin:6px 0}
+.finance-analysis-list{list-style:none;padding:0;margin:0}.finance-analysis-list li{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:7px 0;border-top:1px solid var(--border);font-size:12px}.finance-analysis-list li span{min-width:0;overflow-wrap:anywhere}.finance-analysis-list li strong{white-space:nowrap}
+.training-map-section{margin-top:16px}.training-map-section>summary{cursor:pointer;font-weight:600;padding:12px;border:1px solid var(--border);border-radius:7px;background:var(--surface)}
+@media(max-width:700px){
+ .training-analysis{grid-template-columns:1fr}
+ .revenue-ledger-scroll{overflow:visible}
+ .dt.revenue-ledger,.revenue-ledger tbody{display:block;width:100%;min-width:0}.revenue-ledger thead{display:none}
+ .revenue-ledger tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;padding:12px;border-bottom:1px solid var(--border)}
+ .dt.revenue-ledger tbody td{display:block;min-width:0;height:auto;border:0;padding:3px 0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+ .revenue-ledger td:first-child{grid-column:1/-1}.dt.revenue-ledger .primary-cell{padding:0}.revenue-ledger .primary-cell b,.revenue-ledger .primary-cell small{white-space:normal;overflow-wrap:anywhere}
+ .revenue-ledger td[data-label]:before{content:attr(data-label);display:block;font-size:10px;color:var(--text-muted);font-weight:600;margin-bottom:3px}
+ .revenue-ledger td.hide-sm{display:block!important}
+}
