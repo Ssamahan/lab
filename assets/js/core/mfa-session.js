@@ -32,7 +32,17 @@ function createSession(config){
   async adopt(candidate){clear();const g=generation;try{await validate(candidate,g);}catch(e){if(g===generation)clear();throw e;}},
   async token(){
    if(!access||!refresh)throw error('signed_out');
-   if(now()<expires-60000)return access;
+   if(now()<expires-60000){
+    // Role and MFA assurance can be revoked while a token remains valid. Before
+    // exposing it to a client operation, recheck the current server-side gate.
+    const g=generation,current=access;
+    try{
+     const permitted=await call('/rest/v1/rpc/lab_require_mfa_admin',{},current);
+     if(g!==generation||current!==access)throw error('cancelled');
+     if(permitted!==true)throw error('denied');
+     return current;
+    }catch(e){if(g===generation)clear();throw e;}
+   }
    if(refreshing)return refreshing;
    const g=generation,previous=refresh;
    const operation=(async()=>{try{const next=await call('/auth/v1/token?grant_type=refresh_token',{refresh_token:previous});if(g!==generation)throw error('cancelled');await validate(next,g);return access;}catch(e){if(g===generation)clear();throw e;}})();

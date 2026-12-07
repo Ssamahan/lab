@@ -11,7 +11,10 @@ const assert=require('node:assert/strict');const {createSession}=require('../ass
  };
  const create=()=>createSession({endpoint:'https://example.test',key:'public-key',email:'owner@example.test',fetch,now:()=>now});
  const session=create(),candidate={access_token:'aal2',refresh_token:'refresh',expires_in:120};
- await session.adopt(candidate);assert.equal(await session.token(),'aal2');now=70000;
+ await session.adopt(candidate);assert.equal(await session.token(),'aal2');
+ // An Admin role revoked while the access token is still valid must stop the
+ // next protected operation, not wait for a token refresh.
+ allow=false;await assert.rejects(session.token(),e=>e.code==='denied');await assert.rejects(session.token(),e=>e.code==='signed_out');allow=true;await session.adopt(candidate);now=70000;
  assert.deepEqual(await Promise.all([session.token(),session.token()]),['renewed','renewed']);assert.equal(refreshes,1);
  now=400000;allow=false;await assert.rejects(session.token(),e=>e.code==='denied');await assert.rejects(session.token(),e=>e.code==='signed_out');
  allow=true;identity=false;await assert.rejects(session.adopt(candidate),e=>e.code==='denied');identity=true;
