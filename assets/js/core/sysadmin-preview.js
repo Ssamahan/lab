@@ -1,4 +1,4 @@
-/* Isolated authentication preview. Never creates a legacy local session or reads/writes register data. */
+/* Isolated authentication preview. Never creates a legacy local session or writes register data. */
 (function(){
 'use strict';
 const EMAIL='smhnklvn@gmail.com',cfg=window.LS_SHARED||{},doc=document;
@@ -6,6 +6,7 @@ const login=doc.querySelector('#login'),verify=doc.querySelector('#verify'),enro
 const username=doc.querySelector('#username'),password=doc.querySelector('#password'),code=doc.querySelector('#code'),secret=doc.querySelector('#secret'),qr=doc.querySelector('#qr'),manual=doc.querySelector('#manual-key'),copyStatus=doc.querySelector('#copy-status');
 let base='',token='',factor='',busy=false,generation=0,newFactor=false,verifying=false;
 try{const u=new URL(cfg.endpoint);if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash||!cfg.key)throw Error('config');base=u.origin;}catch(_){status.textContent='Authentication is not configured.';login.querySelector('button').disabled=true;return;}
+const serverSession=window.LSMfaSession.createSession({endpoint:base,key:cfg.key,email:EMAIL,fetch:(...args)=>fetch(...args)});
 const common={apikey:cfg.key,'Content-Type':'application/json'},opts={cache:'no-store',credentials:'omit',redirect:'error'};
 async function request(path,method,body,bearer){
  const headers=Object.assign({},common,bearer?{Authorization:'Bearer '+bearer}:{});
@@ -18,7 +19,7 @@ async function checkedUser(t){
  if(await request('/rest/v1/rpc/lab_my_access_role','POST',{},t)!=='Admin')throw Error('role');
  return user;
 }
-function clear(){generation++;token='';factor='';newFactor=false;password.value='';code.value='';secret.value='';manual.hidden=true;copyStatus.textContent='';qr.removeAttribute('src');qr.hidden=true;enroll.hidden=true;verify.hidden=true;success.hidden=true;login.hidden=false;doc.querySelector('#reset-link').hidden=false;}
+function clear(){generation++;serverSession.clear();doc.querySelector('#finance-result').replaceChildren();doc.querySelector('#finance-status').textContent='';token='';factor='';newFactor=false;password.value='';code.value='';secret.value='';manual.hidden=true;copyStatus.textContent='';qr.removeAttribute('src');qr.hidden=true;enroll.hidden=true;verify.hidden=true;success.hidden=true;login.hidden=false;doc.querySelector('#reset-link').hidden=false;}
 async function discardUnverified(t,id){
  if(!t||!id)return;
  try{await fetch(base+'/auth/v1/factors/'+encodeURIComponent(id),Object.assign({},opts,{method:'DELETE',headers:Object.assign({},common,{Authorization:'Bearer '+t})}));}catch(_){}
@@ -91,10 +92,40 @@ verify.addEventListener('submit',async event=>{
   if(started!==generation)return;if(!challenge.id)throw Error('challenge');
   const result=await request('/auth/v1/factors/'+encodeURIComponent(selected)+'/verify','POST',{challenge_id:challenge.id,code:otp},current);
   if(!result.access_token||aal(result.access_token)!=='aal2')throw Error('assurance');
-  await checkedUser(result.access_token);if(started!==generation)return;token=result.access_token;newFactor=false;code.value='';secret.value='';manual.hidden=true;copyStatus.textContent='';qr.removeAttribute('src');qr.hidden=true;enroll.hidden=true;verify.hidden=true;success.hidden=false;status.textContent='Two-factor authentication verified.';
+  await checkedUser(result.access_token);if(started!==generation)return;await serverSession.adopt(result);if(started!==generation){serverSession.clear();return;}token=result.access_token;newFactor=false;code.value='';secret.value='';manual.hidden=true;copyStatus.textContent='';qr.removeAttribute('src');qr.hidden=true;enroll.hidden=true;verify.hidden=true;success.hidden=false;status.textContent='Two-factor authentication verified.';
  }catch(_){if(started===generation){code.value='';status.textContent='The code could not be verified. Check the code and connection, then try again.';}}
  finally{busy=false;verifying=false;verify.querySelector('button').disabled=false;}
 });
+// This preview reads the live snapshot only on explicit request. It does not
+// initialize the console, alter localStorage, reconcile queues or publish data.
+let financeBusy=false;
+doc.querySelector('#load-finance').onclick=async()=>{
+ if(financeBusy||success.hidden)return;
+ financeBusy=true;const started=generation,button=doc.querySelector('#load-finance'),notice=doc.querySelector('#finance-status'),out=doc.querySelector('#finance-result');
+ button.disabled=true;notice.textContent='Reading the protected snapshot…';out.replaceChildren();
+ try{
+  const active=await serverSession.token();if(started!==generation)return;
+  const snapshot=await request('/rest/v1/rpc/lab_mfa_admin_read_register','POST',{},active);if(started!==generation)return;
+  if(!snapshot||!snapshot.data||!Array.isArray(snapshot.data.trainingExpenses)||!Number.isSafeInteger(snapshot.revision))throw Error('snapshot');
+  const records=snapshot.data.trainingExpenses.filter(t=>t&&typeof t==='object'&&!t.deleted);
+  let expenses=0,received=0,gap=0,incomplete=0;
+  for(const row of records){
+   let e=0,r=0;
+   for(const [lines,kind] of [[row.expenses,'expense'],[row.reimbursements,'received']]){
+    if(lines!=null&&!Array.isArray(lines)){incomplete++;continue;}
+    for(const line of lines||[]){if(!line||line.deleted)continue;const n=line.amount;if(typeof n!=='number'||!Number.isSafeInteger(n)||n<0){incomplete++;continue;}if(kind==='expense')e+=n;else r+=n;}
+   }
+   expenses+=e;received+=r;gap+=Math.max(0,e-r);
+  }
+  if(![expenses,received,gap].every(Number.isSafeInteger))throw Error('amount');
+  const add=(label,value)=>{const p=doc.createElement('p'),strong=doc.createElement('strong');strong.textContent=label+': ';p.append(strong,doc.createTextNode(value));out.appendChild(p);};
+  const fmt=n=>new Intl.NumberFormat('en').format(n)+' RWF';
+  add('Sessions',String(records.length));add('Recorded expenses',fmt(expenses));add('Reimbursements received',fmt(received));add('Received minus expenses',fmt(received-expenses));add('Uncovered expenses by session',fmt(gap));
+  if(incomplete)add('Warning',incomplete+' invalid or incomplete amount entries were excluded; totals may be incomplete.');
+  notice.textContent='Read-only server snapshot · revision '+snapshot.revision+'. No device data or pending work was changed.';
+ }catch(_){if(started===generation){out.replaceChildren();notice.textContent='Could not read the protected snapshot. Check your session and connection; no data was changed.';}}
+ finally{financeBusy=false;button.disabled=false;}
+};
 doc.querySelector('#cancel').onclick=doc.querySelector('#cancel-enrollment').onclick=()=>{const t=token,id=newFactor&&!verifying?factor:'';clear();if(id)void discardUnverified(t,id);status.textContent='Sign-in cancelled.';};
-doc.querySelector('#signout').onclick=async()=>{const t=token;clear();status.textContent='Signed out.';if(t)try{await fetch(base+'/auth/v1/logout',Object.assign({},opts,{method:'POST',headers:Object.assign({},common,{Authorization:'Bearer '+t})}));}catch(_){} };
+doc.querySelector('#signout').onclick=async()=>{const signingOut=serverSession.signOut();clear();status.textContent='Signed out.';await signingOut;};
 })();
