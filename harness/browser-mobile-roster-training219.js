@@ -32,6 +32,7 @@ const binary=require('@sparticuz/chromium');
       const title=row.querySelector('.primary-cell b'),cells=[...row.children],r=row.getBoundingClientRect(),t=title.getBoundingClientRect(),date=row.querySelector('[data-label="Dates"]').getBoundingClientRect();
       return {scroll:row.scrollWidth,client:row.clientWidth,rowWidth:r.width,titleWidth:t.width,titleTop:t.top,titleBottom:t.bottom,dateTop:date.top,display:getComputedStyle(title).whiteSpace,cells:cells.length};
     });
+    if(!((await page.locator('[data-tr="mobile219"] [data-label="Dates"]').first().textContent()).includes('2026')))throw Error('training year missing at '+width);
     if(values.scroll>values.client+1||values.titleWidth<values.rowWidth*.85||values.dateTop<values.titleBottom||values.display==='nowrap')throw Error('training card layout '+width+' '+JSON.stringify(values));
   }
   await page.setViewportSize({width:1200,height:900});
