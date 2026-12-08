@@ -3,8 +3,9 @@ const {chromium}=require('playwright-core'),binary=require('@sparticuz/chromium'
 const fs=require('node:fs');
 (async()=>{const browser=await chromium.launch({executablePath:await binary.executablePath(),args:binary.args,headless:true});try{
  fs.mkdirSync('landing-live-screenshots',{recursive:true});
+ const page=await browser.newPage({viewport:{width:360,height:800},reducedMotion:'reduce'});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  for(const width of [360,768,1280]){
-  const context=await browser.newContext({viewport:{width,height:800},reducedMotion:'reduce'});const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.setViewportSize({width,height:800});
   console.log(`CHECK ${width}px: loading production Workers URL`);
   const liveUrl=new URL('https://lab.smhnklvn.workers.dev/');liveUrl.searchParams.set('live-check',String(Date.now()));
   const response=await page.goto(liveUrl.href,{waitUntil:'domcontentloaded',timeout:45000});if(!response||!response.ok())throw Error(`Live site returned ${response&&response.status()} at ${width}px`);
@@ -17,6 +18,6 @@ const fs=require('node:fs');
   await page.screenshot({path:`landing-live-screenshots/landing-${width}.png`,fullPage:true});
   await button.click();await page.locator('#authUser').waitFor({state:'visible',timeout:15000});await page.screenshot({path:`landing-live-screenshots/login-${width}.png`,fullPage:true});
   if(errors.length)throw Error(`Page errors at ${width}px: ${errors.join(' | ')}`);
-  console.log(`PASS live ${width}px: sign-in above fold, no horizontal overflow, signed-out console hidden, login opens`);await context.close();
+  console.log(`PASS live ${width}px: sign-in above fold, no horizontal overflow, signed-out console hidden, login opens`);
  }
  }finally{await browser.close();}})().catch(e=>{console.error(e);console.log(`::error title=Workers live verification::${String(e.message||e).replace(/[\r\n]/g,' ').slice(0,240)}`);process.exitCode=1;});
