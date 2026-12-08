@@ -898,11 +898,21 @@ async function guardedAdminSync(token,strictMfa){
       const data=JSON.parse(snapshot);
       if((data.samples||[]).some(x=>x&&x.patientName&&x.patientName!==U.CONFIDENTIAL))
         throw new Error('Patient names must be moved to private storage before sync.');
-      const revision=await transport.write(token,base,data,deviceId());
+      let revision,verifiedAfterTimeout=false;
+      try{ revision=await transport.write(token,base,data,deviceId()); }
+      catch(e){
+        // A lost response does not say whether the CAS committed. Only an MFA
+        // read showing this exact document at a later revision can confirm it.
+        // Never guess, retry blindly, or fall back to the legacy table.
+        if(!strictMfa||!e||e.code!=='unknown_write')throw e;
+        let observed;try{ observed=await transport.read(token); }catch(_){ throw e; }
+        if(!observed||!Number.isSafeInteger(observed.revision)||observed.revision<=base||!sameJsonValue(observed.data,data))throw e;
+        revision=observed.revision;verifiedAfterTimeout=true;
+      }
       // Only acknowledge the exact snapshot sent, never edits made in flight.
       if(S.clearPending&&S.pendingChanges()===pending&&JSON.stringify(S.db())===snapshot) S.clearPending();
       setState({[baseKey]:strictMfa?Object.assign({revision},identity):revision,lastRevision:revision,lastPushAt:U.nowISO(),lastError:null});
-      return {ok:true,action:'written',revision};
+      return {ok:true,action:'written',revision,verifiedAfterTimeout};
     }
     const before=JSON.stringify(S.db());
     const remote=await transport.read(token);
