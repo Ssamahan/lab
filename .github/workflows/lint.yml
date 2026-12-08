@@ -71,6 +71,7 @@ jobs:
           node device-backup-ui.js
           node snapshot-safety.js
           node boot-performance-safety.js
+          node sw-auth-bypass.js
           node preview-offline-fallback.js
           node mfa-compare-readonly.js
           node sync-snapshot-safety.js
