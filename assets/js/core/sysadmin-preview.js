@@ -19,7 +19,7 @@ async function checkedUser(t){
  if(await request('/rest/v1/rpc/lab_my_access_role','POST',{},t)!=='Admin')throw Error('role');
  return user;
 }
-function clear(){generation++;serverSession.clear();doc.querySelector('#finance-result').replaceChildren();doc.querySelector('#finance-status').textContent='';doc.querySelector('#compare-result').replaceChildren();doc.querySelector('#compare-status').textContent='';token='';factor='';newFactor=false;password.value='';code.value='';secret.value='';manual.hidden=true;copyStatus.textContent='';qr.removeAttribute('src');qr.hidden=true;enroll.hidden=true;verify.hidden=true;success.hidden=true;login.hidden=false;doc.querySelector('#reset-link').hidden=false;}
+function clear(){generation++;serverSession.clear();doc.querySelector('#finance-result').replaceChildren();doc.querySelector('#finance-status').textContent='';const comparison=doc.querySelector('#compare-result'),comparisonStatus=doc.querySelector('#compare-status');if(comparison)comparison.replaceChildren();if(comparisonStatus)comparisonStatus.textContent='';token='';factor='';newFactor=false;password.value='';code.value='';secret.value='';manual.hidden=true;copyStatus.textContent='';qr.removeAttribute('src');qr.hidden=true;enroll.hidden=true;verify.hidden=true;success.hidden=true;login.hidden=false;doc.querySelector('#reset-link').hidden=false;}
 async function discardUnverified(t,id){
  if(!t||!id)return;
  try{await fetch(base+'/auth/v1/factors/'+encodeURIComponent(id),Object.assign({},opts,{method:'DELETE',headers:Object.assign({},common,{Authorization:'Bearer '+t})}));}catch(_){}
@@ -129,7 +129,8 @@ doc.querySelector('#load-finance').onclick=async()=>{
 // Compare the persisted register from this origin, never the live in-memory
 // register in another tab. No local values are transmitted, persisted or rendered.
 let comparing=false;
-doc.querySelector('#compare-register').onclick=async()=>{
+const compareButton=doc.querySelector('#compare-register');
+if(compareButton)compareButton.onclick=async()=>{
  if(comparing||success.hidden)return;
  comparing=true;
  const started=generation,button=doc.querySelector('#compare-register'),notice=doc.querySelector('#compare-status'),out=doc.querySelector('#compare-result');
