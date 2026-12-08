@@ -12,3 +12,11 @@ main{max-width:490px;padding:36px!important;border:1px solid #d7e6e0!important;b
 @media(max-width:540px){body{padding:12px!important;place-items:start center!important}main{padding:24px 20px!important;margin:auto 0;border-radius:16px!important}.preview-heading h1{font-size:27px}#finance-result p{flex-wrap:wrap}}
 
 #compare-status{font-size:13px;color:#526d63;line-height:1.5}#compare-result ul{padding-left:20px;color:#294d43;font-size:12px;line-height:1.7;overflow-wrap:anywhere}
+/* This isolated page is always light; do not inherit dark console token colors. */
+main .btn{color:#17483e;background:#f0f7f4;border:1px solid #aecbc1;font-weight:600}
+main .btn:hover{color:#103b32;background:#e3f1eb;border-color:#6fae9c}
+main .btn.primary,main #start-enrollment{color:#fff;background:#0f766e;border-color:#0f766e}
+main .btn.primary:hover,main #start-enrollment:hover{color:#fff;background:#115e59;border-color:#115e59}
+main .input{color:#153d32;background:#fff;border:1px solid #aecbc1}
+main .input:focus{color:#153d32;background:#fff;outline:2px solid #8acfc1;outline-offset:1px}
+main .btn:focus-visible{outline:3px solid #71bdae;outline-offset:2px}
