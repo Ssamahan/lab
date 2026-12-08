@@ -66,7 +66,7 @@ const certGiven=t=>t.certificateGiven!=null ? !!t.certificateGiven : /cert/i.tes
 const certLabel=t=>certGiven(t)?'Certified':'Not certified';
 const certPill=t=>certGiven(t)?'<span class="pill teal">'+UI.ic('badge-check',10)+'Certified</span>':'<span class="pill slate">Not certified</span>';
 function scope(){
-  return S.db().trainings.filter(t=>!q || [t.title,t.organizer,t.location,t.facilityName,t.facilityType,t.fieldCatchment,(t.fieldCenters||[]).join(' '),(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join(' ')].join(' ').toLowerCase().indexOf(q.toLowerCase())>=0);
+  return S.db().trainings.filter(t=>!q || [t.title,t.organizer,t.location,t.facilityName,t.facilityType,t.fieldCatchment,t.start,t.end,(t.fieldCenters||[]).join(' '),(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join(' ')].join(' ').toLowerCase().indexOf(q.toLowerCase())>=0);
 }
 function kpis(){
   const db=S.db(); const active=S.activeStaff();
@@ -167,13 +167,13 @@ function downloadFlow(){
  })});
 }
 function registryView(){
-  const list=scope().slice(0,80);
-  return '<div class="grid-12"><div class="c12"><div class="card table-card"><div class="toolbar"><div class="searchbox">'+UI.ic('search',15)+'<input class="input" id="trSearch" value="'+U.esc(q)+'" placeholder="Search training, organizer, attendee…"></div><span class="grow"></span><button class="btn sm" data-export>'+UI.ic('download',13)+'Export register</button><button class="btn primary sm" data-schedule>'+UI.ic('plus',13)+'Schedule training</button></div>'
+  const list=scope();
+  return '<div class="grid-12"><div class="c12"><div class="card table-card"><div class="toolbar"><div class="searchbox">'+UI.ic('search',15)+'<input class="input" id="trSearch" value="'+U.esc(q)+'" placeholder="Search training, year, organizer, attendee…"></div><span class="grow"></span><button class="btn sm" data-export>'+UI.ic('download',13)+'Export register</button><button class="btn primary sm" data-schedule>'+UI.ic('plus',13)+'Schedule training</button></div>'
    +'<div class="dt-scroll training-registry-scroll"><table class="dt training-registry"><thead><tr><th>Training</th><th>Organizer</th><th class="hide-sm">Location</th><th>Dates</th><th>Attendees</th><th>Certificate</th><th></th></tr></thead><tbody>'
    +list.map(t=>{ const names=(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).filter(Boolean);
       return '<tr data-tr="'+t.id+'"><td><div class="primary-cell"><b>'+U.esc(t.title)+'</b><small>'+U.esc(statusLabel(t))+(t.labTraining===false?' · non-lab · no FIFO turn':'')+(t.audienceLabel?' · aimed at the '+U.esc(t.audienceLabel.toLowerCase()):'')+(t.fromLeave?' · from leave record':'')+'</small></div></td>'
       +'<td class="small" data-label="Organizer">'+U.esc(t.organizer||'—')+'</td><td class="small hide-sm truncate" data-label="Location" style="max-width:130px">'+U.esc(t.location||'—')+(t.trainingSetting==='field'?'<br><span class="faint">'+U.esc(t.fieldScope==='all'?'Field · all health centres':'Field · '+(t.fieldCenters||[]).join(', '))+'</span>':t.facilityName?'<br><span class="faint">'+U.esc(t.facilityName)+'</span>':'')+'</td>'
-      +'<td class="num" data-label="Dates">'+U.fmtDateShort(t.start)+(t.end&&t.end!==t.start?' – '+U.fmtDateShort(t.end):'')+'</td>'
+      +'<td class="num" data-label="Dates">'+U.esc(U.fmtDate(t.start))+(t.end&&t.end!==t.start?' – '+U.esc(U.fmtDate(t.end)):'')+'</td>'
       +'<td data-label="Attendees" title="'+U.esc(names.join(', '))+'"><div class="avatar-stack">'+names.slice(0,3).map(n=>U.avatar(n,'sm')).join('')+(names.length>3?'<span class="avatar sm" style="background:var(--surface-3);color:var(--text-muted)">+'+(names.length-3)+'</span>':'')+'</div></td>'
       +'<td data-label="Certificate">'+certPill(t)+'</td>'
       +'<td class="training-actions" style="white-space:nowrap"><button class="icon-btn" style="width:26px;height:26px" data-edit-tr="'+t.id+'" title="Edit this record">'+UI.ic('pencil',13)+'</button>'
