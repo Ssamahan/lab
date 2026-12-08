@@ -47,9 +47,12 @@ function fill(){
       box.innerHTML=centres.map(c=>'<span class="land-chip">'+U.esc(c.name)+'</span>').join('');
     }
   }
-  if(set){
-    if(set.phone) put('[data-land-phone]',set.phone);
-    if(set.email) put('[data-land-email]',set.email);
+  // Keep empty contact details out of the public view. The existing Settings
+  // form owns these values; this page only displays what has been configured.
+  for(const field of ['phone','email']){
+    const value=set&&typeof set[field]==='string'?set[field].trim():'';
+    put('[data-land-'+field+']',value);
+    U.$$('[data-land-'+field+'-row]').forEach(row=>{row.hidden=!value||value==='—';});
   }
   U.$$('[data-land-icon]').forEach(e=>{
     const k=e.dataset.landIcon;
@@ -146,6 +149,8 @@ L.init=function(){
 
   const back=document.getElementById('landConsole');
   if(back) back.onclick=()=>L.backToConsole();
+  const signIn=document.getElementById('landSignIn');
+  if(signIn) signIn.onclick=()=>L.signIn();
   const enter=document.getElementById('landEnter');
   if(enter) enter.onclick=()=>L.enterAsVisitor();
   const authBack=document.getElementById('authBack');
