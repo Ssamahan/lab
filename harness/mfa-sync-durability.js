@@ -12,9 +12,9 @@ async function scenario(blockKey,silent){
   proto.setItem=function(key,value){if(key===blockKey){if(silent)return;throw Error('storage full');}return real.call(this,key,value);};
   proto.getItem=function(key){if(key===blockKey&&blockKey==='labSystems.v1')return null;return read.call(this,key);};
   try{await assert.rejects(SY.secureMfaAdminSync(token),e=>e.code==='local_durability');}finally{proto.setItem=real;proto.getItem=read;}
-  assert.equal(writes,1);assert.equal(S.pendingChanges(),pending);assert.equal(JSON.stringify(S.db()),snapshot);assert.equal(SY.state().mfaSecureBaseRevision.revision,8);
-  // The server may have committed; never claim a successful local acknowledgement.
-  assert.equal(remote.revision,9);assert.equal(S.settings().testDurability,'local work');
+  assert.equal(writes,blockKey==='labSystems.v1'?0:1);assert.equal(S.pendingChanges(),pending);assert.equal(JSON.stringify(S.db()),snapshot);assert.equal(SY.state().mfaSecureBaseRevision.revision,8);
+  // A missing device snapshot is rejected before sending; state failures may occur after a commit.
+  assert.equal(remote.revision,blockKey==='labSystems.v1'?8:9);assert.equal(S.settings().testDurability,'local work');
  }finally{dom.window.close();}
 }
 (async()=>{

@@ -19,10 +19,10 @@ const assert=require('node:assert/strict'),{boot}=require('./env'),{createMfaAdm
  remote.data=reverse(JSON.parse(JSON.stringify(S.db())));const originalDb=S.db(),originalSnapshot=JSON.stringify(S.db());r=await sy.secureMfaAdminSync(admin);assert.equal(r.action,'read');assert.equal(sy.state().mfaSecureBaseRevision.revision,80);assert.strictEqual(S.db(),originalDb);assert.equal(JSON.stringify(S.db()),originalSnapshot);
  // Array ordering matters even where object-key ordering does not.
  if(remote.data.staff.length>1){remote.data.staff.reverse();r=await sy.secureMfaAdminSync(admin);assert.equal(r.reason,'needs_reconciliation');assert.strictEqual(S.db(),originalDb);}
- S.commit(d=>{d.settings.pending='first';});hook=()=>S.commit(d=>{d.settings.pending='edited-during-send';});r=await sy.secureMfaAdminSync(admin);assert.equal(r.revision,81);assert(S.pendingChanges()>0);assert.equal(S.settings().pending,'edited-during-send');assert.equal(legacy,0);
+ S.commit(d=>{d.settings.pending='first';});S.save(true);hook=()=>S.commit(d=>{d.settings.pending='edited-during-send';});r=await sy.secureMfaAdminSync(admin);assert.equal(r.revision,81);assert(S.pendingChanges()>0);assert.equal(S.settings().pending,'edited-during-send');assert.equal(legacy,0);
  r=await sy.secureMfaAdminSync(token('admin-two'));assert.equal(r.reason,'needs_reconciliation');assert.equal(S.settings().pending,'edited-during-send');
  r=await sy.secureMfaAdminSync(token('admin-one','aal1'));assert.equal(r.reason,'invalid_session');
- w.LSAdminTransport.createMfaAdminTransport=()=>({write:async()=>{const e=Error('denied');e.code='denied';throw e;}});count=S.pendingChanges();await assert.rejects(sy.secureMfaAdminSync(admin),e=>e.code==='denied');assert.equal(S.pendingChanges(),count);assert.equal(S.settings().pending,'edited-during-send');assert.equal(legacy,0);
+ w.LSAdminTransport.createMfaAdminTransport=()=>({write:async()=>{const e=Error('denied');e.code='denied';throw e;}});count=S.pendingChanges();S.save(true);await assert.rejects(sy.secureMfaAdminSync(admin),e=>e.code==='denied');assert.equal(S.pendingChanges(),count);assert.equal(S.settings().pending,'edited-during-send');assert.equal(legacy,0);
  console.log('admin-mfa-sync212: separate MFA endpoint, no legacy fallback, queue and in-flight edits preserved');
  }finally{dom.window.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
