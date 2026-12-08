@@ -106,3 +106,8 @@ A synthetic real-module test now confirms an important activation blocker: an ad
 ### Protected sync durability hardening
 
 The staged MFA sync now requires an exact, already-persisted device snapshot and verified revision-state storage before clearing a successfully submitted pending queue. If the local state cannot be written/read back, or the saved device document does not match the sent snapshot, it reports `local_durability` and retains the pending queue even if the server may already have committed. It does not force-save over another tab's data. Tests simulate denied and silently ignored revision-state writes and an unavailable saved snapshot. Existing cross-tab races, ambiguous outcomes and legacy server access are not resolved; the staged MFA sync is still not connected to the full console. Browser storage read-back is not an atomic multi-key transaction or proof of durable disk flush.
+
+
+### Legacy queue acknowledgment improvement
+
+The existing legacy push now checks both the pending count and the exact document serialized at send time before clearing pending work. A synthetic in-flight test covers a counter reset followed by a new edit that happens to restore the same count; the new edit remains pending. This is a narrow preservation improvement, not compare-and-swap: legacy whole-register writes can still overwrite concurrent device changes, server permissions still bypass MFA, and cross-tab and ambiguous-write handling remain unfinished. It does not connect the MFA session to the console.

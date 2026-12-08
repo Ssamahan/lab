@@ -498,7 +498,8 @@ SY.push=async function(opts){
   if((db.samples||[]).some(x=>x&&x.patientName&&x.patientName!==U.CONFIDENTIAL))
     throw new Error('Patient names could not be moved safely to this device’s name store. Sync is paused to protect them; export a private backup and check device storage.');
   const pendingAtSend=S.pendingChanges?S.pendingChanges():null;
-  const payload=[{id:ROW_ID, data:db, client_id:deviceId(), updated_by:(LS.auth.user&&LS.auth.user.name)||'device'}];
+  const snapshot=JSON.stringify(db);
+  const payload=[{id:ROW_ID, data:JSON.parse(snapshot), client_id:deviceId(), updated_by:(LS.auth.user&&LS.auth.user.name)||'device'}];
   const r=await request(TABLE+'?on_conflict=id',{
     method:'POST',
     extra:{'Prefer':'resolution=merge-duplicates,return=representation'},
@@ -512,7 +513,7 @@ SY.push=async function(opts){
     lastRemoteAt:row.updated_at||state().lastRemoteAt||null, lastError:null});
   /* Never acknowledge edits made after the snapshot was serialized. Keeping the
      whole count in that case is conservative: the next cycle sends them all. */
-  if(S.clearPending && (pendingAtSend===null || S.pendingChanges()===pendingAtSend)) S.clearPending();
+  if(S.clearPending && (pendingAtSend===null || S.pendingChanges()===pendingAtSend) && JSON.stringify(S.db())===snapshot) S.clearPending();
   const st=S.settings(); st.cloud.lastSync=U.nowISO(); S.save(true);
   return row;
 };
