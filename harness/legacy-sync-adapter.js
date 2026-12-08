@@ -20,7 +20,20 @@ const {install,ASYNC_ENTRIES,SYNC_ENTRIES}=require('../assets/js/core/legacy-syn
   const settled=await adapter.sealAndDrain({timeoutMs:100});assert.equal(settled.drained,true);assert.equal(settled.needsReconciliation,true);
   assert.equal(S.pendingChanges(),pending);assert.equal(JSON.stringify(S.db()),before);
   adapter.uninstall();
+  // A previously admitted legacy write can still finish and clear the queue
+  // after sealing. The fence must require reconciliation even after it drains.
+  S.clearPending();S.commit(d=>{d.settings.fenceWriteTest='local change';});
+  let releaseWrite,writing;const writeStarted=new Promise(r=>{writing=r;}),writeGate=new Promise(r=>{releaseWrite=r;});
+  w.fetch=async(url,opts)=>{
+   if(opts&&opts.method==='POST'&&String(url).includes('/rest/v1/lab_registers')){writing();await writeGate;return {ok:true,status:200,json:async()=>[{revision:99}],text:async()=>''};}
+   throw Error('Unexpected request in staged write test');
+  };
+  const writeFence=createFence(),writer=install(sy,writeFence),push=sy.push({allowPristine:true});await writeStarted;
+  const writeDrain=writer.sealAndDrain({timeoutMs:1000});releaseWrite();await push;const writeResult=await writeDrain;
+  assert.equal(writeResult.drained,true);assert.equal(writeResult.needsReconciliation,true);
+  assert.equal(S.pendingChanges(),0,'test demonstrates legacy write acknowledges while fenced');
+  assert.equal(S.settings().fenceWriteTest,'local change');writer.uninstall();
   const missing={...sy};delete missing.vaultMerge;const old=missing.sync;assert.throws(()=>install(missing,createFence()),/Missing sync entry/);assert.equal(missing.sync,old);
-  console.log('legacy-sync-adapter: real sync register/vault entry points fenced, in-flight read drained, local queue preserved');
+  console.log('legacy-sync-adapter: register/vault fenced; in-flight legacy write can acknowledge after sealing and requires reconciliation');
  }finally{dom.window.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

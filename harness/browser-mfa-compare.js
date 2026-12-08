@@ -26,7 +26,7 @@ const jwt=aal=>'e30.'+Buffer.from(JSON.stringify({aal})).toString('base64url')+'
   await page.goto('http://127.0.0.1:8000/sysadmin-preview.html');
   await page.locator('#username').fill('sysadmin');await page.locator('#password').fill('test-password');await page.locator('#login button[type=submit]').click();
   await page.locator('#code').fill('123456');await page.locator('#verify button[type=submit]').click();
-  await page.locator('#compare-register').click();await page.waitForFunction(()=>document.querySelector('#compare-status').textContent.includes('revision 7'));
+  await page.locator('#compare-register').click();await page.locator('#compare-status').getByText(/revision 7/).waitFor({state:'visible'});
   for(const width of [320,390,700]){
    await page.setViewportSize({width,height:800});
    const result=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,width:document.documentElement.clientWidth,text:document.querySelector('#compare-result').textContent,status:document.querySelector('#compare-status').textContent,pending:localStorage.getItem('labSystems.pending.v1')}));
