@@ -914,6 +914,9 @@ async function guardedAdminSync(token,strictMfa){
       const base=strictMfa&&stored&&stored.subject===identity.subject&&stored.endpoint===identity.endpoint?stored.revision:strictMfa?null:stored;
       if(!Number.isSafeInteger(base)||base<1) return {ok:false,reason:'needs_reconciliation'};
       const snapshot=JSON.stringify(S.db());
+      // Do not send a document that is not already the saved device copy.
+      // A failed save or a different tab's newer copy must stop before network I/O.
+      if(strictMfa)persistMfaSnapshot(snapshot);
       const data=JSON.parse(snapshot);
       if((data.samples||[]).some(x=>x&&x.patientName&&x.patientName!==U.CONFIDENTIAL))
         throw new Error('Patient names must be moved to private storage before sync.');

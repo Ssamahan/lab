@@ -111,3 +111,8 @@ The staged MFA sync now requires an exact, already-persisted device snapshot and
 ### Legacy queue acknowledgment improvement
 
 The existing legacy push now checks both the pending count and the exact document serialized at send time before clearing pending work. A synthetic in-flight test covers a counter reset followed by a new edit that happens to restore the same count; the new edit remains pending. This is a narrow preservation improvement, not compare-and-swap: legacy whole-register writes can still overwrite concurrent device changes, server permissions still bypass MFA, and cross-tab and ambiguous-write handling remain unfinished. It does not connect the MFA session to the console.
+
+
+### Protected sync preflight
+
+Before sending a pending MFA-protected write, the staged sync now checks that the exact outgoing snapshot is already present in device storage. An unsaved snapshot or a divergent saved document stops the write without force-saving or overwriting the other copy. The post-write check is still required, since storage may change during the request. Tests use synthetic snapshots and assert no request is made and the differing copy is untouched. This preflight is not a cross-tab lock or an atomic transaction; another tab can still change storage after the check. It does not connect MFA to the console or close legacy server access.

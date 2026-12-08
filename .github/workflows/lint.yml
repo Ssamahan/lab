@@ -80,6 +80,7 @@ jobs:
           node admin-mfa-sync212.js
           node mfa-ambiguous-write.js
           node mfa-sync-durability.js
+          node mfa-sync-preflight.js
           node legacy-sync-fence.js
           node legacy-sync-adapter.js
           node legacy-sync-inflight.js
