@@ -78,6 +78,7 @@ jobs:
           node admin-mfa-sync212.js
           node mfa-ambiguous-write.js
           node legacy-sync-fence.js
+          node legacy-sync-adapter.js
           node secure-admin-sync193.js
           node staff-invite-mfa213.js
           node mfa-reconciliation214.js
