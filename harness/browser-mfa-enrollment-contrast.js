@@ -24,6 +24,10 @@ const jwt=aal=>'e30.'+Buffer.from(JSON.stringify({aal})).toString('base64url')+'
   await page.locator('#start-enrollment').click();await page.locator('#qr').waitFor({state:'visible'});
   if(!await page.locator('#qr').evaluate(e=>e.src.startsWith('data:image/svg+xml')&&e.complete&&e.naturalWidth>0))throw Error('Enrollment QR did not render');
   if(!await page.locator('#manual-key').isVisible())throw Error('Manual Google Authenticator option not visible');
+  await page.setViewportSize({width:1200,height:900});
+  const layout=await page.evaluate(()=>{const main=document.querySelector('main').getBoundingClientRect(),intro=document.querySelector('.preview-intro').getBoundingClientRect(),content=document.querySelector('.preview-content').getBoundingClientRect(),qr=document.querySelector('#qr').getBoundingClientRect(),manual=document.querySelector('#manual-key').getBoundingClientRect();return {width:main.width,introRight:intro.right,contentLeft:content.left,qrRight:qr.right,manualLeft:manual.left,scroll:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth}});
+  if(layout.width<800||layout.introRight>layout.contentLeft||layout.qrRight>layout.manualLeft||layout.scroll>layout.viewport)throw Error('Desktop enrollment is not laid out horizontally: '+JSON.stringify(layout));
+  await page.setViewportSize({width:390,height:844});if(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1))throw Error('Mobile enrollment overflows');
   const codeStyle=await page.locator('#code').evaluate(el=>getComputedStyle(el).color);if(codeStyle!=='rgb(21, 61, 50)')throw Error('Authenticator input not readable: '+codeStyle);
   await page.locator('#cancel').click();if(await page.locator('#qr').getAttribute('src'))throw Error('QR retained after cancellation');
   if(errors.length)throw Error(errors.join(' | '));console.log('Authenticator setup controls meet contrast, QR renders and clears on cancellation.');
