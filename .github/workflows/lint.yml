@@ -75,6 +75,7 @@ jobs:
           node mfa-session220.js
           node admin-mfa-sql212.js
           node admin-mfa-sync212.js
+          node mfa-ambiguous-write.js
           node secure-admin-sync193.js
           node staff-invite-mfa213.js
           node mfa-reconciliation214.js
