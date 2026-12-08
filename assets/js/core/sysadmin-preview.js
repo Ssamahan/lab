@@ -78,11 +78,15 @@ doc.querySelector('#start-enrollment').onclick=async()=>{
   const data=await request('/auth/v1/factors','POST',{factor_type:'totp',friendly_name:'System administrator',issuer:'Ruli Laboratory'},current);
   if(started!==generation){if(data.id)void discardUnverified(current,data.id);return;}
   if(!data.id||!data.totp||!data.totp.secret){if(data.id)void discardUnverified(current,data.id);throw Error('enrollment');}factor=data.id;newFactor=true;secret.value=data.totp.secret;manual.hidden=false;copyStatus.textContent='';
-  // Supabase's SVGo encoder emits an XML declaration followed by a generator
-  // comment. Remove only that leading metadata, never interpret markup as HTML.
-  // A data image keeps the setup secret local and prevents a QR service request.
-  const svg=typeof data.totp.qr_code==='string'&&data.totp.qr_code.length<300000?data.totp.qr_code.replace(/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*/i,''):'';
-  if(/^<svg[\s>]/i.test(svg)){qr.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);qr.hidden=false;}
+  // Build the standard TOTP URI locally from the enrolled secret. No QR
+  // generation service or external image receives this credential.
+  try{
+   const key=String(data.totp.secret).replace(/=+$/,'').toUpperCase();
+   if(!/^[A-Z2-7]{8,128}$/.test(key)||typeof window.qrcode!=='function')throw Error('QR unavailable');
+   const uri='otpauth://totp/'+encodeURIComponent('Ruli Laboratory:sysadmin')+'?secret='+encodeURIComponent(key)+'&issuer='+encodeURIComponent('Ruli Laboratory')+'&algorithm=SHA1&digits=6&period=30';
+   const image=window.qrcode(0,'M');image.addData(uri);image.make();
+   qr.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(image.createSvgTag({cellSize:4,margin:16}));qr.hidden=false;
+  }catch(_){qr.removeAttribute('src');qr.hidden=true;}
   button.hidden=true;verify.hidden=false;status.textContent=qr.hidden?'QR code unavailable. Enter the setup key manually in your authenticator, then enter its code.':'Scan the QR code or enter the setup key in your authenticator, then enter its code.';code.focus();
  }catch(_){if(started===generation)status.textContent='Could not create an authenticator key. Check the connection and account, then try again.';}
  finally{busy=false;button.disabled=false;}

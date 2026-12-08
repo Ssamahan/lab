@@ -45,7 +45,7 @@ jobs:
           python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/lab-mobile-http.log 2>&1 &
           node harness/browser-mobile-roster-training219.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-mobile-roster-training219: $(head -1 /tmp/browser-error)"; exit 1; }
           node harness/browser-mfa-compare.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-mfa-compare: $(head -1 /tmp/browser-error)"; exit 1; }
-          node harness/browser-mfa-enrollment-contrast.js 2> >(tee /tmp/mfa-test-error >&2) || { echo "::error::$(tail -1 /tmp/mfa-test-error)"; exit 1; }
+          node harness/browser-mfa-enrollment-contrast.js 2> >(tee /tmp/mfa-test-error >&2) || { echo "::error::$(head -1 /tmp/mfa-test-error)"; exit 1; }
           node harness/browser-device-backup.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-device-backup: $(head -1 /tmp/browser-error)"; exit 1; }
           node harness/browser-revenue-analysis221.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-revenue-analysis221: $(head -1 /tmp/browser-error)"; exit 1; }
   staged-security:
