@@ -1,0 +1,24 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{PGlite}=require('@electric-sql/pglite');
+(async()=>{const db=new PGlite();try{
+ await db.exec(`create role anon;create role authenticated;create schema auth;
+ create table auth.users(id uuid primary key); grant usage on schema auth to anon,authenticated;
+ create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb$$;
+ create function auth.uid() returns uuid language sql stable as $$select nullif(auth.jwt()->>'sub','')::uuid$$;
+ insert into auth.users values ('11111111-1111-4111-8111-111111111111'),('22222222-2222-4222-8222-222222222222');`);
+ await db.exec(fs.readFileSync(path.join(__dirname,'../supabase/profiles-foundation.sql'),'utf8'));
+ await db.exec(`insert into public.profiles(id,username,role,full_name) values ('11111111-1111-4111-8111-111111111111','kelvin','sysadmin','Test Admin'),('22222222-2222-4222-8222-222222222222','staff','staff','Test Staff');`);
+ const claims=c=>db.query("select set_config('request.jwt.claims',$1,false)",[JSON.stringify(c)]);
+ await db.exec('set role anon');await assert.rejects(()=>db.query('select * from public.profiles'),e=>e.code==='42501');await db.exec('reset role');
+ await db.exec('set role authenticated');await claims({sub:'22222222-2222-4222-8222-222222222222',aal:'aal2',is_anonymous:false});
+ assert.equal((await db.query('select username from public.profiles')).rows.length,1);
+ assert.equal((await db.query("update public.profiles set role='sysadmin' where username='staff' returning id")).rows.length,0);
+ await assert.rejects(()=>db.query('truncate public.profiles'),e=>e.code==='42501');
+ await claims({sub:'11111111-1111-4111-8111-111111111111',aal:'aal1',is_anonymous:false});assert.equal((await db.query('select username from public.profiles')).rows.length,1);
+ await claims({sub:'11111111-1111-4111-8111-111111111111',aal:'aal2',is_anonymous:false});assert.equal((await db.query('select username from public.profiles')).rows.length,2);
+ assert.equal((await db.query("update public.profiles set full_name='Updated' where username='staff' returning id")).rows.length,1);
+ await claims({sub:'11111111-1111-4111-8111-111111111111',aal:'aal2',is_anonymous:true});assert.equal((await db.query('select username from public.profiles')).rows.length,0);
+ await db.exec('reset role');await assert.rejects(()=>db.query("update public.profiles set username='KELVIN' where username='kelvin'"),e=>e.code==='23514');
+ await db.query("delete from auth.users where id='22222222-2222-4222-8222-222222222222'");assert.equal((await db.query("select count(*)::int as n from public.profiles where username='staff'")).rows[0].n,0);
+ console.log('profiles-foundation: own reads, MFA sysadmin access, anonymous and staff restrictions passed');
+ }finally{await db.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
