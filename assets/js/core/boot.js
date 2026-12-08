@@ -35,7 +35,7 @@ if((function freshRecovery(){
 })()) return;
 
 const U=window.LSU;
-const LINES=['Calibrating QC engines…','Verifying chain of custody…','Loading ISO 15189 register…','Rehydrating local register…','Arming offline cache…','Ready.'];
+const LINES=['Preparing your workspace…','Checking saved records…','Getting offline access ready…'];
 /* The splash is a first-run courtesy, not a toll gate. A device that has opened the
    console before shows it for a moment; a first visit gets the full animation. The
    difference is what "it takes longer to load" actually was on a phone. */
@@ -157,13 +157,13 @@ function recover(reason){
   const boot=document.getElementById('boot');
   if(!boot) return;
   const why=reason?'<div style="font-family:var(--font-mono);font-size:11px;color:var(--text-faint);margin:10px 0 0;word-break:break-word">'+U.esc(reason)+'</div>':'';
-  boot.innerHTML='<div style="max-width:460px;text-align:center;padding:24px">'
-    +'<div style="font-family:var(--font-display);font-size:1.5rem;color:var(--text-strong);margin-bottom:8px">This device could not start the console</div>'
-    +'<p style="color:var(--text-muted);font-size:12.6px;line-height:1.65;margin:0">A required part of the console did not start. The cause is not yet known. Do not clear browser data or reset the register.</p>'
+  boot.innerHTML='<div class="boot-recovery" role="alert" aria-live="assertive">'
+    +'<div class="boot-recovery-title">We’re having trouble opening your workspace</div>'
+    +'<p>Your saved records are still on this device. Check your connection, then try again. You do not need to reset the app or clear browser data.</p>'
     +why
-    +'<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:16px">'
-      +'<a href="check.html" style="padding:9px 14px;border-radius:8px;color:var(--gold)">Connection check</a>'
-      +'<button type="button" onclick="location.reload()" style="padding:9px 14px;border-radius:8px;background:none;color:var(--text);border:1px solid var(--border-strong);cursor:pointer">Reload</button>'
+    +'<div class="boot-recovery-actions">'
+      +'<a href="check.html">Connection check</a>'
+      +'<button type="button" onclick="location.reload()">Try again</button>'
     +'</div>'
   +'</div>';
   boot.classList.remove('done');
@@ -174,8 +174,8 @@ window.LS_TIMINGS=timings;
 // watchdog: never trap the user behind the splash
 setTimeout(()=>{
   if(started()) finish();
-  else recover(firstError||'the console did not finish starting within seven seconds');
-},7000);
+  else recover(firstError||'the workspace did not finish opening within six seconds');
+},6000);
 
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>setTimeout(init,60));
 else setTimeout(init,60);

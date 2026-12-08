@@ -43,8 +43,11 @@ function fill(){
     if(centres.length) put('[data-land-centres]',String(centres.length));
     if(tests.length) put('[data-land-tests]',String(tests.length));
     const box=document.getElementById('landCentres');
-    if(box && centres.length){
-      box.innerHTML=centres.map(c=>'<span class="land-chip">'+U.esc(c.name)+'</span>').join('');
+    if(box){
+      box.dataset.loading='false';
+      box.innerHTML=centres.length
+        ?centres.map(c=>'<span class="land-chip">'+U.esc(c.name)+'</span>').join('')
+        :'<span class="land-load-empty" role="status">No health centres recorded on this device yet.</span>';
     }
   }
   // Keep empty contact details out of the public view. The existing Settings
@@ -58,7 +61,26 @@ function fill(){
     const k=e.dataset.landIcon;
     if(k && !e.innerHTML.trim()) e.innerHTML=U.ic(k,18);
   });
+  return !!db;
 }
+
+const REFERRAL_LOADING_SKELETON='<span class="land-skeleton" aria-hidden="true"></span><span class="land-skeleton" aria-hidden="true"></span><span class="land-skeleton" aria-hidden="true"></span><span class="sr-only" role="status" aria-live="polite">Loading referral network</span>';
+L.watchReferralNetwork=function(){
+  const box=document.getElementById('landCentres');
+  if(!box || fill()) return;
+  box.dataset.loading='true';
+  window.setTimeout(()=>{
+    if(box.dataset.loading!=='true' || fill()) return;
+    box.dataset.loading='false';
+    box.innerHTML='<span class="land-load-error" role="status">We couldn’t load the referral network.</span><button class="land-load-retry" type="button">Try again</button>';
+    const retry=box.querySelector('.land-load-retry');
+    if(retry) retry.addEventListener('click',()=>{
+      box.innerHTML=REFERRAL_LOADING_SKELETON;
+      box.dataset.loading='true';
+      L.watchReferralNetwork();
+    },{once:true});
+  },6000);
+};
 
 /* ——— Screens ————————————————————————————————— */
 L.show=function(){
@@ -165,7 +187,7 @@ L.init=function(){
 
   /* In the console the same crest opens the public page after five clicks. */
   gesture(document.querySelector('.rail-brand'),CLICKS_CREST,()=>L.show());
-  fill();
+  if(!fill()) L.watchReferralNetwork();
 };
 
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',L.init);
