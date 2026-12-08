@@ -42,7 +42,7 @@ const LINES=['Calibrating QC engines…','Verifying chain of custody…','Loadin
 /* How long the opening animation is allowed to hold the page. It is an animation, not a
    loader — the console is ready long before it ends — so it must not be a reason to wait
    on a phone. A returning device barely sees it at all. */
-const FIRST_RUN=900, RETURNING=220;
+const FIRST_RUN=120, RETURNING=50;
 function hasOpenedBefore(){
   try{ return localStorage.getItem('labSystems.opened.v1')==='1'; }catch(e){ return false; }
 }
@@ -126,8 +126,6 @@ function init(){
           if(LS.landing) LS.landing.show();
           else { document.getElementById('auth').hidden=false; LS.auth.mount(()=>LS.shell.afterAuth()); }
         }
-        // deep-link / saved view restore
-        if(sessionUser() && consoleRoute) setTimeout(()=>LS.shell.route(),60);
       }, wait);
     };
     mark('total to first screen',t0);
@@ -137,7 +135,7 @@ function init(){
   }catch(err){
     console.error('Boot failed',err);
     finish();
-    document.body.insertAdjacentHTML('beforeend','<div style="position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;background:var(--bg);padding:24px;text-align:center"><div style="max-width:460px"><div style="font-family:var(--font-display);font-size:1.6rem;color:var(--text-strong);margin-bottom:10px">Lab Systems could not start</div><p style="color:var(--text-muted);font-size:13px;line-height:1.6;margin-bottom:18px">The local register may be corrupt. Export it if possible, then restore the seed. Diagnostics: '+U.esc(err&&err.message||String(err))+'</p><button onclick="localStorage.removeItem(\'labSystems.v1\');location.reload()" style="padding:9px 14px;border-radius:8px;background:#C9A84C;color:#241A06;font-weight:600;border:0">Restore seed &amp; reload</button></div></div>');
+    document.body.insertAdjacentHTML('beforeend','<div style="position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;background:var(--bg);padding:24px;text-align:center"><div style="max-width:460px"><div style="font-family:var(--font-display);font-size:1.6rem;color:var(--text-strong);margin-bottom:10px">Lab Systems could not start</div><p style="color:var(--text-muted);font-size:13px;line-height:1.6;margin-bottom:18px">Your local data has not been cleared. Do not reset or uninstall the app. Diagnostics: '+U.esc(err&&err.message||String(err))+'</p><button onclick="location.reload()" style="padding:9px 14px;border-radius:8px;background:#C9A84C;color:#241A06;font-weight:600;border:0">Reload</button></div></div>');
   }
 }
 // rotating status lines

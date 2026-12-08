@@ -69,6 +69,7 @@ jobs:
           node device-backup-encryption.js
           node device-backup-ui.js
           node snapshot-safety.js
+          node boot-performance-safety.js
           node preview-offline-fallback.js
           node mfa-compare-readonly.js
           node sync-snapshot-safety.js
