@@ -44,6 +44,7 @@ jobs:
         run: |
           python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/lab-mobile-http.log 2>&1 &
           node harness/browser-mobile-roster-training219.js
+          node harness/browser-mfa-compare.js
           node harness/browser-revenue-analysis221.js
   staged-security:
     runs-on: ubuntu-24.04
@@ -64,6 +65,9 @@ jobs:
         working-directory: harness
         run: |
           node snapshot-safety.js
+          node preview-offline-fallback.js
+          node mfa-compare-readonly.js
+          node sync-snapshot-safety.js
           node sysadmin-preview211.js
           node mfa-session220.js
           node admin-mfa-sql212.js

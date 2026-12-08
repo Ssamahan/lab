@@ -19,7 +19,7 @@ async function checkedUser(t){
  if(await request('/rest/v1/rpc/lab_my_access_role','POST',{},t)!=='Admin')throw Error('role');
  return user;
 }
-function clear(){generation++;serverSession.clear();doc.querySelector('#finance-result').replaceChildren();doc.querySelector('#finance-status').textContent='';token='';factor='';newFactor=false;password.value='';code.value='';secret.value='';manual.hidden=true;copyStatus.textContent='';qr.removeAttribute('src');qr.hidden=true;enroll.hidden=true;verify.hidden=true;success.hidden=true;login.hidden=false;doc.querySelector('#reset-link').hidden=false;}
+function clear(){generation++;serverSession.clear();doc.querySelector('#finance-result').replaceChildren();doc.querySelector('#finance-status').textContent='';doc.querySelector('#compare-result').replaceChildren();doc.querySelector('#compare-status').textContent='';token='';factor='';newFactor=false;password.value='';code.value='';secret.value='';manual.hidden=true;copyStatus.textContent='';qr.removeAttribute('src');qr.hidden=true;enroll.hidden=true;verify.hidden=true;success.hidden=true;login.hidden=false;doc.querySelector('#reset-link').hidden=false;}
 async function discardUnverified(t,id){
  if(!t||!id)return;
  try{await fetch(base+'/auth/v1/factors/'+encodeURIComponent(id),Object.assign({},opts,{method:'DELETE',headers:Object.assign({},common,{Authorization:'Bearer '+t})}));}catch(_){}
@@ -125,6 +125,43 @@ doc.querySelector('#load-finance').onclick=async()=>{
   notice.textContent='Read-only server snapshot · revision '+snapshot.revision+'. No device data or pending work was changed.';
  }catch(_){if(started===generation){out.replaceChildren();notice.textContent='Could not read the protected snapshot. Check your session and connection; no data was changed.';}}
  finally{financeBusy=false;button.disabled=false;}
+};
+// Compare the persisted register from this origin, never the live in-memory
+// register in another tab. No local values are transmitted, persisted or rendered.
+let comparing=false;
+doc.querySelector('#compare-register').onclick=async()=>{
+ if(comparing||success.hidden)return;
+ comparing=true;
+ const started=generation,button=doc.querySelector('#compare-register'),notice=doc.querySelector('#compare-status'),out=doc.querySelector('#compare-result');
+ button.disabled=true;out.replaceChildren();notice.textContent='Checking saved device and server copies…';
+ try{
+  const raw=localStorage.getItem('labSystems.v1'),pending=localStorage.getItem('labSystems.pending.v1');
+  if(!raw){notice.textContent='No saved register was found in this browser on this site. Other devices, browsers and app storage are not checked.';return;}
+  const local=JSON.parse(raw);
+  if(!local||typeof local!=='object'||Array.isArray(local)||!local.meta||!Array.isArray(local.staff))throw Error('invalid_local');
+  if(!window.LSMfaReconciliation)throw Error('unavailable');
+  const active=await serverSession.token();if(started!==generation)return;
+  const remote=await request('/rest/v1/rpc/lab_mfa_admin_read_register','POST',{},active);if(started!==generation)return;
+  if(localStorage.getItem('labSystems.v1')!==raw||localStorage.getItem('labSystems.pending.v1')!==pending){
+   notice.textContent='The saved device copy changed during comparison. Run it again; nothing was changed.';return;
+  }
+  if(!remote||!Number.isSafeInteger(remote.revision)||remote.revision<1||!remote.data||typeof remote.data!=='object'||Array.isArray(remote.data)||!remote.data.meta||!Array.isArray(remote.data.staff))throw Error('invalid_remote');
+  const diff=window.LSMfaReconciliation.describe(local,remote.data);
+  const n=pending===null?null:Number(pending);
+  const pendingText=n!==null&&Number.isSafeInteger(n)&&n>=0?'Recorded pending changes: '+n+'.':'Pending count unavailable; do not assume there are no unsent changes.';
+  notice.textContent=(diff.identical?'Saved register copies match at this check.':'Saved register copies differ.')+' Server revision '+remote.revision+'. '+pendingText+' This is not a migration or proof of a common ancestor.';
+  const list=doc.createElement('ul');
+  for(const section of diff.sections){
+   const item=doc.createElement('li');
+   // Only known section names are rendered; arbitrary top-level keys could be sensitive.
+   const known=['staff','trainings','trainingExpenses','samples','workingPlans','unitRosters','leave','settings','meta','audit','sessions','loginHistory','equipment','stock','pbf','qc','tests','sops','incidents'];
+   const name=known.includes(section.name)?section.name:'Other section';
+   const states={same:'matches',different:'differs',only_local:'only on device',only_remote:'only on server'};
+   item.textContent=name+': '+states[section.status];list.appendChild(item);
+  }
+  out.appendChild(list);
+ }catch(_){if(started===generation){out.replaceChildren();notice.textContent='Comparison could not be completed. Check your connection and saved register; no data was changed.';}}
+ finally{comparing=false;button.disabled=false;}
 };
 doc.querySelector('#cancel').onclick=doc.querySelector('#cancel-enrollment').onclick=()=>{const t=token,id=newFactor&&!verifying?factor:'';clear();if(id)void discardUnverified(t,id);status.textContent='Sign-in cancelled.';};
 doc.querySelector('#signout').onclick=async()=>{const signingOut=serverSession.signOut();clear();status.textContent='Signed out.';await signingOut;};

@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{JSDOM}=require('jsdom');
-const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'sysadmin-preview.html'),'utf8'),js=fs.readFileSync(path.join(root,'assets/js/core/sysadmin-preview.js'),'utf8'),sessionJs=fs.readFileSync(path.join(root,'assets/js/core/mfa-session.js'),'utf8');
+const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'sysadmin-preview.html'),'utf8'),js=fs.readFileSync(path.join(root,'assets/js/core/sysadmin-preview.js'),'utf8'),sessionJs=fs.readFileSync(path.join(root,'assets/js/core/mfa-session.js'),'utf8'),compareJs=fs.readFileSync(path.join(root,'assets/js/core/mfa-reconciliation.js'),'utf8');
 const tick=()=>new Promise(r=>setTimeout(r,5)),jwt=aal=>'e30.'+Buffer.from(JSON.stringify({aal})).toString('base64url')+'.test';
 async function setup({factors=[],role='Admin',wrongUser=false,denyOTP=false,upgrade=true}={}){
  const dom=new JSDOM(html,{url:'https://lab.smhnklvn.workers.dev/sysadmin-preview.html',runScripts:'outside-only'}),w=dom.window,calls=[];
@@ -19,7 +19,7 @@ async function setup({factors=[],role='Admin',wrongUser=false,denyOTP=false,upgr
   else if(url.endsWith('/logout'))return {ok:true,json:async()=>({})};
   else throw Error('unexpected');return {ok,json:async()=>data};
  };
- w.eval(sessionJs);w.eval(js);return {dom,w,calls};
+ w.eval(sessionJs);w.eval(compareJs);w.eval(js);return {dom,w,calls};
 }
 function submit(w,id){w.document.querySelector(id).dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));}
 async function start(x){const d=x.w.document;d.querySelector('#username').value='sysadmin';d.querySelector('#password').value='test-only-password';submit(x.w,'#login');await tick();}

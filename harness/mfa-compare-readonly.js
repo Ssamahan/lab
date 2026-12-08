@@ -1,0 +1,41 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{JSDOM}=require('jsdom');
+const root=path.resolve(__dirname,'..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const html=read('sysadmin-preview.html'),session=read('assets/js/core/mfa-session.js'),compare=read('assets/js/core/mfa-reconciliation.js'),app=read('assets/js/core/sysadmin-preview.js');
+const jwt=aal=>'e30.'+Buffer.from(JSON.stringify({aal})).toString('base64url')+'.test';
+const tick=()=>new Promise(resolve=>setTimeout(resolve,15));
+async function setup(remote){
+ const dom=new JSDOM(html,{url:'https://lab.smhnklvn.workers.dev/sysadmin-preview.html',runScripts:'outside-only'}),w=dom.window,requests=[];
+ w.LS_SHARED={endpoint:'https://project.supabase.co',key:'test-key'};
+ w.fetch=async(url,opts)=>{requests.push({url,opts});let data;
+  if(url.includes('grant_type=password'))data={access_token:jwt('aal1')};
+  else if(url.endsWith('/auth/v1/user'))data={email:'smhnklvn@gmail.com',email_confirmed_at:'2026-01-01',is_anonymous:false,factors:[{id:'f',status:'verified',factor_type:'totp'}]};
+  else if(url.endsWith('/rpc/lab_my_access_role'))data='Admin';
+  else if(url.endsWith('/rpc/lab_require_mfa_admin'))data=true;
+  else if(url.endsWith('/challenge'))data={id:'challenge'};
+  else if(url.endsWith('/verify'))data={access_token:jwt('aal2'),refresh_token:'test',expires_in:3600};
+  else if(url.endsWith('/rpc/lab_mfa_admin_read_register'))data=remote;
+  else if(url.endsWith('/logout'))data={};else throw Error('unexpected request');
+  return {ok:true,json:async()=>data};
+ };
+ w.eval(session);w.eval(compare);w.eval(app);
+ const d=w.document,submit=selector=>d.querySelector(selector).dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+ d.querySelector('#username').value='sysadmin';d.querySelector('#password').value='example';submit('#login');await tick();d.querySelector('#code').value='123456';submit('#verify');await tick();assert(!d.querySelector('#success').hidden);
+ return {dom,w,d,requests};
+}
+(async()=>{
+ const local={meta:{schema:1},staff:[{name:'LOCAL PRIVATE'}],trainings:[{title:'secret local'}],unknownSecretKey:'never show'},server={meta:{schema:1},staff:[{name:'REMOTE PRIVATE'}],trainings:[]};
+ let x=await setup({revision:8,data:server});let {w,d,requests}=x;
+ d.querySelector('#compare-register').click();await tick();assert.match(d.querySelector('#compare-status').textContent,/No saved register/);assert(!requests.some(r=>r.url.endsWith('/lab_mfa_admin_read_register')));
+ w.localStorage.setItem('labSystems.v1',JSON.stringify(local));w.localStorage.setItem('labSystems.pending.v1','3');const before=JSON.stringify(w.localStorage);
+ d.querySelector('#compare-register').click();await tick();assert.match(d.querySelector('#compare-status').textContent,/copies differ.*revision 8.*pending changes: 3/i);assert.match(d.querySelector('#compare-result').textContent,/staff: differs/);assert.match(d.querySelector('#compare-result').textContent,/Other section: only on device/);
+ assert(!d.querySelector('#compare-result').textContent.includes('PRIVATE'));assert(!d.querySelector('#compare-result').textContent.includes('unknownSecretKey'));assert.equal(JSON.stringify(w.localStorage),before);
+ const rpc=requests.find(r=>r.url.endsWith('/lab_mfa_admin_read_register'));assert.equal(rpc.opts.body,'{}');assert(!JSON.stringify(requests).includes('LOCAL PRIVATE'));
+ w.localStorage.setItem('labSystems.v1',JSON.stringify(server));w.localStorage.removeItem('labSystems.pending.v1');d.querySelector('#compare-register').click();await tick();assert.match(d.querySelector('#compare-status').textContent,/copies match.*Pending count unavailable/i);
+ let release;const gate=new Promise(resolve=>{release=resolve;}),fetch=w.fetch;w.fetch=async(url,opts)=>{if(url.endsWith('/lab_mfa_admin_read_register'))await gate;return fetch(url,opts);};
+ d.querySelector('#compare-register').click();await tick();w.localStorage.setItem('labSystems.v1',JSON.stringify(local));release();await tick();assert.match(d.querySelector('#compare-status').textContent,/changed during comparison/i);assert.equal(d.querySelector('#compare-result').textContent,'');
+ let release2;const gate2=new Promise(resolve=>{release2=resolve;});w.fetch=async(url,opts)=>{if(url.endsWith('/lab_mfa_admin_read_register'))await gate2;return fetch(url,opts);};
+ d.querySelector('#compare-register').click();await tick();d.querySelector('#signout').click();release2();await tick();assert.equal(d.querySelector('#compare-result').textContent,'');assert.equal(d.querySelector('#compare-status').textContent,'');assert.equal(w.localStorage.getItem('labSystems.v1'),JSON.stringify(local));x.dom.window.close();
+ x=await setup({revision:8,data:server});x.w.localStorage.setItem('labSystems.v1','{bad');x.d.querySelector('#compare-register').click();await tick();assert.match(x.d.querySelector('#compare-status').textContent,/could not be completed/i);assert(!x.requests.some(r=>r.url.endsWith('/lab_mfa_admin_read_register')));x.dom.window.close();
+ console.log('mfa-compare-readonly: no-upload comparisons, storage preservation, changed-device race and sign-out passed');
+})().catch(e=>{console.error(e);process.exitCode=1;});

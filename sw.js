@@ -3,7 +3,7 @@
    Strategy: precache the shell + core, stale-while-revalidate for modules,
    navigation fallback to index.html so deep links work with no network.
    ========================================================================== */
-const VERSION = 'v6.9.196';
+const VERSION = 'v6.9.197';
 const SHELL = 'lab-shell-' + VERSION;
 const RUNTIME = 'lab-runtime-' + VERSION;
 
@@ -21,29 +21,29 @@ const CORE = [
   './',
   './index.html',
   './manifest.json',
-  './assets/css/tokens.css?v=6.9.196',
-  './assets/css/app.css?v=6.9.196',
-  './assets/css/modules.css?v=6.9.196',
-  './assets/css/landing.css?v=6.9.196',
-  './assets/data/plan-archive.js?v=6.9.196',
-  './assets/js/core/icons.js?v=6.9.196',
-  './assets/js/core/seed.js?v=6.9.196',
-  './assets/js/core/utils.js?v=6.9.196',
-  './assets/js/core/store.js?v=6.9.196',
-  './assets/js/core/ui.js?v=6.9.196',
-  './assets/js/core/charts.js?v=6.9.196',
-  './assets/js/core/sheets.js?v=6.9.196',
-  './assets/js/core/crypto.js?v=6.9.196',
-  './assets/js/core/i18n.js?v=6.9.196',
-  './assets/js/core/auth.js?v=6.9.196',
-  './assets/js/core/landing.js?v=6.9.196',
-  './assets/js/core/shared.js?v=6.9.196',
-  './assets/js/core/shell.js?v=6.9.196',
-  './assets/js/core/admin-transport.js?v=6.9.196',
-  './assets/js/core/sync.js?v=6.9.196',
-  './assets/js/core/private-names.js?v=6.9.196',
-  './assets/js/core/boot.js?v=6.9.196',
-  './assets/js/core/watchdog.js?v=6.9.196',
+  './assets/css/tokens.css?v=6.9.197',
+  './assets/css/app.css?v=6.9.197',
+  './assets/css/modules.css?v=6.9.197',
+  './assets/css/landing.css?v=6.9.197',
+  './assets/data/plan-archive.js?v=6.9.197',
+  './assets/js/core/icons.js?v=6.9.197',
+  './assets/js/core/seed.js?v=6.9.197',
+  './assets/js/core/utils.js?v=6.9.197',
+  './assets/js/core/store.js?v=6.9.197',
+  './assets/js/core/ui.js?v=6.9.197',
+  './assets/js/core/charts.js?v=6.9.197',
+  './assets/js/core/sheets.js?v=6.9.197',
+  './assets/js/core/crypto.js?v=6.9.197',
+  './assets/js/core/i18n.js?v=6.9.197',
+  './assets/js/core/auth.js?v=6.9.197',
+  './assets/js/core/landing.js?v=6.9.197',
+  './assets/js/core/shared.js?v=6.9.197',
+  './assets/js/core/shell.js?v=6.9.197',
+  './assets/js/core/admin-transport.js?v=6.9.197',
+  './assets/js/core/sync.js?v=6.9.197',
+  './assets/js/core/private-names.js?v=6.9.197',
+  './assets/js/core/boot.js?v=6.9.197',
+  './assets/js/core/watchdog.js?v=6.9.197',
   './assets/favicon-32.png',
   './assets/favicon-192.png',
   './assets/favicon-512.png',
@@ -53,9 +53,9 @@ const CORE = [
 
 /* The rest, brought in after the first screen is open (see the WARM message). */
 const LATER = [
-  './assets/js/core/xlsxread.js?v=6.9.196',
-  './assets/js/core/training-maps.js?v=6.9.196',
-  './assets/data/rwanda-districts.geojson?v=6.9.196',
+  './assets/js/core/xlsxread.js?v=6.9.197',
+  './assets/js/core/training-maps.js?v=6.9.197',
+  './assets/data/rwanda-districts.geojson?v=6.9.197',
   './assets/fonts/inter-latin-500-normal.woff2',
   './assets/fonts/inter-latin-600-normal.woff2',
   './assets/fonts/inter-latin-700-normal.woff2',
@@ -191,7 +191,7 @@ self.addEventListener('fetch', event => {
         return await networkFirst(req, SHELL);
       } catch (e) {
         // An uncached isolated page must not become the full app offline.
-        if (url.pathname.endsWith('/visitor-view.html') || url.pathname.endsWith('/staff-catalog.html') || url.pathname.endsWith('/email-login.html') || url.pathname.endsWith('/email-login') || url.pathname.endsWith('/staff-password-reset.html') || url.pathname.endsWith('/staff-password-reset')) return Response.error();
+        if (url.pathname.endsWith('/sysadmin-preview.html') || url.pathname.endsWith('/visitor-view.html') || url.pathname.endsWith('/staff-catalog.html') || url.pathname.endsWith('/email-login.html') || url.pathname.endsWith('/email-login') || url.pathname.endsWith('/staff-password-reset.html') || url.pathname.endsWith('/staff-password-reset')) return Response.error();
         const cache = await caches.open(SHELL);
         return (await cache.match('./index.html')) || Response.error();
       }
