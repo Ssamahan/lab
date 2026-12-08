@@ -20,3 +20,6 @@ main .btn.primary:hover,main #start-enrollment:hover{color:#fff;background:#115e
 main .input{color:#153d32;background:#fff;border:1px solid #aecbc1}
 main .input:focus{color:#153d32;background:#fff;outline:2px solid #8acfc1;outline-offset:1px}
 main .btn:focus-visible{outline:3px solid #71bdae;outline-offset:2px}
+
+/* A quiet white margin makes the unbranded QR easier to scan. */
+.setup-qr{display:block;width:min(100%,280px);height:auto;box-sizing:border-box;padding:16px;background:#fff;border:1px solid #d4e1dc;image-rendering:pixelated}
