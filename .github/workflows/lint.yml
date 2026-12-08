@@ -82,6 +82,7 @@ jobs:
           node mfa-sync-durability.js
           node legacy-sync-fence.js
           node legacy-sync-adapter.js
+          node legacy-sync-inflight.js
           node cutover-marker.js
           node consumables-alert-email.js
           node invitation-email-template.js
