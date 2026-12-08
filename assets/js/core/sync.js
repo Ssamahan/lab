@@ -877,6 +877,24 @@ function sameJsonValue(a,b){
   const keys=Object.keys(a),other=Object.keys(b);
   return keys.length===other.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&sameJsonValue(a[k],b[k]));
 }
+// For the staged MFA path, never acknowledge a queue using a baseline that was
+// merely computed in memory. A failed write/read-back must leave work pending.
+function persistMfaBaseline(patch){
+  try{
+    const raw=localStorage.getItem(STATE_KEY),previous=raw===null?{}:JSON.parse(raw);
+    if(!previous||typeof previous!=='object'||Array.isArray(previous))throw Error('invalid state');
+    const encoded=JSON.stringify(Object.assign({},previous,patch));
+    localStorage.setItem(STATE_KEY,encoded);
+    if(localStorage.getItem(STATE_KEY)!==encoded)throw Error('state not stored');
+    SY.emit();
+  }catch(_){const e=new Error('The protected sync revision could not be saved. Pending work was retained for review.');e.code='local_durability';throw e;}
+}
+function persistMfaSnapshot(snapshot){
+  try{
+    // Never force-save here: another tab may have a newer persisted document.
+    if(!S.STORAGE_KEY||localStorage.getItem(S.STORAGE_KEY)!==snapshot)throw Error('snapshot not stored');
+  }catch(_){const e=new Error('The device copy could not be verified. Pending work was retained for review.');e.code='local_durability';throw e;}
+}
 async function guardedAdminSync(token,strictMfa){
   if(busy) return {ok:false,reason:'busy'};
   const c=cfg();
@@ -909,9 +927,17 @@ async function guardedAdminSync(token,strictMfa){
         if(!observed||!Number.isSafeInteger(observed.revision)||observed.revision<=base||!sameJsonValue(observed.data,data))throw e;
         revision=observed.revision;verifiedAfterTimeout=true;
       }
-      // Only acknowledge the exact snapshot sent, never edits made in flight.
-      if(S.clearPending&&S.pendingChanges()===pending&&JSON.stringify(S.db())===snapshot) S.clearPending();
-      setState({[baseKey]:strictMfa?Object.assign({revision},identity):revision,lastRevision:revision,lastPushAt:U.nowISO(),lastError:null});
+      // In the MFA path, persist and verify the sent snapshot and baseline
+      // before acknowledging it. In-flight edits are never acknowledged.
+      const patch={[baseKey]:strictMfa?Object.assign({revision},identity):revision,lastRevision:revision,lastPushAt:U.nowISO(),lastError:null};
+      if(strictMfa){
+        if(S.pendingChanges()===pending&&JSON.stringify(S.db())===snapshot)persistMfaSnapshot(snapshot);
+        persistMfaBaseline(patch);
+        if(S.clearPending&&S.pendingChanges()===pending&&JSON.stringify(S.db())===snapshot)S.clearPending();
+      }else{
+        if(S.clearPending&&S.pendingChanges()===pending&&JSON.stringify(S.db())===snapshot)S.clearPending();
+        setState(patch);
+      }
       return {ok:true,action:'written',revision,verifiedAfterTimeout};
     }
     const before=JSON.stringify(S.db());
@@ -927,7 +953,8 @@ async function guardedAdminSync(token,strictMfa){
       if(JSON.stringify(remote.data)!==before) return {ok:false,reason:'needs_reconciliation'};
       applyRemote(remote);
     }
-    setState({[baseKey]:strictMfa?Object.assign({revision:remote.revision},identity):remote.revision});
+    const patch={[baseKey]:strictMfa?Object.assign({revision:remote.revision},identity):remote.revision};
+    if(strictMfa)persistMfaBaseline(patch);else setState(patch);
     return {ok:true,action:'read',revision:remote.revision};
   }finally{busy=false;}
 }
