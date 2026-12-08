@@ -22,14 +22,14 @@
 <meta name="apple-mobile-web-app-title" content="Lab Systems">
 <link rel="preload" href="assets/fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/fraunces-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/css/tokens.css?v=6.9.204">
-<link rel="stylesheet" href="assets/css/app.css?v=6.9.204">
-<link rel="stylesheet" href="assets/css/landing.css?v=6.9.204">
+<link rel="stylesheet" href="assets/css/tokens.css?v=6.9.205">
+<link rel="stylesheet" href="assets/css/app.css?v=6.9.205">
+<link rel="stylesheet" href="assets/css/landing.css?v=6.9.205">
 <!-- Blocking, deliberately. It was made non-blocking in 6.9.134 to save 71 KB of waiting,
      and that is exactly the sort of cleverness that produces an unstyled, unreadable
      console on a device where the deferred swap does not happen. Reliability first: the
      stylesheet is there before the first screen is drawn, every time. -->
-<link rel="stylesheet" href="assets/css/modules.css?v=6.9.204">
+<link rel="stylesheet" href="assets/css/modules.css?v=6.9.205">
 <style>@keyframes spin{to{transform:rotate(360deg)}}</style>
 </head>
 <body>
@@ -59,7 +59,7 @@
   <div class="boot-sub">Ruli District Hospital · Laboratory</div>
   <div class="boot-thread"><i></i></div>
   <div class="boot-status" id="bootStatus">Calibrating QC engines…</div>
-  <div class="boot-foot"><span>ISO 15189 aligned</span><span>·</span><span>Offline-first</span><span>·</span><span>v6.9.204</span></div>
+  <div class="boot-foot"><span>ISO 15189 aligned</span><span>·</span><span>Offline-first</span><span>·</span><span>v6.9.205</span></div>
 </div>
 
 
@@ -265,7 +265,7 @@
     <span>© 2026 Ruli District Hospital · Laboratory Department</span>
     <span class="row" style="gap:12px">
       <button class="land-back" type="button" id="landConsole" hidden>Back to the console</button>
-      <span class="mono">Lab Systems v6.9.204</span>
+      <span class="mono">Lab Systems v6.9.205</span>
     </span>
   </footer>
 </section>
@@ -290,15 +290,10 @@
       </div>
     </div>
     <div class="auth-hero">
-      <div class="eyebrow">FY 2026 / 2027 · Gakenke District</div>
+      <div class="eyebrow">LABORATORY WORKSPACE · RULI DISTRICT HOSPITAL</div>
       <h1>The laboratory register for <em>Ruli District Hospital.</em></h1>
       <p>Referred samples, supplies, rosters and quality records in one workspace.</p>
-      <div class="auth-stats">
-        <div class="st"><b data-land-staff>6</b><small>Technical staff</small></div>
-        <div class="st"><b>8</b><small>Health centres</small></div>
-        <div class="st"><b>20</b><small>Test menu</small></div>
-        <div class="st"><b>Offline</b><small>Work when disconnected</small></div>
-      </div>
+      <div class="auth-features"><span>Samples &amp; supplies</span><span>Staff &amp; rosters</span><span>Quality &amp; reporting</span></div>
     </div>
     <div class="auth-trust">
       <span class="trust-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="10"/></svg>ISO 15189 aligned</span>
@@ -308,9 +303,9 @@
   <div class="auth-panel">
     <div class="auth-card">
       <button class="land-back" type="button" id="authBack" style="float:right;margin-top:2px">Overview</button>
-      <div class="eyebrow" style="margin-bottom:8px">Secure sign-in</div>
+      <div class="eyebrow" style="margin-bottom:8px">LABORATORY ACCOUNT</div>
       <h2>Welcome back.</h2>
-      <p class="lead">Sign in to the Ruli DH laboratory register. Use your laboratory account to continue.</p>
+      <p class="lead">Sign in to your laboratory workspace with your account on this device.</p>
 
       <div class="auth-tabs" role="tablist">
         <button class="on" data-auth-tab="pass" role="tab">Password</button>
@@ -366,14 +361,8 @@
         <button class="btn primary wide" type="submit" style="height:40px;margin-top:2px">Sign in to the console <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
       </form>
 
-      <p class="auth-server-trial"><a href="sysadmin-preview.html">Try administrator server sign-in →</a><span>Read-only finance and saved-copy comparison · not the full console</span></p>
+      <p class="auth-server-trial"><a href="sysadmin-preview.html">Administrator server sign-in →</a><span>Sysadmin is a read-only trial and does not yet open the full console.</span></p>
       <p class="small"><a href="email-login.html">Forgot Kelvin’s password? / Administrator email sign-in</a> · <a href="staff-catalog.html">Individual staff sign-in for the limited read-only catalog</a> · <a href="staff-password-reset.html">Forgot staff password?</a></p>
-      <div class="auth-sep">or continue with</div>
-      <div class="row" style="gap:8px">
-        <button class="btn wide" data-sso="RBC Identity">RBC SSO</button>
-        <button class="btn wide" data-sso="Google Workspace">Google</button>
-        <button class="btn wide" data-sso="Hospital AD">AD</button>
-      </div>
 
       <div class="secure-strip">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
@@ -381,7 +370,7 @@
       </div>
       <div class="auth-foot">
         Accounts are issued by the laboratory manager in Security Center.<br>
-        Lab Systems v6.9.204 · © 2026 Ruli District Hospital · Laboratory Department
+        Lab Systems v6.9.205 · © 2026 Ruli District Hospital · Laboratory Department
       </div>
     </div>
   </div>
@@ -485,33 +474,33 @@
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <noscript><div style="padding:40px;text-align:center;font-family:system-ui">Lab Systems requires JavaScript. Contact the laboratory manager for an offline APK build.</div></noscript>
 
-<script src="assets/js/core/icons.js?v=6.9.204"></script>
-<script src="assets/js/core/seed.js?v=6.9.204"></script>
-<script src="assets/data/plan-archive.js?v=6.9.204"></script>
-<script src="assets/js/core/utils.js?v=6.9.204"></script>
-<script src="assets/js/core/store.js?v=6.9.204"></script>
-<script src="assets/js/core/ui.js?v=6.9.204"></script>
-<script src="assets/js/core/charts.js?v=6.9.204"></script>
+<script src="assets/js/core/icons.js?v=6.9.205"></script>
+<script src="assets/js/core/seed.js?v=6.9.205"></script>
+<script src="assets/data/plan-archive.js?v=6.9.205"></script>
+<script src="assets/js/core/utils.js?v=6.9.205"></script>
+<script src="assets/js/core/store.js?v=6.9.205"></script>
+<script src="assets/js/core/ui.js?v=6.9.205"></script>
+<script src="assets/js/core/charts.js?v=6.9.205"></script>
 <!-- The sheet layout engine (sheets.js) is loaded with everything else, in parallel.
      6.9.109 deferred it and made thirteen screens *wait* for it before their own file
      even started: on a slow link that is an extra 91 KB of stall on every first visit to
      every screen, and if the request hangs the screen never draws at all. Back in the
      list, where a slow file only slows its own download — not the whole console. -->
-<script src="assets/js/core/sheets.js?v=6.9.204"></script>
+<script src="assets/js/core/sheets.js?v=6.9.205"></script>
 <!-- The workbook reader is still on demand (SH.ensureCore('xlsx')): nothing renders
      without it, and only an import needs it. -->
-<script src="assets/js/core/crypto.js?v=6.9.204"></script>
-<script src="assets/js/core/device-backup.js?v=6.9.204"></script>
-<script src="assets/js/core/i18n.js?v=6.9.204"></script>
-<script src="assets/js/core/auth.js?v=6.9.204"></script>
-<script src="assets/js/core/landing.js?v=6.9.204"></script>
-<script src="assets/js/core/shell.js?v=6.9.204"></script>
-<script src="assets/js/core/shared.js?v=6.9.204"></script>
-<script src="assets/js/core/admin-transport.js?v=6.9.204"></script>
-<script src="assets/js/core/sync.js?v=6.9.204"></script>
-<script src="assets/js/core/private-names.js?v=6.9.204"></script>
-<script src="assets/js/core/boot.js?v=6.9.204"></script>
-<script src="assets/js/core/watchdog.js?v=6.9.204"></script>
+<script src="assets/js/core/crypto.js?v=6.9.205"></script>
+<script src="assets/js/core/device-backup.js?v=6.9.205"></script>
+<script src="assets/js/core/i18n.js?v=6.9.205"></script>
+<script src="assets/js/core/auth.js?v=6.9.205"></script>
+<script src="assets/js/core/landing.js?v=6.9.205"></script>
+<script src="assets/js/core/shell.js?v=6.9.205"></script>
+<script src="assets/js/core/shared.js?v=6.9.205"></script>
+<script src="assets/js/core/admin-transport.js?v=6.9.205"></script>
+<script src="assets/js/core/sync.js?v=6.9.205"></script>
+<script src="assets/js/core/private-names.js?v=6.9.205"></script>
+<script src="assets/js/core/boot.js?v=6.9.205"></script>
+<script src="assets/js/core/watchdog.js?v=6.9.205"></script>
 <noscript><div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#14120E;color:#EFE7D6;font-family:system-ui,sans-serif;padding:24px;text-align:center;z-index:400"><div><b style="font-size:1.1rem">JavaScript is switched off</b><p style="color:#B9AE99;font-size:13px;margin-top:8px">The laboratory console runs in this browser and needs JavaScript enabled. Nothing has been lost.</p></div></div></noscript>
 </body>
 </html>
