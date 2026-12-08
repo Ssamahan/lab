@@ -5,7 +5,8 @@ const fs=require('node:fs');
  fs.mkdirSync('landing-live-screenshots',{recursive:true});
  for(const width of [360,768,1280]){
   const context=await browser.newContext({viewport:{width,height:800},reducedMotion:'reduce'});const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  const response=await page.goto('https://lab.smhnklvn.workers.dev/',{waitUntil:'domcontentloaded',timeout:45000});if(!response||!response.ok())throw Error('Live site returned '+(response&&response.status()));
+  const liveUrl=new URL('https://lab.smhnklvn.workers.dev/');liveUrl.searchParams.set('live-check',String(Date.now()));
+  const response=await page.goto(liveUrl.href,{waitUntil:'domcontentloaded',timeout:45000});if(!response||!response.ok())throw Error('Live site returned '+(response&&response.status()));
   await page.locator('#landing:not([hidden])').waitFor({timeout:30000});
   const button=page.locator('#landSignIn');await button.waitFor({state:'visible',timeout:15000});
   const geometry=await button.boundingBox();if(!geometry||geometry.y+geometry.height>800)throw Error('Sign-in below fold at '+width);
