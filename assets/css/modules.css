@@ -3,7 +3,7 @@
    ========================================================================== */
 
 /* ——— Boot splash ————————————————————————————————— */
-#boot{position:fixed; inset:0; z-index:200; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:0; background:radial-gradient(120% 90% at 50% 0%,#0A101C 0%,#05070D 60%,#03050A 100%); overflow:hidden; transition:opacity .55s var(--ease), visibility .55s}
+#boot{position:fixed; inset:0; z-index:200; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:0; background:radial-gradient(120% 90% at 50% 0%,#0A101C 0%,#05070D 60%,#03050A 100%); overflow:hidden; transition:opacity .15s var(--ease), visibility .15s}
 #boot.done{opacity:0; visibility:hidden}
 #boot::before{content:""; position:absolute; inset:0; background-image:var(--grain); opacity:.06; mix-blend-mode:overlay; pointer-events:none}
 #boot .halo{position:absolute; width:620px; height:620px; border-radius:50%; background:radial-gradient(circle,rgba(201,168,76,.10),transparent 62%); filter:blur(6px); animation:halo 5s ease-in-out infinite}
