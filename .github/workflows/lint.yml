@@ -77,6 +77,7 @@ jobs:
           node sync-snapshot-safety.js
           node sysadmin-preview211.js
           node mfa-session220.js
+          node profiles-foundation.js
           node admin-mfa-sql212.js
           node admin-mfa-sync212.js
           node mfa-ambiguous-write.js
