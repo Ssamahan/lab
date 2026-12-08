@@ -1,6 +1,6 @@
 /* Standalone read-only account trial. Never changes the application's theme. */
 body{background:radial-gradient(circle at 85% 10%,#d9ede8 0,transparent 36%),linear-gradient(145deg,#f1f7f5,#e8f0ed)!important;color:#16332f;font-family:Inter,system-ui,sans-serif}
-main{max-width:490px;padding:36px!important;border:1px solid #d7e6e0!important;border-radius:20px!important;background:#fff!important;box-shadow:0 22px 70px rgba(19,62,54,.1)}
+main{max-width:1040px;padding:36px!important;border:1px solid #d7e6e0!important;border-radius:20px!important;background:#fff!important;box-shadow:0 22px 70px rgba(19,62,54,.1)}
 .preview-brand{display:flex;gap:12px;align-items:center;padding-bottom:24px;border-bottom:1px solid #e4eeea}
 .preview-mark{display:grid;place-items:center;width:42px;height:42px;border-radius:13px;background:#0f766e;color:white;font-size:23px}
 .preview-brand strong{display:block;font-size:12px;letter-spacing:.12em;color:#143e37}.preview-brand small{display:block;font-size:11px;color:#687e77;margin-top:3px}
@@ -20,3 +20,17 @@ main .btn.primary:hover,main #start-enrollment:hover{color:#fff;background:#115e
 main .input{color:#153d32;background:#fff;border:1px solid #aecbc1}
 main .input:focus{color:#153d32;background:#fff;outline:2px solid #8acfc1;outline-offset:1px}
 main .btn:focus-visible{outline:3px solid #71bdae;outline-offset:2px}
+
+/* A quiet white margin makes the unbranded QR easier to scan. */
+.setup-qr{display:block;width:min(100%,280px);height:auto;box-sizing:border-box;padding:16px;background:#fff;border:1px solid #d4e1dc;image-rendering:pixelated}
+
+/* Wide screens use the available horizontal space; phones retain one column. */
+@media(min-width:800px){
+ main{display:grid;grid-template-columns:minmax(230px, .8fr) minmax(0,1.2fr);column-gap:42px;align-items:start}
+ .preview-intro,.preview-content{min-width:0}
+ .preview-heading{padding-top:32px}
+ .preview-return{grid-column:1 / -1}
+ .enrollment-methods{display:grid;grid-template-columns:minmax(180px,280px) minmax(0,1fr);gap:20px;align-items:start}
+ .enrollment-methods:has(#qr[hidden]){grid-template-columns:1fr}
+ #verify .input{max-width:320px}
+}
