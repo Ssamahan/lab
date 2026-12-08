@@ -79,6 +79,7 @@ jobs:
           node admin-mfa-sql212.js
           node admin-mfa-sync212.js
           node mfa-ambiguous-write.js
+          node mfa-sync-durability.js
           node legacy-sync-fence.js
           node legacy-sync-adapter.js
           node cutover-marker.js
