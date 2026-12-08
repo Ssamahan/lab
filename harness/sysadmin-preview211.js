@@ -19,7 +19,7 @@ async function setup({factors=[],role='Admin',wrongUser=false,denyOTP=false,upgr
   else if(url.endsWith('/logout'))return {ok:true,json:async()=>({})};
   else throw Error('unexpected');return {ok,json:async()=>data};
  };
- w.eval(sessionJs);w.eval(compareJs);w.eval(js);return {dom,w,calls};
+ w.eval(fs.readFileSync(path.join(root,'assets/js/vendor/qrcode-generator.js'),'utf8'));w.eval(sessionJs);w.eval(compareJs);w.eval(js);return {dom,w,calls};
 }
 function submit(w,id){w.document.querySelector(id).dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));}
 async function start(x){const d=x.w.document;d.querySelector('#username').value='sysadmin';d.querySelector('#password').value='test-only-password';submit(x.w,'#login');await tick();}

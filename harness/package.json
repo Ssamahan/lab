@@ -1,7 +1,7 @@
 {
   "name": "lab-harness",
   "private": true,
-  "description": "Local jsdom harness for the console \u2014 not part of the shipped app",
+  "description": "Local jsdom harness for the console — not part of the shipped app",
   "dependencies": {
     "jsdom": "^26.1.0"
   },
@@ -9,7 +9,9 @@
     "@electric-sql/pglite": "^0.3.14",
     "@sparticuz/chromium": "133.0.0",
     "eslint": "9.20.1",
+    "jsqr": "^1.4.0",
     "playwright-core": "1.50.1",
+    "pngjs": "^7.0.0",
     "typescript": "5.7.3"
   },
   "scripts": {

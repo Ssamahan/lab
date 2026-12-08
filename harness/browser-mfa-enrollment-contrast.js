@@ -1,5 +1,5 @@
 'use strict';
-const {chromium}=require('playwright-core'),binary=require('@sparticuz/chromium');
+const {chromium}=require('playwright-core'),binary=require('@sparticuz/chromium'),jsQR=require('jsqr'),{PNG}=require('pngjs');
 const jwt=aal=>'e30.'+Buffer.from(JSON.stringify({aal})).toString('base64url')+'.test';
 (async()=>{
  const browser=await chromium.launch({executablePath:await binary.executablePath(),args:binary.args,headless:true});
@@ -23,6 +23,9 @@ const jwt=aal=>'e30.'+Buffer.from(JSON.stringify({aal})).toString('base64url')+'
   }
   await page.locator('#start-enrollment').click();await page.locator('#qr').waitFor({state:'visible'});
   if(!await page.locator('#qr').evaluate(e=>e.src.startsWith('data:image/svg+xml')&&e.complete&&e.naturalWidth>0))throw Error('Enrollment QR did not render');
+  const decoded=PNG.sync.read(await page.locator('#qr').screenshot()),result=jsQR(new Uint8ClampedArray(decoded.data),decoded.width,decoded.height);
+  if(!result)throw Error('Displayed QR could not be decoded');
+  const uri=new URL(result.data);if(uri.protocol!=='otpauth:'||uri.hostname!=='totp'||uri.searchParams.get('secret')!=='TESTKEY'||uri.searchParams.get('issuer')!=='Ruli Laboratory'||uri.searchParams.get('digits')!=='6'||uri.searchParams.get('period')!=='30')throw Error('QR does not encode the enrollment key and TOTP parameters');
   if(!await page.locator('#manual-key').isVisible())throw Error('Manual Google Authenticator option not visible');
   await page.setViewportSize({width:1200,height:900});
   const layout=await page.evaluate(()=>{const main=document.querySelector('main').getBoundingClientRect(),intro=document.querySelector('.preview-intro').getBoundingClientRect(),content=document.querySelector('.preview-content').getBoundingClientRect(),qr=document.querySelector('#qr').getBoundingClientRect(),manual=document.querySelector('#manual-key').getBoundingClientRect();return {width:main.width,introRight:intro.right,contentLeft:content.left,qrRight:qr.right,manualLeft:manual.left,scroll:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth}});
