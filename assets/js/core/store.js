@@ -3891,5 +3891,11 @@ S.importJSON=function(obj){
   S.save(true); S.emit('import');
 };
 S.reset=function(){ const s=JSON.parse(JSON.stringify(window.LS_SEED)); DB=normalize(s); S.save(true); S.emit('reset'); };
-S.restorePoint=function(){ S.save(true); const key='labSystems.restore.'+Date.now(); try{ localStorage.setItem(key,JSON.stringify({at:U.nowISO(),db:S.db()})); }catch(e){} return key; };
+S.restorePoint=function(){
+  S.save(true);
+  const key='labSystems.restore.'+Date.now(), snapshot=JSON.stringify({at:U.nowISO(),db:S.db()});
+  try{ localStorage.setItem(key,snapshot); if(localStorage.getItem(key)!==snapshot) throw new Error('Snapshot verification failed'); }
+  catch(e){ throw new Error('Could not save a local restore point. Free storage or export the register before replacing data.'); }
+  return key;
+};
 })();

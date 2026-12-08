@@ -27,31 +27,28 @@ function kpis(){
   const fails=db.loginHistory.filter(l=>!l.ok).length;
   const sessions=db.sessions.filter(s=>!s.revoked).length;
   return '<div class="grid-12 stagger" style="margin-bottom:16px">'
-   +'<div class="c3">'+UI.stat({label:'Two-factor coverage',value:Math.round(twoFA/users.length*100),unit:'%',icon:'shield-check',formatted:'0',note:twoFA+' of '+users.length+' accounts enrolled',spark:C.spark([0,25,25,50,50,75,75,Math.round(twoFA/users.length*100)],{color:'var(--pos)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Active sessions',value:sessions,icon:'monitor-smartphone',formatted:'0',note:'Devices with a valid token',spark:C.spark([4,3,3,2,3,2,3,sessions],{color:'var(--gold)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Failed sign-ins · 30d',value:fails,icon:'shield-alert',formatted:'0',note:fails?'Lockout policy engaged':'No anomalies detected',spark:C.spark([0,0,1,0,1,1,0,fails],{color:'var(--crit)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Audit entries',value:S.db().audit.length,icon:'history',formatted:'0',note:'Append-only · hash chained',spark:C.spark([12,24,31,44,52,61,74,S.db().audit.length],{color:'var(--info)'})})+'</div></div>';
+   +'<div class="c3">'+UI.stat({label:'Local 2FA settings',value:Math.round(twoFA/users.length*100),unit:'%',icon:'shield-check',formatted:'0',note:twoFA+' of '+users.length+' device-local accounts',spark:C.spark([0,25,25,50,50,75,75,Math.round(twoFA/users.length*100)],{color:'var(--pos)'})})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Local session records',value:sessions,icon:'monitor-smartphone',formatted:'0',note:'Local records, not verified server sessions',spark:C.spark([4,3,3,2,3,2,3,sessions],{color:'var(--gold)'})})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Failed local sign-ins',value:fails,icon:'shield-alert',formatted:'0',note:'Recorded on this device',spark:C.spark([0,0,1,0,1,1,0,fails],{color:'var(--crit)'})})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Audit entries',value:S.db().audit.length,icon:'history',formatted:'0',note:'Local entries; not tamper-proof',spark:C.spark([12,24,31,44,52,61,74,S.db().audit.length],{color:'var(--info)'})})+'</div></div>';
 }
 function posture(){
   const db=S.db();
   const postal=[
-    ['Encryption at rest','AES-256 · device keystore','ok','lock'],
-    ['Encryption in transit','TLS 1.3 · HSTS pinned','ok','wifi'],
-    ['Data residency','Rwanda · Kigali region','ok','globe'],
-    ['Authentication','Password + TOTP second factor','warn','shield-check'],
-    ['Authorisation','Role-based · '+A.ROLES.length+' roles','ok','users'],
-    ['Audit trail','Append-only, UI cannot edit','ok','history'],
-    ['Backups','Encrypted, 3 restore points retained','ok','database'],
-    ['Session policy','24h rolling · idle lock '+(function(){ try{ return LS.shell&&LS.shell.idleLockMinutes?(LS.shell.idleLockMinutes()||'off'):30; }catch(e){ return 30; } })()+' min','ok','timer']
+    ['Local storage','Register and restore points are stored on this device; not encrypted by this app','warn','database'],
+    ['Authentication','Legacy sign-in is device-local; the separate server MFA trial is not integrated','warn','shield-check'],
+    ['Authorization','Legacy server paths have not yet been restricted to MFA','warn','users'],
+    ['Audit trail','Local audit entries are not a tamper-proof server audit','warn','history'],
+    ['Backups','Exports are plain JSON; private names are separate','warn','database'],
+    ['Session policy','Idle lock is device-local; server session revocation is not provided here','warn','timer']
   ];
-  return '<div class="grid-12"><div class="c8">'+UI.card({title:'Security posture',sub:'Controls verified on this device and in the deployment contract',icon:'shield-check',
-    tools:'<span class="pill teal">'+postal.filter(p=>p[2]==='ok').length+'/'+postal.length+' passing</span>',
+  return '<div class="grid-12"><div class="c8">'+UI.card({title:'Security posture',sub:'Known limitations to address before relying on this as a security boundary',icon:'shield-check',
+    tools:'<span class="pill amber">Migration required</span>',
     body:postal.map(([k,v,st,ic])=>'<div class="list-row"><span class="lr-ic">'+U.ic(ic,14)+'</span><div class="lr-main"><div class="lr-title" style="font-size:11.8px">'+U.esc(k)+'</div><div class="lr-sub">'+U.esc(v)+'</div></div><span class="pill '+(st==='ok'?'teal':'amber')+'">'+(st==='ok'?'pass':'review')+'</span></div>').join(''),
-    foot:'<span>Indicators reflect the current build · reviewed at every release</span><span class="mono">v6.0.0+rc.3</span>'})+'</div>'
-   +'<div class="c4">'+UI.card({title:'Residency',sub:'Where the register lives',icon:'globe',body:
-     '<div style="display:flex;flex-direction:column;gap:10px">'+[['Primary','Ruli DH · device local storage'],['Backup','Encrypted snapshot · same device'],['Cloud (optional)','Kigali region · africa-east'],['Lawful basis','Health service delivery · GDPR Art. 9(2)(h)']].map(([k,v])=>'<div class="card pad" style="background:var(--surface-inset);padding:10px 12px"><div class="eyebrow" style="font-size:8.6px">'+U.esc(k)+'</div><div class="small" style="margin-top:2px">'+U.esc(v)+'</div></div>').join('')+'</div>'
-     +'<div class="hint" style="margin-top:10px">HIPAA-ready safeguards: access control, audit controls, integrity, transmission security, and contingency backup.</div>'})+'</div>'
-   +'<div class="c7">'+UI.card({title:'Accounts &amp; two-factor',sub:'Roles are enforced on every write',icon:'users',body:
+    foot:'<span>These are limitations, not a compliance certification.</span>'})+'</div>'
+   +'<div class="c4">'+UI.card({title:'Data locations',sub:'Check each device separately',icon:'globe',body:
+     '<div class="small muted">Local browser storage is separate on each browser, device and app. Cloud location and compliance have not been verified here. Do not clear storage or uninstall the app before preserving unsynced work.</div>'})+'</div>'
+   +'<div class="c7">'+UI.card({title:'Accounts &amp; two-factor',sub:'Device-local accounts and settings; these do not enforce server access',icon:'users',body:
      '<div class="dt-scroll" style="max-height:none"><table class="dt"><thead><tr><th>Account</th><th>Role</th><th>2FA</th><th>Last sign-in</th><th></th></tr></thead><tbody>'
      +A.users.map(u=>{ const last=db.loginHistory.find(l=>l.ok&&l.user===u.username);
        const editable=A.can('settings')&&u.id!=='u1';
@@ -67,7 +64,7 @@ function posture(){
      +'</tbody></table></div>'})+'</div>'
    +'<div class="c12">'+UI.card({title:'Patient names',sub:'Who may read them, and on which machines the password is asked again',icon:'eye',
      tools:'<span class="pill '+(A.askNamesPassword()?'amber':'teal')+'">'+(A.askNamesPassword()?'password every time':'one press')+'</span>',
-     body:'<div class="small muted" style="line-height:1.6">Names are kept on this device only, never in the register that syncs. '
+     body:'<div class="small muted" style="line-height:1.6">The ordinary synced register excludes patient names. Names may also be stored separately in the private names service; access and migration are not yet unified with server MFA. '
        +'Admin, Manager and Technologist can open the name column for fifteen minutes; every opening is written to the audit trail. '
        +'On a shared bench PC you can require the account password again at each opening.</div>'
        +(A.can('settings')
@@ -76,30 +73,30 @@ function posture(){
            +'<span class="xs faint">Applies to this device. Recorded names '+S.patientNameCount()+' · every reveal is logged</span></div>'
          :''),
      foot:'<span>Reveal window 15 minutes · audited</span><span class="mono">'+S.patientNameCount()+' stored</span>'})+'</div>'
-   +'<div class="c5">'+UI.card({title:'Backups &amp; restore points',sub:'Encrypted snapshots on this device',icon:'database',
+   +'<div class="c5">'+UI.card({title:'Backups &amp; restore points',sub:'Unencrypted snapshots stored on this device',icon:'database',
      tools:'<button class="btn xs" data-restore-now>'+UI.ic('plus',12)+'Snapshot</button>',
      body:(function(){ const list=backups();
        return (list.length?list.slice(0,4).map(b=>'<div class="list-row"><div class="lr-main"><div class="lr-title" style="font-size:11.6px">'+U.fmtDT(b.at)+'</div><div class="lr-sub mono">'+(b.bytes/1024).toFixed(0)+' KB · '+b.key.split('.').slice(-1)[0]+'</div></div><button class="btn xs" data-restore="'+U.esc(b.key)+'">Restore</button></div>').join('')
         :'<p class="xs faint">No restore points yet. Create one before large imports.</p>')
-        +'<div class="row gap-sm" style="margin-top:10px"><button class="btn xs" data-export>'+UI.ic('download',12)+'Export</button><button class="btn xs" data-import>'+UI.ic('upload',12)+'Import</button></div>';
+        +'<div class="hint">Register export is plain JSON and may contain sensitive data and configuration; store it securely. It does not include separately stored patient names or all pending sync metadata.</div><div class="row gap-sm" style="margin-top:10px"><button class="btn xs" data-export>'+UI.ic('download',12)+'Export</button><button class="btn xs" data-import>'+UI.ic('upload',12)+'Import</button></div>';
      })()})+'</div></div>';
 }
 function sessions(){
   const db=S.db();
-  return '<div class="grid-12"><div class="c12">'+UI.card({title:'Sessions',sub:'Every device holding a token for this account',icon:'monitor-smartphone',
-    tools:'<button class="btn xs danger" data-revoke-all>Revoke all others</button>',
+  return '<div class="grid-12"><div class="c12">'+UI.card({title:'Sessions',sub:'Local records only; not a verified list of server sessions',icon:'monitor-smartphone',
+    tools:'<span class="pill amber">Server revocation unavailable here</span>',
     body:'<div class="dt-scroll" style="max-height:none"><table class="dt"><thead><tr><th>Device</th><th>Location</th><th>IP</th><th>Last active</th><th>Trust</th><th></th></tr></thead><tbody>'
      +db.sessions.map(s=>{
        const revoked=!!s.revoked;
        return '<tr style="'+(revoked?'opacity:.45':'')+'"><td><div class="primary-cell"><b>'+U.esc(s.device)+'</b><small>'+(s.current?'This device':'Remote session')+'</small></div></td>'
         +'<td class="small">'+U.esc(s.where)+'</td><td class="mono xs">'+U.esc(s.ip)+'</td><td class="xs faint">'+U.relTime(s.last)+'</td>'
         +'<td>'+(s.trusted?'<span class="pill teal">trusted</span>':'<span class="pill amber">unverified</span>')+'</td>'
-        +'<td>'+(s.current?'<span class="pill slate">current</span>':revoked?'<span class="pill rose">revoked</span>':'<button class="btn xs" data-revoke="'+s.id+'">Revoke</button>')+'</td></tr>'; }).join('')
-     +'</tbody></table></div><div class="card-foot"><span>Sessions expire after 24 hours · idle lock at 30 minutes</span><span class="mono">'+db.sessions.filter(s=>!s.revoked).length+' active</span></div>'})+'</div>'
-   +'<div class="c6">'+UI.card({title:'Sign-in history',sub:'Successful and failed attempts',icon:'history',body:'<div class="custody">'
+        +'<td>'+(s.current?'<span class="pill slate">current</span>':revoked?'<span class="pill rose">revoked</span>':'<span class="pill slate">local record</span>')+'</td></tr>'; }).join('')
+     +'</tbody></table></div><div class="card-foot"><span>Local records do not prove server session status</span><span class="mono">'+db.sessions.filter(s=>!s.revoked).length+' active</span></div>'})+'</div>'
+   +'<div class="c6">'+UI.card({title:'Sign-in history',sub:'Entries recorded on this device; not a complete server log',icon:'history',body:'<div class="custody">'
      +db.loginHistory.slice(0,10).map(l=>'<div class="custody-item'+(l.ok?'':' alert')+'"><span class="custody-dot"></span><div class="custody-body"><div class="custody-title">'+(l.ok?'Signed in':'Failed attempt')+' · '+U.esc(l.device)+'</div><div class="custody-meta">'+U.fmtDT(l.ts)+' · '+U.esc(l.where||'Ruli DH')+'</div></div></div>').join('')
      +'</div>'})+'</div>'
-   +'<div class="c6">'+UI.card({title:'Password &amp; recovery',sub:'Rotation policy and recovery codes',icon:'key-round',body:
+   +'<div class="c6">'+UI.card({title:'Password &amp; recovery',sub:'Password controls for this browser only',icon:'key-round',body:
      '<div class="row between" style="padding:6px 0"><span class="small">Hash format</span><span class="mono xs">PBKDF2 · 310,000 iters</span></div>'
      +'<div class="row between" style="padding:6px 0"><span class="small">Failed-attempt lockout</span><span class="pill teal">after 3 tries</span></div>'
      +'<div class="thread" style="margin:10px 0"></div>'
@@ -188,10 +185,10 @@ function wire(){
     if(res.ok){ paint(); UI.toast(res.minutes?('The console locks after '+res.minutes+' idle minutes on this device'):'Idle lock is off on this device',{type:'ok'}); }
     else UI.toast(res.reason||'Not allowed.',{type:'err'}); };
   const rot=r.querySelector('[data-rotate]'); if(rot) rot.onclick=()=>UI.modal({title:'Rotate password',sub:'Applies to this browser only — the account lives on this device.',width:'min(420px,100%)',body:'<div class="field"><label>New password</label><input class="input mono" id="npw" type="password" placeholder="Minimum 8 characters"></div><div class="hint" style="margin-top:8px">Stored as salted PBKDF2 (310,000 iterations). A password already used by another account is refused.</div>',foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-set>Update</button>',onMount:(el,close)=>{ el.querySelector('[data-set]').onclick=async()=>{ const v=el.querySelector('#npw').value; if(v.length<8){ UI.toast('Use at least 8 characters',{type:'err'}); return; } const res=await A.setPassword(A.user.id,v); if(res.ok){ close(); UI.toast('Password updated · PBKDF2',{type:'ok'}); } else { UI.toast(res.reason||'The password was not changed.',{type:'err'}); } }; }});
-  r.querySelectorAll('[data-restore-now]').forEach(snap=>snap.onclick=()=>{ S.restorePoint(); if(tab==='posture') paint(); UI.toast('Encrypted snapshot created',{type:'ok'}); });
+  r.querySelectorAll('[data-restore-now]').forEach(snap=>snap.onclick=()=>{ try{ S.restorePoint(); if(tab==='posture') paint(); UI.toast('Local snapshot created',{type:'ok'}); }catch(e){ UI.toast(e.message,{type:'err',duration:9000}); } });
   r.querySelectorAll('[data-restore]').forEach(b=>b.onclick=async()=>{ const ok=await UI.confirm({title:'Restore this snapshot?',body:'The register will be replaced by the selected restore point. Export first if you are unsure.',confirm:'Restore',danger:true}); if(!ok) return;
     try{ const raw=localStorage.getItem(b.dataset.restore); const obj=JSON.parse(raw); S.importJSON(obj.db||obj); paint(); UI.toast('Register restored from snapshot',{type:'ok'}); }catch(e){ UI.toast('Could not read that snapshot',{type:'err'}); } });
-  const ex=r.querySelector('[data-export]'); if(ex) ex.onclick=()=>{ U.download('lab-systems-register-'+U.todayISO()+'.json',JSON.stringify(S.db(),null,2)); UI.toast('Encrypted register exported',{type:'ok'}); };
+  const ex=r.querySelector('[data-export]'); if(ex) ex.onclick=()=>{ U.download('lab-systems-register-'+U.todayISO()+'.json',JSON.stringify(S.db(),null,2)); UI.toast('Plain JSON register exported',{type:'ok'}); };
   const im=r.querySelector('[data-import]'); if(im) im.onclick=()=>importFile();
   const ae=r.querySelector('[data-audit-export]'); if(ae) ae.onclick=()=>{ U.exportCSV('audit-trail-'+U.todayISO()+'.csv',[['Timestamp','Actor','Role','Action','Entity','Entity ID','Detail']].concat(S.db().audit.map(a=>[a.ts,a.actor,a.role,a.action,a.entity,a.entityId,a.detail])),{title:'Append-only audit trail — '+S.settings().labName,actor:LS.auth.user.name}); UI.toast('Audit trail exported',{type:'ok'}); };
   const more=r.querySelector('[data-more-audit]'); if(more) more.onclick=()=>{ shown+=120; paint(); };
@@ -206,13 +203,13 @@ function wire(){
 function importFile(){
   const inp=document.createElement('input'); inp.type='file'; inp.accept='application/json,.json';
   inp.onchange=()=>{ const f=inp.files&&inp.files[0]; if(!f) return; const rd=new FileReader();
-    rd.onload=async()=>{ try{ const obj=JSON.parse(rd.result); const ok=await UI.confirm({title:'Import register?',body:'This replaces the current local register. A restore point is created automatically first.',confirm:'Import',danger:true}); if(!ok) return; S.restorePoint(); S.importJSON(obj.db||obj); paint(); UI.toast('Register imported',{type:'ok'}); }catch(e){ UI.toast('That file is not a valid register export',{type:'err'}); } };
+    rd.onload=async()=>{ try{ const obj=JSON.parse(rd.result); const ok=await UI.confirm({title:'Import register?',body:'This replaces the current local register. A restore point is created automatically first.',confirm:'Import',danger:true}); if(!ok) return; S.restorePoint(); S.importJSON(obj.db||obj); paint(); UI.toast('Register imported',{type:'ok'}); }catch(e){ UI.toast(e.message||'Could not import the register',{type:'err',duration:9000}); } };
     rd.readAsText(f); };
   inp.click();
 }
 M.render=function(root,params){
   rootEl=root; tab=params.tab||'posture';
-  root.innerHTML='<div class="page-head"><div><h1>Security Center</h1><div class="sub">Identity, sessions, auditability and data residency — the trust layer under every screen.</div></div>'
+  root.innerHTML='<div class="page-head"><div><h1>Security Center</h1><div class="sub">Device-local controls and records. Server-side security migration is not complete.</div></div>'
    +'<div class="actions"><button class="btn" data-restore-now>'+UI.ic('database',15)+' New snapshot</button><a class="btn" href="staff-access.html">'+UI.ic('mail',15)+' Staff invitations</a><a class="btn primary" href="#/staff">'+UI.ic('users',15)+' Manage access</a></div></div>'
    +kpis()
    +'<div class="filters" style="margin-bottom:12px">'+[['posture','Posture'],['sessions','Sessions &amp; logins'],['audit','Audit trail']].map(([k,l])=>'<button class="filter-tab '+(tab===k?'on':'')+'" data-sec-tab="'+k+'">'+l+'</button>').join('')+'</div>'

@@ -63,6 +63,7 @@ jobs:
       - name: Test MFA and offline preservation with simulated users and data
         working-directory: harness
         run: |
+          node snapshot-safety.js
           node sysadmin-preview211.js
           node mfa-session220.js
           node admin-mfa-sql212.js
