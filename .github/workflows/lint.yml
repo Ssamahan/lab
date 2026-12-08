@@ -45,7 +45,7 @@ jobs:
           python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/lab-mobile-http.log 2>&1 &
           node harness/browser-mobile-roster-training219.js
           node harness/browser-mfa-compare.js
-          node harness/browser-mfa-enrollment-contrast.js
+          node harness/browser-mfa-enrollment-contrast.js 2> >(tee /tmp/mfa-test-error >&2) || { echo "::error::$(tail -1 /tmp/mfa-test-error)"; exit 1; }
           node harness/browser-device-backup.js
           node harness/browser-revenue-analysis221.js
   staged-security:
