@@ -1089,7 +1089,8 @@ SY.combine=async function(remote){
   if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()) return {ok:false, reason:'This is a read-only visitor view.'};
   const before=SY.tally(S.db());
   const merged=mergeDoc(S.db(), remote.data);
-  try{ S.restorePoint(); }catch(e){}
+  // Do not replace or publish if the recovery copy could not be verified.
+  S.restorePoint();
   S.importJSON(merged);
   try{ S.save(true); }catch(e){}
   /* The device has just proved it holds the laboratory's own work, so it is no longer
@@ -1342,7 +1343,7 @@ SY.recoverPbf=async function(row){
   const bank={}; (src.pbfQuestions||[]).forEach(q=>{ if(q&&q.id) bank[q.id]=q; });
   const before=SY.pbfMarks();
   let added=0, filled=0, marksAdded=0, questionsAdded=0, slotsAdded=0;
-  try{ S.restorePoint(); }catch(e){}
+  try{ S.restorePoint(); }catch(e){ return {ok:false,reason:(e&&e.message)||'Could not create a restore point.'}; }
   S.commit(d=>{
     d.pbfVisits=d.pbfVisits||[]; d.pbfQuestions=d.pbfQuestions||[]; d.pbfSchedule=d.pbfSchedule||[];
     remoteVisits.forEach(v=>{

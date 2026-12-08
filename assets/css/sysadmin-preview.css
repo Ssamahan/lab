@@ -10,3 +10,5 @@ main{max-width:490px;padding:36px!important;border:1px solid #d7e6e0!important;b
 #reset-link{margin-top:8px;border-top:1px solid #edf2ef;padding-top:4px}#reset-link p{font-size:11px;color:#6d7f78;line-height:1.55}#reset-password{font-size:12px}
 #finance-result p{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid #ebf1ee;color:#153d32;font-size:13px}#finance-result p strong{font-weight:600}.preview-return{border-top:1px solid #edf2ef;margin:22px 0 0;padding-top:18px;font-size:12px}.preview-return a{color:#0f766e;text-decoration:none;font-weight:600}
 @media(max-width:540px){body{padding:12px!important;place-items:start center!important}main{padding:24px 20px!important;margin:auto 0;border-radius:16px!important}.preview-heading h1{font-size:27px}#finance-result p{flex-wrap:wrap}}
+
+#compare-status{font-size:13px;color:#526d63;line-height:1.5}#compare-result ul{padding-left:20px;color:#294d43;font-size:12px;line-height:1.7;overflow-wrap:anywhere}

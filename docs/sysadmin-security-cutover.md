@@ -65,3 +65,8 @@ A CI job now runs the isolated MFA, session lifecycle, sync preservation, invita
 ### Re-checking a still-valid session
 
 The staged session now checks the server's current MFA/Admin gate before each use of an unexpired access token, so a role revocation blocks the next protected operation rather than waiting for token expiry. A failed check or network error fails closed. This protects only code using the staged session and the AAL2 endpoints; it does not restrict the live legacy endpoints or create a console session.
+
+
+### Read-only device comparison
+
+The MFA trial can compare the persisted `labSystems.v1` register on the current origin with the protected server register. It sends no local records to the server, renders section-level status only, detects persisted register or pending-count changes during the request, and never applies a merge or changes a queue. Missing or invalid device storage, invalid server snapshots, cancellation and authorization failure fail closed. A match is only a comparison at that moment, not proof of a common ancestor or safe migration. Unsaved in-memory edits, patient names, separate local stores, other origins, browsers and Android app storage are not covered. The server read endpoint remains protected but legacy paths are still broad. No real-user MFA or Android test has been performed. The legacy combine and PBF recovery paths now refuse to proceed if creation of their local restore point fails; this does not make the legacy merge conflict-safe.
