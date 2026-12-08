@@ -45,6 +45,7 @@ jobs:
           python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/lab-mobile-http.log 2>&1 &
           node harness/browser-mobile-roster-training219.js
           node harness/browser-mfa-compare.js
+          node harness/browser-device-backup.js
           node harness/browser-revenue-analysis221.js
   staged-security:
     runs-on: ubuntu-24.04
@@ -64,6 +65,8 @@ jobs:
       - name: Test MFA and offline preservation with simulated users and data
         working-directory: harness
         run: |
+          node device-backup-encryption.js
+          node device-backup-ui.js
           node snapshot-safety.js
           node preview-offline-fallback.js
           node mfa-compare-readonly.js
