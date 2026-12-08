@@ -359,8 +359,8 @@ function dataView(){
      +'<div class="row between" style="margin:14px 0 5px"><span class="xs faint">Browser storage used</span><span class="mono xs">'+(bytes/1024).toFixed(0)+' KB of ~'+Math.round(quota/1024)+' KB</span></div>'
      +UI.meter(bytes/quota*100,bytes/quota>0.8?'rose':'teal')
      +'<div class="thread" style="margin:14px 0"></div>'
-     +'<div class="row gap-sm wrap"><button class="btn sm" data-export-json>'+UI.ic('download',14)+'Export register</button><button class="btn sm" data-import-json>'+UI.ic('upload',14)+'Import</button><button class="btn sm" data-snapshot>'+UI.ic('database',14)+'Snapshot</button><button class="btn sm danger" data-reset>'+UI.ic('rotate-ccw',14)+'Reset to seed</button></div>'
-     +'<div class="hint" style="margin-top:12px">Exports are plain JSON for portability; wrap them with your own encryption when moving between devices. Imports create a restore point first.</div>'})+'</div>'
+     +'<div class="row gap-sm wrap">'+(A.user&&A.user.id==='u1'?'<button class="btn sm primary" data-encrypted-backup>'+UI.ic('lock',14)+'Encrypted device backup</button><button class="btn sm" data-verify-backup>'+UI.ic('shield-check',14)+'Verify backup file</button>':'')+'<button class="btn sm" data-export-json>'+UI.ic('download',14)+'Export register</button><button class="btn sm" data-import-json>'+UI.ic('upload',14)+'Import</button><button class="btn sm" data-snapshot>'+UI.ic('database',14)+'Snapshot</button><button class="btn sm danger" data-reset>'+UI.ic('rotate-ccw',14)+'Reset to seed</button></div>'
+     +'<div class="hint" style="margin-top:12px">Plain register exports are unencrypted and omit private names and separate device records. The encrypted device backup includes private names and local travel records but has no automatic restore yet. Keep every device and its unsynced work until recovery has been verified.</div>'})+'</div>'
    +'<div class="c5">'+UI.card({title:'Cloud sync',sub:'Supabase · one register for every device · publishable key',icon:'cloud',
      tools:'<span class="pill '+(SY.configured()?'teal':'slate')+'">'+U.esc(SY.statusText())+'</span>',
      body:
@@ -684,6 +684,63 @@ function wire(){
   r.querySelectorAll('[data-set-density]').forEach(b=>b.onclick=()=>{ S.commit(d=>{ d.settings.density=b.dataset.setDensity; },{action:'settings.density',entity:'settings',detail:'Density '+b.dataset.setDensity}); LS.shell.build(); paint(); });
   const lg=r.querySelector('#setLang'); if(lg) lg.onchange=()=>{ LS.i18n.set(lg.value); LS.shell.build(); paint(); UI.toast('Language updated',{type:'ok'}); };
   r.querySelectorAll('[data-feature]').forEach(el=>el.onclick=()=>{ const k=el.dataset.feature; S.commit(d=>{ d.settings.features[k]=!d.settings.features[k]; },{action:'settings.feature',entity:'settings',detail:'Feature '+k+' toggled'}); paint(); LS.shell.build(); });
+  const eb=r.querySelector('[data-encrypted-backup]'); if(eb) eb.onclick=()=>{
+    if(!A.user||A.user.id!=='u1')return;
+    UI.modal({title:'Encrypted device backup',sub:'A protected copy of selected data on this device only',width:'min(560px,100%)',
+      body:'<p class="small">Includes the current register, device-local patient names, local travel missions and pending-change count. Other devices and separate server data are not included. This does not sync or change any records, and automatic restore is not available yet.</p><p class="small">Use a strong passphrase you can remember. It is not sent to the server and cannot be recovered. Store the file and passphrase separately. Check that the file actually downloads; Android download support has not been verified.</p><div class="field"><label for="backupPass">Backup passphrase · at least 12 characters</label><input class="input" type="password" id="backupPass" autocomplete="new-password" minlength="12" maxlength="1024"></div><div class="field"><label for="backupConfirm">Repeat passphrase</label><input class="input" type="password" id="backupConfirm" autocomplete="new-password" minlength="12" maxlength="1024"></div><p class="hint" data-backup-status role="status" aria-live="polite"></p>',
+      foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-create-backup>Create encrypted file</button>',
+      onMount:(el,close)=>{ const button=el.querySelector('[data-create-backup]'),notice=el.querySelector('[data-backup-status]');let cancelled=false;
+        el.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{cancelled=true;}));
+        button.onclick=async()=>{
+          const pass=el.querySelector('#backupPass'),confirm=el.querySelector('#backupConfirm'),phrase=pass.value;
+          if(phrase.length<12||phrase.length>1024||phrase!==confirm.value){notice.textContent='Enter matching passphrases of at least 12 characters.';return;}
+          if(!A.user||A.user.id!=='u1'){notice.textContent='Administrator access is required.';return;}
+          button.disabled=true;notice.textContent='Encrypting and checking this device snapshot…';pass.value='';confirm.value='';
+          try{
+            if(!window.LSDeviceBackup)throw Error('Backup code is unavailable. Connect and reload the app; no data was changed.');
+            const read=(key,fallback)=>{const raw=localStorage.getItem(key);return raw===null?fallback:JSON.parse(raw);};
+            const savedNames=read(S.NAMES_KEY,{}),travel=read('labSystems.travelClearances.local.v1',[]),nameBase=read('labSystems.privateNames.baseline.v1',{});
+            const localValues=[S.STORAGE_KEY,S.NAMES_KEY,'labSystems.travelClearances.local.v1','labSystems.privateNames.baseline.v1'].map(key=>localStorage.getItem(key));
+            if(JSON.stringify(savedNames)!==JSON.stringify(S.names()))throw Error('Names changed in another tab. Reopen this device and try again without clearing storage.');
+            if(!savedNames||typeof savedNames!=='object'||Array.isArray(savedNames)||!Array.isArray(travel)||!nameBase||typeof nameBase!=='object'||Array.isArray(nameBase))throw Error('A device data store is invalid; no backup was created.');
+            const register=JSON.parse(JSON.stringify(S.db()));
+            if(register.settings&&register.settings.cloud)register.settings.cloud.password='';
+            const registerBefore=JSON.stringify(S.db()),namesBefore=JSON.stringify(S.names()),pendingBefore=S.pendingChanges();
+            const snapshot={format:'lab-device-snapshot-v1',createdAt:U.nowISO(),origin:location.origin,register,names:JSON.parse(namesBefore),travel,nameBaseline:nameBase,pendingChanges:pendingBefore};
+            const file=await window.LSDeviceBackup.encrypt(snapshot,phrase);
+            if(cancelled||!el.isConnected||el.style.opacity==='0'||!A.user||A.user.id!=='u1')return;
+            if(JSON.stringify(S.db())!==registerBefore||JSON.stringify(S.names())!==namesBefore||S.pendingChanges()!==pendingBefore||[S.STORAGE_KEY,S.NAMES_KEY,'labSystems.travelClearances.local.v1','labSystems.privateNames.baseline.v1'].some((key,i)=>localStorage.getItem(key)!==localValues[i]))throw Error('Device data changed during encryption. No file was downloaded; try again.');
+            U.download('lab-device-encrypted-'+U.todayISO()+'.json',JSON.stringify(file),'application/json');
+            close();UI.toast('Encrypted download started. Check that the file was saved.',{type:'ok',duration:9000});
+          }catch(e){if(!cancelled){notice.textContent=(e&&e.message)||'Could not create the backup; no data was changed.';button.disabled=false;}}
+        };
+      }});
+  };
+  const vb=r.querySelector('[data-verify-backup]'); if(vb) vb.onclick=()=>{
+    if(!A.user||A.user.id!=='u1')return;
+    UI.modal({title:'Verify encrypted backup',sub:'Check a file without importing or changing any records',width:'min(560px,100%)',
+      body:'<p class="small">Choose a previously saved encrypted device backup and enter its passphrase. Verification only checks and summarizes its contents on this device. It does not restore data, change the queue or send anything to the server.</p><div class="field"><label for="verifyBackupFile">Encrypted backup file</label><input class="input" type="file" id="verifyBackupFile" accept="application/json,.json"></div><div class="field"><label for="verifyBackupPass">Backup passphrase</label><input class="input" type="password" id="verifyBackupPass" autocomplete="off" maxlength="1024"></div><p class="hint" data-verify-status role="status" aria-live="polite"></p>',
+      foot:'<button class="btn" data-close>Close</button><button class="btn primary" data-verify-file>Verify file</button>',
+      onMount:el=>{const button=el.querySelector('[data-verify-file]'),notice=el.querySelector('[data-verify-status]');let cancelled=false;
+        el.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{cancelled=true;}));
+        button.onclick=async()=>{
+          const input=el.querySelector('#verifyBackupFile'),pass=el.querySelector('#verifyBackupPass'),file=input.files&&input.files[0],phrase=pass.value;pass.value='';
+          if(!A.user||A.user.id!=='u1'){notice.textContent='Administrator access is required.';return;}
+          if(!file||!phrase){notice.textContent='Choose a file and enter its passphrase.';return;}
+          if(file.size>36*1024*1024){notice.textContent='The selected file is too large.';return;}
+          button.disabled=true;notice.textContent='Checking file and passphrase…';
+          try{
+            if(!window.LSDeviceBackup)throw Error('Backup code is unavailable.');
+            const text=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Could not read the file.'));reader.readAsText(file);});
+            const snapshot=await window.LSDeviceBackup.decrypt(JSON.parse(text),phrase);
+            if(!snapshot||snapshot.format!=='lab-device-snapshot-v1'||!snapshot.register||!snapshot.names||!Array.isArray(snapshot.travel)||!Number.isSafeInteger(snapshot.pendingChanges)||snapshot.pendingChanges<0)throw Error('Invalid device backup contents.');
+            if(cancelled||!el.isConnected||el.style.opacity==='0'||!A.user||A.user.id!=='u1')return;
+            notice.textContent='File decrypted and integrity verified. It contains '+Object.keys(snapshot.names).length+' local name entries, '+snapshot.travel.length+' travel records and '+snapshot.pendingChanges+' recorded pending changes. No data was imported; verify this is the intended device copy.';
+          }catch(e){if(!cancelled)notice.textContent='Could not verify the file. Check the passphrase and select an intact encrypted device backup.';}
+          finally{button.disabled=false;}
+        };
+      }});
+  };
   const ex=r.querySelector('[data-export-json]'); if(ex) ex.onclick=()=>{ U.download('lab-systems-register-'+U.todayISO()+'.json',JSON.stringify(S.db(),null,2)); UI.toast('Register exported',{type:'ok'}); };
   const im=r.querySelector('[data-import-json]'); if(im) im.onclick=()=>{ const inp=document.createElement('input'); inp.type='file'; inp.accept='application/json,.json';
     inp.onchange=()=>{ const f=inp.files&&inp.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=async()=>{ try{ const obj=JSON.parse(rd.result); const ok=await UI.confirm({title:'Import register?',body:'Replaces the current local register after creating a restore point.',confirm:'Import',danger:true}); if(!ok) return; S.restorePoint(); S.importJSON(obj.db||obj); LS.shell.build(); paint(); UI.toast('Register imported',{type:'ok'}); }catch(e){ UI.toast(e.message||'Could not import the register',{type:'err',duration:9000}); } }; rd.readAsText(f); }; inp.click(); };
