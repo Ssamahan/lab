@@ -33,7 +33,8 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   const css=read('assets/css/auth-page.css'),tokens=read('assets/css/lab-tokens.css');
   assert(/--lab-canvas:#FAFAF9/.test(tokens)&&/--lab-accent:#0F5FA8/.test(tokens)&&/--lab-ok:#15803D/.test(tokens)&&/--lab-ink:#1C1917/.test(tokens),'shared design tokens');
   assert(/\[data-theme="ink"\]/.test(tokens),'dark theme through tokens');
-  assert(/assets\/css\/lab-tokens\.css\?v=6\.9\.211/.test(read('index.html'))&&/assets\/css\/command-center\.css\?v=6\.9\.211/.test(read('index.html')),'both pages load the shared tokens');
+  /* the Command Center sheet is requested by css-late.js (same ?v= as the page), after the first paint */
+  assert(/assets\/css\/lab-tokens\.css\?v=6\.9\.211/.test(read('index.html'))&&/assets\/css\/command-center\.css'\+suffix/.test(read('assets/js/core/css-late.js')),'both pages load the shared tokens');
   assert(/\.login-submit\{[^}]*height:48px!important/.test(css),'48px primary button');assert(/prefers-reduced-motion/.test(css),'reduced motion');
   for(const f of ['assets/js/core/auth-adapter.js','assets/js/core/login-page.js']){
     const src=read(f);assert(!/console\./.test(src),f+' must not log');assert(!/setItem\(/.test(src),f+' must not persist anything');

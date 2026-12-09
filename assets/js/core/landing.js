@@ -120,11 +120,11 @@ L.signIn=function(){
 /* Opening the console as a viewer: no account, no password, no writes — and the real
    shared register, read from the public coordinates in shared.js, so a fresh or
    incognito window shows the same samples, rosters and PBF marks as the PC. */
-L.enterAsVisitor=async function(){
+L.enterAsVisitor=async function(onDrawn){
   if(!LS.auth.isVisitor||!LS.auth.isVisitor()) LS.auth.enterAsVisitor();
   const land=document.getElementById('landing'); if(land) land.hidden=true;
   const auth=document.getElementById('auth'); if(auth) auth.hidden=true;
-  LS.shell.afterAuth();
+  LS.shell.afterAuth(onDrawn);
   if(!LS.sync||!LS.sync.visitorReady||!LS.sync.visitorReady()){
     LS.shell.visitorStatus&&LS.shell.visitorStatus('Sample copy on this browser','');
     return {ok:false, reason:'no shared register'};

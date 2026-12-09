@@ -1160,8 +1160,31 @@ SH.setIdleLock=function(min){
     {action:'security.idle_policy',entity:'settings',detail:'Idle lock '+(value?value+' minutes':'off')});
   return {ok:true, minutes:value};
 };
-function afterAuth(){
-
+/* The console surfaces (modules.css, command-center.css) are requested without blocking
+   the first screens (css-late.js). The signed-in console is drawn only once they are
+   applied, and if that loader did not run at all, they are requested here first. The
+   wait is a microtask on any normal load: both files are long since in by sign-in. */
+function lateCssFiles(){
+  const anchor=document.querySelector('link[data-css-anchor]');
+  const m=/[?&]v=([^&]+)/.exec((anchor&&anchor.href)||location.href);
+  const suffix=m&&m[1]?'?v='+m[1]:'';
+  return ['assets/css/modules.css'+suffix,'assets/css/command-center.css'+suffix].map(href=>new Promise(resolve=>{
+    const link=document.createElement('link'); link.rel='stylesheet'; link.href=href; link.setAttribute('data-css-late','1');
+    /* No timer: a sheet that never arrives is a file that did not load, and boot.js
+       says so (the recovery panel) rather than drawing an unstyled console. */
+    link.addEventListener('load',resolve,{once:true}); link.addEventListener('error',resolve,{once:true});
+    if(anchor&&anchor.parentNode) anchor.parentNode.insertBefore(link,anchor); else (document.head||document.documentElement).appendChild(link);
+  }));
+}
+/* onDrawn, when given, runs once the console is on screen — boot.js lifts the splash then. */
+function afterAuth(onDrawn){
+  const ready=window.LS_cssReady;
+  const drawn=()=>drawConsole(onDrawn);
+  if(ready&&typeof ready.then==='function'&&!ready.done){ ready.then(drawn,drawn); return; }
+  if(!ready&&document.querySelector('link[data-css-anchor]')){ Promise.all(lateCssFiles()).then(drawn,drawn); return; }
+  drawn();
+}
+function drawConsole(onDrawn){
   document.getElementById('auth').hidden=true;
   document.getElementById('app').hidden=false;
   LS.auth.renderUserChip();
@@ -1176,6 +1199,7 @@ function afterAuth(){
     setTimeout(()=>{ LS.sync.onSession().catch(()=>{}); },250);
   }
   startIdleWatch();
+  if(typeof onDrawn==='function') onDrawn();
 }
 SH.afterAuth=afterAuth;
 SH.openPalette=openPalette;

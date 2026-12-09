@@ -357,9 +357,13 @@ function wire(root){
     inp.addEventListener('change',()=>{ if(canEdit()) S.reportMeta(pickMonth(),inp.dataset.meta,inp.value); });
   });
   const add=root.querySelector('[data-add-line]'); if(add) add.onclick=addLineModal;
+  /* The export engine (sheets.js) is fetched on demand since 6.9.211: the tap asks the
+     shell for it, and only a load that failed leaves the button without an export. */
   const exp=root.querySelector('[data-export]'); if(exp) exp.onclick=()=>{
-    if(!LS.sheets||!LS.sheets.offerReport) return UI.toast('The export is not available yet',{type:'warn'});
-    LS.sheets.offerReport(summary(),{actor:LS.auth.user.name});
+    const offer=()=>{ if(!LS.sheets||!LS.sheets.offerReport) return UI.toast('The export is not available yet',{type:'warn'});
+      LS.sheets.offerReport(summary(),{actor:LS.auth.user.name}); };
+    if(LS.sheets&&LS.sheets.offerReport) return offer();
+    LS.shell.ensureCore('sheets').then(offer,e=>UI.toast((e&&e.message)||'The export could not be loaded — check the connection and try again.',{type:'err',duration:7000}));
   };
   root.querySelectorAll('[data-del-line]').forEach(b=>b.onclick=()=>{
     if(!canEdit()) return;

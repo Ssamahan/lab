@@ -23,6 +23,7 @@ const CORE = [
   './manifest.json',
   './assets/css/tokens.css?v=6.9.211',
   './assets/css/app.css?v=6.9.211',
+  './assets/css/splash.css?v=6.9.211',
   './assets/css/modules.css?v=6.9.211',
   './assets/css/landing.css?v=6.9.211',
   './assets/data/plan-archive.js?v=6.9.211',

@@ -85,6 +85,9 @@ function reportTimings(){
     console.info('[Lab Systems] start-up '+total+' ms\n'+timings.map(x=>'  '+x.name+': '+x.ms+' ms').join('\n'));
   }catch(e){}
 }
+/* The console surfaces are requested without blocking the first paint (css-late.js); a
+   screen that needs them waits here. Resolves at once when the loader is not present. */
+function whenCss(fn){ const r=window.LS_cssReady; if(r&&typeof r.then==='function'&&!r.done){ r.then(fn); return; } fn(); }
 function init(){
   const t0=performance.now();
   try{
@@ -104,27 +107,35 @@ function init(){
     const wantsSignIn=/^(signin|login)$/i.test(hash);
     const wantsOverview=/^(welcome|overview|home)$/i.test(hash);
     const consoleRoute=!!(LS.shell&&LS.shell.ROUTES&&LS.shell.ROUTES[hash]);
+    /* The splash is lifted when the first screen is on, whoever draws it: the shell is
+       told to call finish() once it has drawn (the console waits for its sheets first),
+       and this watcher catches any other path that shows a screen. */
+    const liftWhenShown=()=>{
+      if(started()){ finish(); return; }
+      const mo=new MutationObserver(()=>{ if(started()){ mo.disconnect(); finish(); } });
+      mo.observe(document.body,{attributes:true,subtree:true,attributeFilter:['hidden']});
+    };
     const jump=()=>{
       const wait=Math.max(0,SPLASH_MIN-(performance.now()-t0));
       setTimeout(()=>{
-        finish();
+        liftWhenShown();
         if(sessionUser()){
-          if(wantsOverview){ if(LS.landing) LS.landing.show(); else LS.shell.afterAuth(); }
-          else LS.shell.afterAuth();
+          /* The console surfaces are requested without blocking the splash (css-late.js);
+             the splash stays until they are applied and the first screen is on. */
+          if(wantsOverview&&LS.landing) whenCss(()=>{ LS.landing.show(); finish(); });
+          else LS.shell.afterAuth(finish);
         }
-        else if(wantsSignIn){
-          if(LS.landing) LS.landing.signIn();
-          else { document.getElementById('auth').hidden=false; LS.auth.mount(()=>LS.shell.afterAuth()); }
-        }
-        /* A console link with no session opens the same page as a visitor:
-           read-only, with the strip offering Sign in. Nobody meets a wall. */
         else if(consoleRoute){
-          if(LS.landing) LS.landing.enterAsVisitor();
-          else { LS.auth.enterAsVisitor(); LS.shell.afterAuth(); }
+          /* A console link with no session opens the same page as a visitor: read-only,
+             with the strip offering Sign in. Nobody meets a wall. The splash stays until
+             the read-only console is on screen (see above). */
+          if(LS.landing) LS.landing.enterAsVisitor(finish);
+          else { LS.auth.enterAsVisitor(); LS.shell.afterAuth(finish); }
         }
         /* Signed out, the device opens the sign-in page (also at #/login). The public
            overview stays one tap away — “Overview” on the sign-in page, or #/welcome. */
-        else {
+        else{
+          finish();
           if(LS.landing) LS.landing.signIn();
           else { document.getElementById('auth').hidden=false; LS.auth.mount(()=>LS.shell.afterAuth()); }
         }

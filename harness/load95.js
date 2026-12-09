@@ -15,7 +15,7 @@ const V=pkg.version;
 (async()=>{
   /* ── 1 · every asset is asked for at the build's own version ────────── */
   const core=indexHtml.slice(indexHtml.indexOf('<link rel="stylesheet"'),indexHtml.lastIndexOf('</body>'));
-  const scripts=[...indexHtml.matchAll(/<script src="(assets\/[^"]+)"/g)].map(m=>m[1]);
+  const scripts=[...indexHtml.matchAll(/<script(?: defer)? src="(assets\/[^"]+)"/g)].map(m=>m[1]);
   /* v6.9.109 — the shell's own code, minus the two files that are fetched on demand:
      sheets.js (91 KB) and xlsxread.js. Fourteen requests, not sixteen. */
   ok(scripts.length>=14&&scripts.length<=16,'the page loads its own code ('+scripts.length+' files)');
