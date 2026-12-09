@@ -32,6 +32,7 @@ const ROUTES={
 };
 const GROUPS=['Operations','People','Scheduling','Quality','Admin'];
 SH.ROUTES=ROUTES;
+SH.loadModule=loadModule;   /* the Command Center lazily reads the training and PBF readers */
 /* The build this page is running — read by the update watch in boot.js so a tab
    left open can say, by name, when a newer one is live. */
 SH.version=()=>APP_VERSION;
@@ -174,8 +175,11 @@ SH.build=function(){
        the word never fits under a thumb anyway. Each button keeps its name in the
        title and the aria-label, so a screen reader still says what it is. The last
        one is an upward arrow — it lifts the full module list up over the page. */
-    const items=[['dash','Dashboard','layout-dashboard'],['samples','Samples','flask-conical'],['roster','Plan','calendar-days'],['eqa','EQA','target']];
-    bn.innerHTML=items.map(([k,tt,ic])=>'<button class="bnav-item" data-tab="'+k+'" title="'+tt+'" aria-label="'+tt+'">'+U.ic(ic,20)+'</button>').join('')
+    /* The five working groups, each opening its home screen; a group whose screens a role
+       may not open is left out here, exactly as it is in the rail and the More sheet. */
+    const items=[['dash','Operations','layout-dashboard'],['roster','Scheduling','calendar-days'],['quality','Quality','shield-check'],['training','People','users'],['pbf','PBF','target']]
+      .filter(([k])=>ROUTES[k]&&(!ROUTES[k].permission||LS.auth.can(ROUTES[k].permission)));
+    bn.innerHTML=items.map(([k,tt,ic])=>'<button class="bnav-item" data-tab="'+k+'" title="'+tt+'" aria-label="'+tt+'">'+U.ic(ic,20)+'<span class="lbl">'+tt+'</span></button>').join('')
       +'<button class="bnav-item" data-more="1" title="All modules" aria-label="All modules">'+U.ic('chevron-up',20)+'</button>';
   }
   LS.auth.renderUserChip();
@@ -1080,7 +1084,7 @@ SH.install=async function(){
   else { UI.modal({title:'Install Lab Systems',sub:'On Android Chrome or Edge, use the browser menu → “Add to Home screen”. On iPhone Safari, tap Share → “Add to Home Screen”. Once installed the console launches full-screen and works offline.',body:'<div class="card pad" style="background:var(--surface-inset)"><div class="row gap-sm">'+U.ic('smartphone',16)+'<span class="small">Offline-first PWA · local register · optional cloud sync</span></div></div>',foot:'<button class="btn primary" data-close>Got it</button>'}); }
 };
 function openMoreSheet(){
-  const items=Object.keys(ROUTES).filter(k=>['dash','samples','roster','eqa'].indexOf(k)<0&&(!ROUTES[k].permission||LS.auth.can(ROUTES[k].permission)));
+  const items=Object.keys(ROUTES).filter(k=>['dash','roster','quality','training','pbf'].indexOf(k)<0&&(!ROUTES[k].permission||LS.auth.can(ROUTES[k].permission)));
   UI.drawer({title:'All modules',eyebrow:'Navigate',body:'<div class="stack">'+items.map(k=>'<button class="choice" data-tab="'+k+'">'+U.ic(ROUTES[k].icon,16)+'<span><span class="ct">'+ROUTES[k].title+'</span><span class="cs" style="display:block">'+ROUTES[k].sub+'</span></span></button>').join('')
     +'<div class="thread" style="margin:6px 0"></div>'
     +'<button class="choice" data-keyboard-help>'+U.ic('keyboard',16)+'<span><span class="ct">Keyboard shortcuts</span></span></button>'

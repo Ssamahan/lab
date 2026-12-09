@@ -73,6 +73,8 @@ jobs:
           node boot-performance-safety.js
           node landing-entry.js
           node login-page.js
+          node command-center.js
+          node today-desk206.js
           node landing-loading.js
           node workers-version.js
           node sw-auth-bypass.js

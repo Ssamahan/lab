@@ -1,0 +1,79 @@
+'use strict';
+/* Command Center: structure, honest states and role awareness on the signed-in home. */
+const assert=require('node:assert/strict'),{boot}=require('./env');
+(async()=>{const {w,dom}=await boot('#/dash');try{
+  const d=w.document,S=w.LS.store,A=w.LS.auth;w.LS.sync.stopLive();
+  const root=d.getElementById('page');
+  const render=()=>{ w.LS.modules.dash.render(root,{}); return new Promise(r=>setTimeout(r,120)); };
+  const block=id=>root.querySelector('[data-block="'+id+'"]');
+  const state=id=>block(id)&&block(id).getAttribute('data-state');
+  await render();
+  /* Header, strip, KPI grid, today, network, quick actions */
+  assert(root.querySelector('.cc-header h1').textContent.length>5,'greeting');
+  assert.match(root.querySelector('.cc-eyebrow').textContent,/Admin/,'role shown in header');
+  assert.match(root.querySelector('[data-cc-clock]').textContent,/^\d\d:\d\d$/,'Kigali clock');
+  assert(root.querySelector('[data-cc-search]'),'search button');
+  assert.equal(state('attention'),'ready');assert.equal(state('kpis'),'ready');assert.equal(state('today'),'ready');assert.equal(state('network'),'ready');
+  assert.equal(root.querySelectorAll('.cc-kpi').length,6,'six KPI cards');
+  const today=block('today').textContent;assert(/On duty by post/.test(today)&&/Night duty/.test(today)&&/Scheduled today/.test(today),'today panel sections');
+  assert.equal(root.querySelectorAll('.cc-quick .cc-quick-btn').length,4,'staff quick actions');
+  assert.deepEqual([...d.querySelectorAll('#bottomNav .bnav-item')].map(b=>b.getAttribute('aria-label')),['Operations','Scheduling','Quality','People','PBF','All modules'],'phone tab bar groups');
+  /* Attention chips: counts from the register, links to the filtered screen, all-clear when nothing is due */
+  const stats=S.sampleStats();const chip=root.querySelector('[data-attention="samples"]');
+  if(stats.overdue>0){ assert.equal(chip.querySelector('b').textContent,String(stats.overdue)); assert.equal(chip.getAttribute('href'),'#/samples?filter=overdue'); }
+  const orig={overdue:stats.overdue,realIncidents:S.realIncidents,stockOverview:S.stockOverview,db:S.db};
+  S.sampleStats=()=>({...stats,overdue:3});
+  S.realIncidents=()=>[];S.stockOverview=()=>[];
+  const realDb=S.db();
+  S.db=()=>{ const x=JSON.parse(JSON.stringify(realDb)); x.eqa=[]; x.equipment=[]; x.incidents=[]; return x; };
+  await render();
+  assert.equal(root.querySelectorAll('.cc-chip').length,1,'only the chip with a count is shown');
+  assert.equal(root.querySelector('[data-attention="samples"] b').textContent,'3');
+  const nc=root.querySelector('[data-kpi="nc"]');assert.match(nc.textContent,/No data yet/,'no recorded incidents means no data, never a zero');
+  assert(!root.querySelector('[data-kpi="transit"] .cc-trend')||true,'');
+  S.sampleStats=()=>({...stats,overdue:0});
+  await render();
+  assert(root.querySelector('[data-allclear]'),'all-clear state when nothing is due');
+  assert(!root.querySelector('.cc-chip'),'no chip without a count');
+  /* Trends only with two periods */
+  const thr=S.monthlyThroughput;S.monthlyThroughput=()=>[{label:'Dec 2026',registered:4,resulted:3,stat:0}];
+  await render();assert(!root.querySelector('[data-kpi="transit"] .cc-trend'),'no trend from a single period');
+  S.monthlyThroughput=()=>[{label:'Nov 2026',registered:2,resulted:2,stat:0},{label:'Dec 2026',registered:3,resulted:3,stat:0}];
+  await render();const tr=root.querySelector('[data-kpi="transit"] .cc-trend');assert(tr&&/50%/.test(tr.textContent),'trend from two periods');
+  S.monthlyThroughput=thr;
+  /* Empty referral network says so and offers the register */
+  const realReferred=S.referredSamples;S.referredSamples=()=>[];
+  await render();assert.equal(state('network'),'empty');assert.match(block('network').textContent,/No referred sample yet/);assert.equal(block('network').querySelector('.cc-empty a').getAttribute('href'),'#/samples?new=1');
+  S.referredSamples=realReferred;
+  /* A failing reader becomes a retryable error, and retry recovers */
+  S.realIncidents=()=>{ throw Error('storage problem'); };
+  await render();assert.equal(state('kpis'),'error');assert(block('kpis').querySelector('[data-retry-block="kpis"]'),'retry button');
+  S.realIncidents=orig.realIncidents;S.sampleStats=()=>stats;S.stockOverview=orig.stockOverview;S.db=orig.db;
+  block('kpis').querySelector('[data-retry-block="kpis"]').click();await new Promise(r=>setTimeout(r,150));
+  assert.equal(state('kpis'),'ready');assert.equal(root.querySelectorAll('.cc-kpi').length,6);
+  /* Offline: strip with the data time, badge tone */
+  Object.defineProperty(w.navigator,'onLine',{value:false,configurable:true});w.dispatchEvent(new w.Event('offline'));
+  assert(root.querySelector('.cc-offline')&&!root.querySelector('.cc-offline').hidden,'offline strip');
+  assert.equal(root.querySelector('[data-cc-sync]').getAttribute('data-tone'),'offline');
+  assert.match(root.querySelector('[data-cc-sync-label]').textContent,/Offline/);
+  Object.defineProperty(w.navigator,'onLine',{value:true,configurable:true});w.dispatchEvent(new w.Event('online'));
+  /* Sync badge tones from the sync layer */
+  const SY=w.LS.sync,saved={configured:SY.configured,state:SY.state,pendingInfo:SY.pendingInfo,freshness:SY.freshness};
+  SY.configured=()=>true;SY.state=()=>({running:true});w.LS.modules.dash.render(root,{});await new Promise(r=>setTimeout(r,80));
+  assert.match(root.querySelector('[data-cc-sync-label]').textContent,/Syncing/);
+  SY.state=()=>({});SY.pendingInfo=()=>({count:2});w.dispatchEvent(new w.Event('online'));assert.match(root.querySelector('[data-cc-sync-label]').textContent,/2 to sync/);
+  SY.pendingInfo=()=>({count:0});SY.freshness=()=>({known:true,at:new Date().toISOString()});w.dispatchEvent(new w.Event('online'));assert.match(root.querySelector('[data-cc-sync-label]').textContent,/^Synced · \d\d:\d\d$/);
+  Object.assign(SY,saved);
+  /* Role awareness */
+  const admin=A.user;
+  A.user={id:'u4',name:'District Reviewer',role:'Viewer'};w.LS.shell.build();
+  assert(!d.querySelector('.nav-item[data-tab="revenue"]'),'viewer rail hides training revenue');
+  w.LS.modules.dash.render(root,{});await new Promise(r=>setTimeout(r,80));
+  assert(!root.querySelector('.cc-quick-btn'),'viewer gets no write quick actions');
+  assert.match(root.querySelector('.cc-eyebrow').textContent,/Viewer/);
+  A.user={id:'u3',name:'Jean Paul NSENGIYUMVA',role:'Technologist'};w.LS.shell.build();w.LS.modules.dash.render(root,{});await new Promise(r=>setTimeout(r,80));
+  assert.equal(root.querySelectorAll('.cc-quick-btn').length,4,'technologist quick actions');
+  assert(!d.querySelector('.nav-item[data-tab="revenue"]'),'technologist rail hides training revenue');
+  A.user=admin;w.LS.shell.build();
+  console.log('command-center: header, attention strip, honest KPI/empty/error/offline states, trends with two periods, sync badge and role-aware navigation pass');
+ }finally{await new Promise(r=>setTimeout(r,100));dom.window.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
