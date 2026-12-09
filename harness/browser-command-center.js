@@ -23,6 +23,8 @@ const SESSION=JSON.stringify({userId:'u1',started:Date.now(),last:Date.now(),exp
         await page.locator('[data-block="network"][data-state="ready"]').waitFor({timeout:20000});
         await page.waitForFunction(()=>!document.querySelector('[data-pending]'),null,{timeout:20000});
         await page.evaluate(t=>{LS.store.settings().theme=t;LS.store.save();LS.shell.applyTheme();},theme);
+        /* transient toasts (update-ready, sync-unreachable while external hosts are blocked here) are not part of the layout under review */
+        await page.evaluate(()=>{ if(LS.ui&&LS.ui.closeAll) LS.ui.closeAll(); });
         await page.waitForTimeout(400);
         if(width<=768){ await page.waitForFunction(()=>document.querySelector('.cc-quick.cc-quick-raised'),null,{timeout:5000}); await page.waitForTimeout(350); }
         const facts=await page.evaluate(()=>{
