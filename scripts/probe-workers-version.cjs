@@ -66,6 +66,8 @@ function appendSummary(text){
    if(res.ok&&body&&body.version===version&&String(body.commit||'').toLowerCase()===expectedSha&&Number.isFinite(Date.parse(body.builtAt))){
     const report={attempt,expected:{version,commit:expectedSha},actual:body,headers,workerBuild:lastWorkerBuild,rootWrangler:lastWrangler};
     console.log('PASS production version matches:',JSON.stringify(report));
+    const annotation=`Production Worker returned ${body.version} / ${body.commit} at ${body.builtAt}; HTTP ${res.status}; cf-cache-status=${headers.cfCacheStatus}; age=${headers.age}; etag=${headers.etag}; Cache-Control=${headers.cacheControl}; poll=${attempt}`;
+    console.log(`::notice title=Workers production response headers::${annotation.replace(/%/g,'%25').replace(/\r/g,'%0D').replace(/\n/g,'%0A')}`);
     appendSummary(`## Cloudflare Workers production version\n\n- Result: **PASS** on poll ${attempt}\n- Expected: \`${version}\` / \`${expectedSha}\`\n- Received: \`${body.version}\` / \`${body.commit}\`\n- Built at: \`${body.builtAt}\`\n- Response: HTTP ${res.status}; cf-cache-status \`${headers.cfCacheStatus}\`; age \`${headers.age}\`; etag \`${headers.etag}\`; Cache-Control \`${headers.cacheControl}\`\n- Workers Builds main check: \`${lastWorkerBuild&&lastWorkerBuild.conclusion||'not available'}\`\n`);
     return;
    }
