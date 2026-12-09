@@ -20,6 +20,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Lab Systems">
+<meta name="lab-auth-provider" content="local">
 <link rel="preload" href="assets/fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/fraunces-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/css/tokens.css?v=6.9.211">
@@ -30,6 +31,7 @@
      console on a device where the deferred swap does not happen. Reliability first: the
      stylesheet is there before the first screen is drawn, every time. -->
 <link rel="stylesheet" href="assets/css/modules.css?v=6.9.211">
+<link rel="stylesheet" href="assets/css/auth-page.css?v=6.9.211">
 <style>@keyframes spin{to{transform:rotate(360deg)}}</style>
 </head>
 <body>
@@ -277,109 +279,105 @@
   </footer>
 </section>
 
-<!-- ══════════════ AUTH — CINEMATIC SPLIT SCREEN ══════════════ -->
-<section class="auth" id="auth" hidden>
-  <div class="auth-brand">
-    <div class="glow"></div><div class="glow2"></div>
-    <div class="auth-top">
-      <svg width="38" height="38" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-        <defs><linearGradient id="authGold" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0F766E"/><stop offset="45%" stop-color="#0F766E"/><stop offset="100%" stop-color="#0F766E"/></linearGradient></defs>
-        <path d="M24 3.4 41.2 13v21.8L24 44.6 6.8 34.8V13z" stroke="url(#authGold)" stroke-width="1.3"/>
-        <path d="M24 16.4v7.2M24 23.6l-6.4 3.9M24 23.6l6.4 3.9" stroke="url(#authGold)" stroke-width="1.1" stroke-linecap="round"/>
-        <circle cx="24" cy="15.6" r="2.4" stroke="url(#authGold)" stroke-width="1.1"/>
-        <circle cx="16.6" cy="28.4" r="2.1" stroke="url(#authGold)" stroke-width="1.1"/>
-        <circle cx="31.4" cy="28.4" r="2.1" stroke="url(#authGold)" stroke-width="1.1"/>
-        <circle cx="24" cy="23.6" r="1.5" fill="url(#authGold)"/>
-      </svg>
-      <div>
-        <div class="wordmark" style="font-size:1.05rem">Lab <b>Systems</b></div>
-        <small>Ruli District Hospital · Laboratory</small>
-      </div>
-    </div>
-    <div class="auth-hero">
-      <div class="eyebrow">LABORATORY WORKSPACE · RULI DISTRICT HOSPITAL</div>
-      <h1>The laboratory register for <em>Ruli District Hospital.</em></h1>
-      <p>Referred samples, supplies, rosters and quality records in one workspace.</p>
-      <div class="auth-features"><span>Samples &amp; supplies</span><span>Staff &amp; rosters</span><span>Quality &amp; reporting</span></div>
-    </div>
-    <div class="auth-trust">
-      <span class="trust-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="10"/></svg>ISO 15189 aligned</span>
-    </div>
-  </div>
+<!-- ══════════════ AUTH — accessible, mobile-first sign-in ══════════════ -->
+<section class="auth auth-refresh" id="auth" hidden aria-label="Sign in to Lab Systems">
+  <div class="login-wrap">
+    <header class="login-brand">
+      <a class="login-mark" href="./" aria-label="Lab Systems overview">
+        <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <path d="M24 3.4 41.2 13v21.8L24 44.6 6.8 34.8V13z" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M24 14v9m0 0-7 4m7-4 7 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="24" cy="13" r="2.5" fill="currentColor"/><circle cx="16" cy="28" r="2.5" fill="currentColor"/><circle cx="32" cy="28" r="2.5" fill="currentColor"/>
+        </svg>
+        <span><strong>Lab Systems</strong><small>Ruli District Hospital · Laboratory</small></span>
+      </a>
+      <button class="login-back" id="authBack" type="button" aria-label="Back to public overview">Overview</button>
+    </header>
 
-  <div class="auth-panel">
-    <div class="auth-card">
-      <button class="land-back" type="button" id="authBack" style="float:right;margin-top:2px">Overview</button>
-      <div class="eyebrow" style="margin-bottom:8px">LABORATORY ACCOUNT</div>
-      <h2>Welcome back.</h2>
-      <p class="lead">Sign in to your laboratory workspace with your account on this device.</p>
+    <div class="login-grid">
+      <main class="login-main">
+        <div class="login-status-slot" aria-live="polite">
+          <div class="login-status login-offline" id="authOffline" role="status" hidden>You're offline. Signed-in devices can still open the console.</div>
+          <div class="login-status login-expired" id="authSessionExpired" role="status" hidden>Your session expired. Sign in again to continue.</div>
+        </div>
+        <section class="auth-card" aria-labelledby="authHeading">
+          <div class="login-eyebrow">LABORATORY ACCOUNT</div>
+          <h1 id="authHeading">Sign in</h1>
+          <p class="login-lead">Use your Lab Systems account to continue.</p>
+          <div id="authErr" class="login-error" role="alert" aria-live="assertive" aria-atomic="true" hidden></div>
 
-      <div class="auth-tabs" role="tablist">
-        <button class="on" data-auth-tab="pass" role="tab">Password</button>
-        <button data-auth-tab="otp" role="tab">One-time code</button>
-      </div>
-
-      <form class="auth-form" id="authForm" autocomplete="on" novalidate>
-        <div id="authPassPanel">
-          <div class="field" style="margin-bottom:12px">
-            <label for="authUser">Username</label>
-            <input class="input" id="authUser" name="username" placeholder="your username" autocomplete="username" autocapitalize="none" spellcheck="false">
+          <div class="auth-tabs" role="tablist" aria-label="Sign-in method">
+            <button class="on" id="authPassTab" data-auth-tab="pass" role="tab" aria-selected="true" aria-controls="authPassPanel" type="button">Password</button>
+            <button id="authOtpTab" data-auth-tab="otp" role="tab" aria-selected="false" aria-controls="authOtpPanel" type="button">One-time code</button>
           </div>
-          <div class="field">
-            <label for="authPass">Password</label>
-            <div style="position:relative">
-              <input class="input mono" id="authPass" name="password" type="password" placeholder="your password" autocomplete="current-password" style="padding-right:38px;letter-spacing:.06em">
-              <button type="button" id="authShowPw" aria-label="Show password" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);width:26px;height:26px;display:flex;align-items:center;justify-content:center;color:var(--text-faint)">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
-              </button>
+
+          <form class="auth-form" id="authForm" autocomplete="on" novalidate>
+            <div id="authPassPanel" role="tabpanel" aria-labelledby="authPassTab">
+              <div class="field login-field">
+                <label for="authUser">Username</label>
+                <input class="input" id="authUser" name="username" placeholder="Enter your username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+              </div>
+              <div class="field login-field">
+                <label for="authPass">Password</label>
+                <div class="login-password">
+                  <input class="input" id="authPass" name="password" type="password" placeholder="Enter your password" autocomplete="current-password" aria-describedby="authErr" required>
+                  <button type="button" id="authShowPw" aria-label="Show password" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-        <div id="authOtpPanel" hidden>
-          <div id="authEnrollBox" hidden>
-            <div class="hint" style="margin-bottom:8px">Add this key to an authenticator app (Google Authenticator, Aegis, 2FAS…). The code proves the app reads the same 30-second clock — the key is saved only after a code matches.</div>
-            <div class="field">
-              <label for="authSecretKey">Key · type it into the app exactly</label>
-              <input class="input mono" id="authSecretKey" readonly spellcheck="false" style="font-size:.78rem;letter-spacing:.08em">
+
+            <div id="authOtpPanel" role="tabpanel" aria-labelledby="authOtpTab" hidden>
+              <div id="authEnrollBox" hidden>
+                <p class="login-hint">Add this key to your authenticator app. The key is saved only after a matching code.</p>
+                <div class="field login-field"><label for="authSecretKey">Authenticator setup key</label><input class="input mono" id="authSecretKey" readonly spellcheck="false"></div>
+                <div class="login-hint" id="authSecretUri" style="word-break:break-all"></div>
+              </div>
+              <div class="field login-field">
+                <label for="authCode">6-digit code</label>
+                <input class="input mono" id="authCode" name="one-time-code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code" style="letter-spacing:.3em">
+                <div class="login-hint">Codes change every 30 seconds. Ask the laboratory manager if you need a reset.</div>
+              </div>
             </div>
-            <div class="hint xs" id="authSecretUri" style="word-break:break-all;color:var(--text-faint)"></div>
-          </div>
-          <div class="field">
-            <label for="authCode">6-digit code from the authenticator app</label>
-            <input class="input mono" id="authCode" name="one-time-code" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="one-time-code" style="letter-spacing:.42em;font-size:1rem">
-            <div class="hint">Codes rotate every 30 seconds. Ask the laboratory manager to reset yours.</div>
-          </div>
-        </div>
-        <div id="authRotatePanel" hidden>
-          <div class="hint" style="margin-bottom:10px">The old password format is being retired on this device — the console opens only after a new password exists. It must be different from the one you just used.</div>
-          <div class="field" style="margin-bottom:12px">
-            <label for="authNewPass">New password</label>
-            <input class="input mono" id="authNewPass" type="password" autocomplete="new-password" placeholder="At least 8 characters">
-          </div>
-          <div class="field">
-            <label for="authNewPass2">Repeat the new password</label>
-            <input class="input mono" id="authNewPass2" type="password" autocomplete="new-password" placeholder="Once more">
-          </div>
-        </div>
-        <div class="auth-row">
-          <label class="row gap-sm" style="cursor:pointer"><input type="checkbox" id="authRemember" style="accent-color:#0F766E"> <span>Keep me signed in for 24h</span></label>
-        </div>
-        <div id="authErr" class="pill rose" hidden style="height:auto;padding:8px 10px;line-height:1.4"></div>
-        <button class="btn primary wide" type="submit" style="height:40px;margin-top:2px">Sign in to the console <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
-      </form>
 
-      <p class="auth-server-trial"><a href="sysadmin-preview.html">Administrator server sign-in →</a><span>Sysadmin is a read-only trial and does not yet open the full console.</span></p>
-      <p class="small"><a href="email-login.html">Forgot Kelvin’s password? / Administrator email sign-in</a> · <a href="staff-catalog.html">Individual staff sign-in for the limited read-only catalog</a> · <a href="staff-password-reset.html">Forgot staff password?</a></p>
+            <div id="authRotatePanel" role="tabpanel" hidden>
+              <p class="login-hint">Choose a new password to finish updating this account.</p>
+              <div class="field login-field"><label for="authNewPass">New password</label><input class="input" id="authNewPass" type="password" autocomplete="new-password" placeholder="At least 8 characters"></div>
+              <div class="field login-field"><label for="authNewPass2">Repeat new password</label><input class="input" id="authNewPass2" type="password" autocomplete="new-password" placeholder="Enter it again"></div>
+            </div>
 
-      <div class="secure-strip">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
-        <span>Records may be stored on this device. Protect shared devices and exported files.</span>
-      </div>
-      <div class="auth-foot">
-        Accounts are issued by the laboratory manager in Security Center.<br>
-        Lab Systems v6.9.211 · © 2026 Ruli District Hospital · Laboratory Department
-      </div>
+            <div class="login-options">
+              <label class="login-remember"><input type="checkbox" id="authRemember"> <span>Keep me signed in on this device</span></label>
+            </div>
+            <button class="btn primary wide login-submit" id="authSubmit" type="submit"><span class="login-submit-label">Sign in</span></button>
+          </form>
+
+          <div class="login-help">
+            <a href="staff-password-reset.html">Forgot password? Contact the laboratory manager</a>
+            <p class="login-trial"><a href="sysadmin-preview.html">Administrator server sign-in →</a><span>Sysadmin is a read-only trial and does not yet open the full console.</span></p>
+            <details class="login-account-links">
+              <summary>Other account options</summary>
+              <a href="email-login.html">Administrator email sign-in</a>
+              <a href="staff-catalog.html">Limited read-only staff catalog</a>
+            </details>
+          </div>
+        </section>
+      </main>
+
+      <aside class="auth-trust" aria-label="Lab Systems commitments">
+        <p class="login-eyebrow">BUILT FOR THE LAB</p>
+        <h2>Reliable records, wherever the work happens.</h2>
+        <ul>
+          <li><span class="trust-icon" aria-hidden="true">✓</span><span><strong>Audit trail</strong><small>Changes are recorded with who and when.</small></span></li>
+          <li><span class="trust-icon" aria-hidden="true">⌁</span><span><strong>Offline by design</strong><small>Signed-in devices keep working without a network.</small></span></li>
+          <li><span class="trust-icon" aria-hidden="true">∅</span><span><strong>No invented numbers</strong><small>Only recorded laboratory data is shown.</small></span></li>
+        </ul>
+        <p class="login-standard">Offline-first <span aria-hidden="true">·</span> ISO 15189 aligned</p>
+      </aside>
     </div>
+
+    <footer class="login-foot"><span>Ruli District Hospital · Laboratory Department</span><span>Lab Systems v6.9.211</span></footer>
   </div>
 </section>
 
@@ -500,6 +498,8 @@
 <script src="assets/js/core/device-backup.js?v=6.9.211"></script>
 <script src="assets/js/core/i18n.js?v=6.9.211"></script>
 <script src="assets/js/core/auth.js?v=6.9.211"></script>
+<script src="assets/js/core/auth-adapter.js?v=6.9.211"></script>
+<script src="assets/js/core/login-page.js?v=6.9.211"></script>
 <script src="assets/js/core/landing.js?v=6.9.211"></script>
 <script src="assets/js/core/shell.js?v=6.9.211"></script>
 <script src="assets/js/core/shared.js?v=6.9.211"></script>
