@@ -33,6 +33,9 @@ async function boot(hash, opts){
   const app=w.document.getElementById('app'); if(app) app.hidden=false;
   w.LS.shell.route();
   await new Promise(r=>setTimeout(r,250));
+  /* The export engine (sheets.js) is fetched on demand since 6.9.211; suites that read
+     LS.sheets directly are testing its output, not the loader, so hand it to them. */
+  if(w.LS.shell&&w.LS.shell.ensureCore&&!(w.LS&&w.LS.sheets)){ try{ await w.LS.shell.ensureCore('sheets'); }catch(e){} }
   return {dom,w,errors,go:async(h)=>{ w.location.hash=h; w.LS.shell.route(); await new Promise(r=>setTimeout(r,350)); }};
 }
 let pass=0, fail=0; const fails=[];

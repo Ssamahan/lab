@@ -18,32 +18,38 @@ const tick=ms=>new Promise(r=>setTimeout(r,ms||200));
   /* ── what a first visit has to download before anything is readable ── */
   const html=read('index.html');
   const shellSrcEarly=read('assets/js/core/shell.js');
-  const blocking=[...html.matchAll(/<script src="([^"]+)"/g)].map(m=>m[1]);
+  const blocking=[...html.matchAll(/<script(?: defer)? src="([^"]+)"/g)].map(m=>m[1]);
+  /* 6.9.211: the console surfaces are requested by css-late.js in the place they stood; the
+     splash, the sign-in page and the public overview (which paint first) need none of them. */
   const noScript=html.replace(/<noscript>[\s\S]*?<\/noscript>/g,'');
+  const lateCss=[...read('assets/js/core/css-late.js').matchAll(/'(assets\/css\/[^']+\.css)'/g)].map(m=>m[1]);
   const css=[...noScript.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(m=>m[1]);
+  ok(lateCss.length===2&&lateCss.every(u=>css.indexOf(u)<0),'the console surfaces are the only late stylesheets');
   const jsBytes=blocking.reduce((t,u)=>t+size(u),0);
   const cssBytes=css.reduce((t,u)=>t+size(u),0);
+  const lateBytes=lateCss.reduce((t,u)=>t+size(u),0);
 
   ok(jsBytes<720*1024,'the code needed to open the console is under 720 KB',Math.round(jsBytes/1024)+' KB');
-  ok(cssBytes<155*1024,'and the stylesheets it must wait for stay under 155 KB',Math.round(cssBytes/1024)+' KB');
-  ok((jsBytes+cssBytes+size('index.html'))<900*1024,
-    'a first screen is under 900 KB in total',Math.round((jsBytes+cssBytes+size('index.html'))/1024)+' KB');
+  ok(cssBytes<100*1024,'and the stylesheets the first paint waits for stay under 100 KB',Math.round(cssBytes/1024)+' KB');
+  ok(lateBytes<125*1024,'and the console surfaces, applied before the console draws, stay under 125 KB',
+    Math.round(lateBytes/1024)+' KB');
+  ok((jsBytes+cssBytes+lateBytes+size('index.html'))<900*1024,
+    'a first screen is under 900 KB in total',Math.round((jsBytes+cssBytes+lateBytes+size('index.html'))/1024)+' KB');
   /* 6.9.111 — the export engine is back in the boot list. Deferring it made thirteen
      screens WAIT for 91 KB before their own file started; when that request hung, the
      screen never drew at all. A slow file must only slow itself. */
-  ok(blocking.some(u=>/sheets\.js/.test(u)),'the export engine loads with the shell, in parallel, not in front of a screen');
+  ok(!blocking.some(u=>/sheets\.js/.test(u)),'the export engine is not in the first load');
   ok(!shellSrcHasDepGate(shellSrcEarly),'and no screen waits for an optional file before drawing');
   ok(!blocking.some(u=>/xlsxread\.js/.test(u)),'nor the spreadsheet reader');
-  ok(blocking.some(u=>/store\.js/.test(u))&&blocking.some(u=>/boot\.js/.test(u)),'the register and the boot still are');
+  ok(blocking.some(u=>/store\.js/.test(u))&&blocking.some(u=>/boot\.js/.test(u)),'the register and the revision-boot still are');
 
   /* ── the console stylesheet is blocking, on purpose ─────────────────
      6.9.109 deferred it to save 71 KB of waiting; 6.9.110 puts it back, because a
      deferred stylesheet that never swaps produces an unstyled console, and an unstyled
      console is an unreadable one. The bytes saved are worth less than that risk. */
-  ok(/^<link rel="stylesheet" href="assets\/css\/modules\.css/m.test(noScript.trim().split('\n').filter(l=>/modules\.css/.test(l))[0]||''),
-    'the console stylesheet is applied before the first screen is drawn');
-  ok(!/rel="preload"[^>]+modules\.css/.test(html),'not deferred behind a script that might not run');
-  ok(css.some(u=>/modules\.css/.test(u)),'and it is in the stylesheet list the browser waits for');
+  ok(/data-css-late/.test(read('assets/js/core/css-late.js')),'the console stylesheet is requested without blocking the first paint');
+  ok(/window\.LS_cssReady/.test(shellSrcEarly)&&/drawConsole/.test(shellSrcEarly),'and the console waits for it before drawing');
+  ok(lateCss.some(u=>/modules\.css/.test(u))&&lateCss.some(u=>/command-center\.css/.test(u)),'and both console sheets are still requested');
 
   /* ── the address shape: a hash, and why ────────────────────────────── */
   ok(/#\//.test(html+read('assets/js/core/shell.js')),'screens are addressed after a #');
@@ -70,7 +76,8 @@ const tick=ms=>new Promise(r=>setTimeout(r,ms||200));
   /* ── the lazy core: export code arrives when a screen needs it ─────── */
   const SY=w.LS.store, SH=w.LS.shell, doc=w.document;
   ok(!!SH.ensureCore,'the shell can fetch extra core code on demand');
-  ok(!!w.LS.sheets,'the export engine is loaded with the shell');
+  /* env.boot has already handed the suites the engine; the page itself must not carry it */
+  ok(!/const [^;\n]*\bSH=LS\.sheets/.test(read('assets/js/modules/roster.js')),'no screen reads the export engine as it executes');
   const before=!!w.LS.sheets;
   const t0=Date.now();
   await SH.ensureCore('sheets');
@@ -85,10 +92,11 @@ const tick=ms=>new Promise(r=>setTimeout(r,ms||200));
   try{ await SH.ensureCore('nonsense'); }catch(e){ failed=true; }
   ok(!failed,'asking for something that does not exist is quietly ignored');
 
-  /* the export engine is part of the shell again, so a screen may read LS.sheets as it
-     executes — no gate, and nothing to wait for */
-  ok(typeof w.LS.sheets==='object'&&typeof w.LS.sheets.monthlyXLSX==='function',
-    'the export engine is present before any screen runs');
+  /* 6.9.211 — the export engine is on demand again, but nothing reads it as a screen
+     executes: roster.js resolves it through ensureCore('sheets') at the point of export,
+     so a screen that has not exported yet draws without it. */
+  ok(typeof w.LS.sheets.monthlyXLSX==='function',
+    'the export engine answers once it has been asked for');
 
   /* a real roster visit still renders, and its export button still works */
   await go('#/roster'); await tick(500);

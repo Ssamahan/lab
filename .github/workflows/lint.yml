@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: '22'
       - name: Run ESLint on the configured set
-        run: npx --yes eslint@9.20.1 --config eslint.config.mjs assets/js/core/auth.js assets/js/core/crypto.js assets/js/core/sync.js assets/js/core/shell.js assets/js/core/store.js assets/js/core/watchdog.js assets/js/core/sheets.js assets/js/core/private-names.js assets/js/modules/report.js assets/js/modules/quality.js assets/js/modules/dash.js assets/js/modules/eqa.js assets/js/modules/roster.js assets/js/modules/samples.js assets/js/modules/security.js
+        run: npx --yes eslint@9.20.1 --config eslint.config.mjs assets/js/core/auth.js assets/js/core/crypto.js assets/js/core/sync.js assets/js/core/shell.js assets/js/core/store.js assets/js/core/css-late.js assets/js/core/boot.js assets/js/core/landing.js assets/js/core/watchdog.js assets/js/core/sheets.js assets/js/core/private-names.js assets/js/modules/report.js assets/js/modules/quality.js assets/js/modules/dash.js assets/js/modules/eqa.js assets/js/modules/roster.js assets/js/modules/samples.js assets/js/modules/security.js
   mobile-layout:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -49,6 +49,7 @@ jobs:
           node harness/browser-mfa-enrollment-contrast.js 2> >(tee /tmp/mfa-test-error >&2) || { echo "::error::$(head -1 /tmp/mfa-test-error)"; exit 1; }
           node harness/browser-device-backup.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-device-backup: $(head -1 /tmp/browser-error)"; exit 1; }
           node harness/browser-revenue-analysis221.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-revenue-analysis221: $(head -1 /tmp/browser-error)"; exit 1; }
+          node harness/browser-late-css.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-late-css: $(head -1 /tmp/browser-error)"; exit 1; }
   staged-security:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

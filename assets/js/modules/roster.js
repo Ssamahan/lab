@@ -3,7 +3,16 @@
    ========================================================================== */
 (function(){
 'use strict';
-const U=window.LSU, UI=LS.ui, C=LS.charts, S=LS.store, SH=LS.sheets;
+/* The export engine (sheets.js) is not in the first load: a screen that prints or exports
+   asks the shell for it (ensureCore('sheets')) and resolves it once it is there. */
+const U=window.LSU, UI=LS.ui, C=LS.charts, S=LS.store;
+let SH=null;
+/* True when the export engine is present at the point of use, as it is after any
+   ensureCore('sheets') call. Callers await it in print/export functions. */
+function sheetsReady(){ if(!SH&&window.LS&&LS.sheets) SH=LS.sheets; return !!SH; }
+/* Resolves the engine, or null after saying why it could not be fetched (a failed fetch is
+   announced by the shell with a sentence; here it is put on screen and the export is skipped). */
+function ensureSheets(){ return LS.shell.ensureCore('sheets').then(()=>{ SH=SH||LS.sheets; return SH; },e=>{ UI.toast((e&&e.message)||'The export engine could not be loaded — check the connection and try again.',{type:'err',duration:7000}); return null; }); }
 const M={}; LS.modules.roster=M;
 let rootEl=null, mk=null, view='grid', drag=null, suppressClick=false, wk=null;
 /* The letters on the sheet. Leave and absence use the department's standard
@@ -1366,6 +1375,7 @@ function autoNights(){
   UI.toast('Nights planned for the days the plan leaves open · '+notes.join(' · '),{type:'ok',duration:6200});
 }
 function printWeek(){
+  if(!sheetsReady()) return ensureSheets().then(sh=>{ if(sh) printWeek(); });
   SH.printSVG(SH.weeklySVG(weekData()),{title:'Weekly unit roster — week of '+U.fmtDateShort(weekStart())});
   S.audit({action:'roster.print.week',entity:'unitRosters',entityId:weekStart(),detail:'Printed weekly roster week of '+weekStart()}); S.save();
 }
@@ -1603,6 +1613,7 @@ function monthSheetName(){
   return 'working-plan-'+(key||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 }
 function openMonthSheet(){
+  if(!sheetsReady()) return ensureSheets().then(sh=>{ if(sh) openMonthSheet(); });
   const p=plan();
   const svg=SH.monthlySVG(monthSheetPlan());
   const filename=monthSheetName();
@@ -1621,6 +1632,7 @@ function openMonthSheet(){
     }});
 }
 async function exportSheet(fmt,svg,filename){
+  if(!sheetsReady()&&!await ensureSheets()) return;
   try{
     if(fmt==='print'){ SH.printSVG(svg,{title:filename}); return; }
     UI.toast('Preparing '+fmt.toUpperCase()+'…',{type:'info',duration:1500});
@@ -1635,6 +1647,7 @@ async function exportSheet(fmt,svg,filename){
   }catch(e){ UI.toast('Export failed · '+(e&&e.message||e),{type:'err',duration:7000}); }
 }
 function openWeekSheet(){
+  if(!sheetsReady()) return ensureSheets().then(sh=>{ if(sh) openWeekSheet(); });
   const data=weekData();
   const svg=SH.weeklySVG(data);
   const filename='unit-roster-'+data.weekStart;
@@ -1653,6 +1666,7 @@ function openWeekSheet(){
     }});
 }
 async function exportWeek(fmt,svg,filename,data){
+  if(!sheetsReady()&&!await ensureSheets()) return;
   try{
     UI.toast('Preparing '+fmt.toUpperCase()+'…',{type:'info',duration:1500});
     let blob,name=filename+'.'+fmt;
@@ -1690,6 +1704,7 @@ function planForDate(iso){
   return e&&e.primary?e.primary:null;
 }
 function printRoster(){
+  if(!sheetsReady()) return ensureSheets().then(sh=>{ if(sh) printRoster(); });
   const p=plan();
   if(!p) return UI.toast('Nothing to print — this month has no working plan',{type:'warn'});
   SH.printSVG(SH.monthlySVG(monthSheetPlan()),{title:'Working plan — '+(p.meta&&p.meta.period||p.label||'')});
@@ -1788,9 +1803,8 @@ function wireBody(){
   r.querySelectorAll('[data-print-week]').forEach(b=>b.onclick=printWeek);
   r.querySelectorAll('[data-week-sheet]').forEach(b=>b.onclick=openWeekSheet);
   const wkSvg=function(){ const data=weekData(); return {start:data.weekStart,dates:data.dates,data,svg:SH.weeklySVG(data)}; };
-  r.querySelectorAll('[data-week-png]').forEach(b=>b.onclick=()=>{ const o=wkSvg(); exportWeek('png',o.svg,'unit-roster-'+o.start,o.data); });
-  r.querySelectorAll('[data-week-pdf]').forEach(b=>b.onclick=()=>{ const o=wkSvg(); exportWeek('pdf',o.svg,'unit-roster-'+o.start,o.data); });
-  r.querySelectorAll('[data-week-xlsx]').forEach(b=>b.onclick=()=>{ const o=wkSvg(); exportWeek('xlsx',o.svg,'unit-roster-'+o.start,o.data); });
+  /* The week-sheet buttons (print, PNG, PDF, XLSX) are wired here, before the export engine may have arrived; they fetch it on tap. */
+  r.querySelectorAll('[data-week-png],[data-week-pdf],[data-week-xlsx]').forEach(b=>b.onclick=()=>{ const fmt=b.hasAttribute('data-week-png')?'png':b.hasAttribute('data-week-pdf')?'pdf':'xlsx'; ensureSheets().then(sh=>{ if(!sh) return; const o=wkSvg(); exportWeek(fmt,o.svg,'unit-roster-'+o.start,o.data); }); });
   if(view==='sheet'){
     const host=r.querySelector('#sheetHost');
     const fn=monthSheetName();
@@ -1799,17 +1813,18 @@ function wireBody(){
       try{ sheetSVG=SH.monthlySVG(monthSheetPlan()); sheetFailed=false; return sheetSVG; }
       catch(e){ sheetFailed=true; return null; }
     };
-    setTimeout(()=>{
+    setTimeout(()=>{ if(!sheetsReady()){ ensureSheets().then(sh=>{ if(sh&&view==='sheet') paint(); }); return; }
       const svg=getSVG(), el=rootEl&&rootEl.querySelector('#sheetHost');
       if(!el) return;
       if(svg) el.innerHTML=fitSVG(svg);
       else el.innerHTML='<div style="padding:22px;text-align:center"><b>This sheet could not be drawn.</b>'
         +'<div class="xs faint" style="margin-top:6px">The roster data is intact — switch to the grid, then come back, or try the PNG export.</div></div>';
     },16);
-    const go=(fnName)=>()=>{ const svg=getSVG(); if(!svg){ UI.toast('Sheet could not be drawn — the plan data is intact',{type:'err'}); return; } fnName(svg); };
+    const go=(fn)=>()=>{ if(!sheetsReady()) return ensureSheets().then(sh=>{ if(sh) go(fn)(); }); const svg=getSVG(); if(!svg){ UI.toast('Sheet could not be drawn — the plan data is intact',{type:'err'}); return; } fn(svg); };
     r.querySelectorAll('[data-sheet-png]').forEach(b=>b.onclick=go(svg=>exportSheet('png',svg,fn)));
     r.querySelectorAll('[data-sheet-pdf]').forEach(b=>b.onclick=go(svg=>exportSheet('pdf',svg,fn)));
-    r.querySelectorAll('[data-sheet-xlsx]').forEach(b=>b.onclick=()=>exportSheet('xlsx',getSVG(),fn));
+    /* XLSX never needed the sheet to draw, so it is not held back by a sheet that failed */
+    r.querySelectorAll('[data-sheet-xlsx]').forEach(b=>b.onclick=()=>ensureSheets().then(sh=>{ if(sh) exportSheet('xlsx',getSVG(),fn); }));
     r.querySelectorAll('[data-sheet-print]').forEach(b=>b.onclick=go(svg=>SH.printSVG(svg,{title:'Working plan — '+fn})));
   }
   r.querySelectorAll('[data-bench-rules]').forEach(el=>el.onclick=()=>benchRulesModal(el.dataset.benchRules));
