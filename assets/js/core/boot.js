@@ -122,8 +122,10 @@ function init(){
           if(LS.landing) LS.landing.enterAsVisitor();
           else { LS.auth.enterAsVisitor(); LS.shell.afterAuth(); }
         }
+        /* Signed out, the device opens the sign-in page (also at #/login). The public
+           overview stays one tap away — “Overview” on the sign-in page, or #/welcome. */
         else {
-          if(LS.landing) LS.landing.show();
+          if(LS.landing) LS.landing.signIn();
           else { document.getElementById('auth').hidden=false; LS.auth.mount(()=>LS.shell.afterAuth()); }
         }
       }, wait);

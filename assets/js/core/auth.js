@@ -152,6 +152,13 @@ A.can=function(action){
   if(A.user.role==='Admin') return true;
   return (PERMS[A.user.role]||['view']).indexOf(action)>=0;
 };
+/* The same table, asked for a role instead of the signed-in user — the sign-in page
+   uses it to choose the first screen a role may open, before the shell is drawn. */
+A.canAs=function(role,action){
+  if(!action) return true;
+  if(/^(admin|sysadmin)$/i.test(String(role||''))) return true;
+  return (PERMS[role]||PERMS['Read-only']).indexOf(action)>=0;
+};
 A.init=function(){
   A.applySavedRoles();
   let s=null;

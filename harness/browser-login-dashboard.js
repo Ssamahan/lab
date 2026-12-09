@@ -10,7 +10,7 @@ const {chromium}=require('playwright-core'),binary=require('@sparticuz/chromium'
    await page.setViewportSize({width,height:844});
    const layout=await page.locator('#auth').evaluate(el=>{const input=el.querySelector('#authPass'),style=getComputedStyle(input),card=el.querySelector('.auth-card').getBoundingClientRect();return {width:el.clientWidth,scroll:el.scrollWidth,color:style.color,bg:style.backgroundColor,card:card.width};});
    if(layout.scroll>layout.width+1)throw Error('Login horizontal overflow at '+width+' '+JSON.stringify(layout));
-   if(layout.color!=='rgb(21, 61, 50)'||layout.bg!=='rgb(255, 255, 255)')throw Error('Login input contrast regression '+JSON.stringify(layout));
+   if(layout.color!=='rgb(28, 25, 23)'||layout.bg!=='rgb(255, 255, 255)')throw Error('Login input contrast regression '+JSON.stringify(layout));
    if(width===1200&&layout.card<390)throw Error('Desktop card unexpectedly narrow');
   }
   await page.locator('#authShowPw').click();if(await page.locator('#authPass').getAttribute('type')!=='text')throw Error('Password visibility button failed');

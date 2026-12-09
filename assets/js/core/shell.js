@@ -832,9 +832,9 @@ SH.logout=async function(){
   if(!ok) return;
   LS.auth.logout();
   document.getElementById('app').hidden=true;
-  /* Signed out, the device returns to the public overview — not to a login wall.
-     The sign-in screen opens from the crest (5 taps) or the profile (3 taps). */
-  if(LS.landing) LS.landing.show();
+  /* Signed out, the device returns to the sign-in page; the public overview is one
+     tap away from it. (A visitor, above, returns to the overview instead.) */
+  if(LS.landing) LS.landing.signIn();
   else { document.getElementById('auth').hidden=false; LS.auth.mount(afterAuth); }
 };
 
