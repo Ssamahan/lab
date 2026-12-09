@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.211';
+const APP_VERSION='6.9.212';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -856,9 +856,21 @@ function paintSyncChip(){
   if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()){ chip.hidden=true; chip.classList.remove('on'); return; }
   let info=null;
   try{ info=SY.pendingInfo?SY.pendingInfo():null; }catch(e){}
+  const badge=SY.badge?SY.badge():null;
   if(!info){ chip.hidden=true; chip.classList.remove('on'); return; }
+  /* Shown while work is owed, while a sync runs, and while it has failed: a device that
+     gave up must say so on the chip, with Retry now, instead of going quiet. */
+  const failed=!!(badge&&badge.tone==='failed');
+  if(!info.waiting&&!failed){ chip.hidden=true; chip.classList.remove('on'); return; }
   const txt=chip.querySelector('#syncChipText');
   chip.hidden=false; chip.classList.add('on');
+  if(badge&&badge.tone==='failed'){
+    const secL=()=>badge.lastSyncedAt?('Last synced '+U.relTime(badge.lastSyncedAt)+'.'):'Nothing has been exchanged with the shared copy from this device yet.';
+    chip.classList.add('bad'); chip.classList.remove('ok'); chip.classList.remove('warn');
+    if(txt) txt.textContent=badge.gaveUp?'Sync failed · Retry now':(badge.retryIn?('Sync failed · retrying in '+Math.max(1,Math.ceil(badge.retryIn/1000))+' s'):'Sync failed · retrying now');
+    chip.title=(badge.cause||'The last sync attempt failed.')+'\n'+secL()+'\nPress to retry now.';
+    return;
+  }
 
   /* Three facts, kept apart on purpose:
        · what this device still owes        → the count
@@ -1066,9 +1078,12 @@ SH.syncNow=async function(){
   if(!SY||!SY.configured||!SY.configured()) return UI.toast('Cloud sync is off on this device',{type:'warn'});
   if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()) return UI.toast('This is a read-only visitor view',{type:'warn'});
   if(navigator.onLine===false){ UI.toast('This device is offline — the changes stay queued and go by themselves when the connection returns',{type:'warn',duration:6500}); return; }
-  try{ SY.setState?SY.setState({nextTryAt:null,failCount:0}):null; }catch(e){}
+  /* A press is a person's decision: the count of failed attempts starts again. */
   UI.toast('Sending changes to the shared copy…',{type:'info',duration:1500});
-  const res=await SY.sync({auto:false,quiet:false}).catch(e=>({ok:false,reason:e.message}));
+  let run;
+  if(SY.retryNow) run=SY.retryNow();
+  else { try{ SY.setState({nextTryAt:null,failCount:0,gaveUp:false,netDown:false}); }catch(e){} run=SY.sync({auto:false,quiet:false}); }
+  const res=await run.catch(e=>({ok:false,reason:e.message}));
   paintSyncChip();
   if(res&&res.ok){
     const info=SY.pendingInfo?SY.pendingInfo():{count:0};
