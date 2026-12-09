@@ -73,6 +73,7 @@ jobs:
           node boot-performance-safety.js
           node landing-entry.js
           node landing-loading.js
+          node workers-version.js
           node sw-auth-bypass.js
           node preview-offline-fallback.js
           node mfa-compare-readonly.js
