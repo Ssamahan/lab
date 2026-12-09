@@ -56,7 +56,7 @@ function block(id,title,opts){
   return '<section class="cc-block" data-block="'+id+'" aria-labelledby="ccb-'+id+'">'
    +'<div class="cc-block-head"><div><h2 id="ccb-'+id+'">'+esc(title)+'</h2>'+(opts.sub?'<p class="cc-sub">'+opts.sub+'</p>':'')+'</div>'
    +(opts.tools?'<div class="cc-tools">'+opts.tools+'</div>':'')+'</div>'
-   +'<div class="cc-block-body" data-block-body="'+id+'"><div class="cc-skeleton" data-block-skeleton="'+id+'" aria-hidden="true"><span></span><span></span><span></span></div>'
+   +'<div class="cc-block-body" data-block-body="'+id+'"><div class="cc-skeleton '+(opts.skeletonClass||'')+'" data-block-skeleton="'+id+'" aria-hidden="true">'+(opts.skeleton||'<span></span><span></span><span></span>')+'</div>'
    +'<span class="sr-only" role="status" aria-live="polite">Loading '+esc(title.toLowerCase())+'</span></div>'
    +'<div class="cc-state" data-block-state="'+id+'" hidden></div>'
    +'</section>';
@@ -97,7 +97,7 @@ function header(){
    +'<h1 id="cc-title">'+greeting(hour)+', '+esc(first)+'</h1>'
    +'<p class="cc-date"><span data-cc-date>'+esc(date)+'</span> · <time data-cc-clock>—:—</time> <small>Africa/Kigali</small></p></div>'
    +'<div class="cc-head-actions"><span class="cc-sync" data-cc-sync data-tone="local" role="status" aria-live="polite"><span class="cc-dot" aria-hidden="true"></span><span data-cc-sync-label>On this device</span></span>'
-   +'<button type="button" class="cc-search" data-cc-search aria-label="Search screens, samples and actions"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button></div>'
+   +'<button type="button" class="cc-search" data-cc-search title="Search screens, samples and actions"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button></div>'
    +'</header>';
 }
 function syncBadge(){
@@ -147,7 +147,7 @@ function attention(){
   ];
   const live=chips.filter(c=>c.count>0);
   const body=live.length
-    ?'<div class="cc-chips" role="list">'+live.map(c=>'<a class="cc-chip" role="listitem" data-attention="'+c.key+'" data-tone="'+c.tone+'" href="'+c.href+'"><b>'+c.count+'</b><span>'+esc(c.label)+'</span><span class="cc-chip-arrow" aria-hidden="true">→</span></a>').join('')+'</div>'
+    ?'<nav class="cc-chips" aria-label="Items that need attention">'+live.map(c=>'<a class="cc-chip" data-attention="'+c.key+'" data-tone="'+c.tone+'" href="'+c.href+'"><b>'+c.count+'</b><span>'+esc(c.label)+'</span><span class="cc-chip-arrow" aria-hidden="true">→</span></a>').join('')+'</nav>'
     :'<div class="cc-allclear" data-allclear role="status"><span class="cc-allclear-mark" aria-hidden="true">✓</span><div><b>All clear</b><span>Nothing on the register is past its target or due for service.</span></div></div>';
   return {html:body};
 }
@@ -234,7 +234,7 @@ function kpis(){
         trend:pbfTrend!=null?trendText(pbfTrend,true,'vs previous visit'):'',note:pbfMarked.length?(pbfMarked.length+' of '+pbf.length+' centres with a marked visit'):'',
         updatedAt:latest(pbfMarked,'at'),emptyLabel:'Open PBF'});})
   ];
-  return '<div class="cc-kpis" role="list">'+cards.map(c=>c.replace('<a class="cc-kpi"','<a role="listitem" class="cc-kpi"')).join('')+'</div>';
+  return '<div class="cc-kpis">'+cards.join('')+'</div>';
 }
 
 /* ——— Today ————————————————————————————————————— */
@@ -311,7 +311,7 @@ function eqaCard(){
   const rows=S.eqaSeries('__all');
   const latest=U.avg(rows.map(x=>x.score));
   return UI.card({title:'EQA performance',sub:'External quality assessment · minimum acceptable '+S.EQA_MIN+'%',icon:'award',
-    tools:'<select class="select" id="eqaProgram" style="height:28px;font-size:11px;width:auto"><option value="__all" selected>All PTs</option>'
+    tools:'<select class="select" id="eqaProgram" aria-label="EQA program" style="height:28px;font-size:11px;width:auto"><option value="__all" selected>All PTs</option>'
       +progs.map(p=>'<option value="'+U.esc(p)+'">'+U.esc(p)+'</option>').join('')+'</select>',
     body:'<div id="eqaChart"></div>'
       +'<div class="legend" style="margin-top:8px"><span class="lg"><span class="sw" style="background:var(--gold)"></span>PT score</span>'
@@ -549,8 +549,9 @@ M.render=function(root,params){
   root.innerHTML=header()+offlineStrip()
    +'<div class="cc-block cc-block-strip" data-block="attention" aria-labelledby="ccb-attention"><div class="cc-block-head"><div><h2 id="ccb-attention">Needs attention</h2></div></div>'
    +'<div class="cc-block-body" data-block-body="attention"><div class="cc-skeleton cc-skeleton-chips" aria-hidden="true"><span></span><span></span><span></span></div><span class="sr-only" role="status" aria-live="polite">Loading attention items</span></div><div class="cc-state" data-block-state="attention" hidden></div></div>'
-   +block('kpis','Laboratory status',{sub:'Counts from recorded records only'})
-   +'<div class="cc-two">'+block('today','Today',{tools:'<a class="cc-more" href="#/roster">Working plan →</a>'})+block('network','Referral network',{tools:'<a class="cc-more" href="#/samples">All samples →</a>'})+'</div>'
+   +block('kpis','Laboratory status',{sub:'Counts from recorded records only',skeletonClass:'cc-skeleton-kpis',skeleton:'<span></span><span></span><span></span><span></span><span></span><span></span>'})
+   +'<div class="cc-two">'+block('today','Today',{tools:'<a class="cc-more" href="#/roster">Working plan →</a>',skeletonClass:'cc-skeleton-today',skeleton:'<span></span><span></span><span></span><span></span><span></span>'})
+   +block('network','Referral network',{tools:'<a class="cc-more" href="#/samples">All samples →</a>',skeletonClass:'cc-skeleton-table',skeleton:'<span></span><span></span><span></span><span></span><span></span>'})+'</div>'
    +quickActions()
    +'<div class="dash-flow" id="dashFlow">'
      +'<div class="dash-card" data-span="half">'+throughputCard()+'</div>'

@@ -35,6 +35,17 @@
 .cc-skeleton span:nth-child(2){width:72%}.cc-skeleton span:nth-child(3){width:48%}
 .cc-skeleton-chips{grid-template-columns:repeat(3,minmax(0,1fr))}
 .cc-skeleton-chips span{height:44px;width:auto}
+/* Skeletons take the shape of the block they stand in for, so filling a block never
+   moves what is below it (Lighthouse CLS). */
+.cc-skeleton-kpis,.cc-skeleton-today{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cc-skeleton-kpis span{height:150px;width:auto}
+.cc-skeleton-today span{height:112px;width:auto}
+.cc-skeleton-today span:last-child{grid-column:1/-1;height:72px}
+.cc-skeleton-table{grid-template-columns:1fr;gap:0}
+.cc-skeleton-table span{height:38px;width:auto;border-radius:0}
+.cc-skeleton-table span:first-child{height:28px}
+@media(min-width:1181px){.cc-skeleton-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(min-width:981px){.cc-skeleton-today{grid-template-columns:repeat(3,minmax(0,1fr))}.cc-skeleton-today span:last-child{grid-column:auto;height:112px}}
 @keyframes cc-shimmer{to{background-position:-200% 0}}
 .cc-empty,.cc-error{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0 2px;color:var(--lab-muted);font:var(--lab-caption)}
 .cc-empty svg,.cc-error svg{flex:none;color:var(--lab-accent)}
@@ -97,11 +108,11 @@
 .cc-table thead th{color:var(--lab-muted);font-weight:600;font-size:11px;letter-spacing:.04em;text-transform:uppercase}
 .cc-table tbody th{font-weight:600;color:var(--lab-ink)}
 .cc-table .num{text-align:right;font-variant-numeric:tabular-nums}
-.cc-badge{display:inline-block;padding:3px 9px;border-radius:999px;font:600 11px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;border:1px solid var(--lab-border)}
-.cc-badge[data-tone="ok"]{color:var(--lab-ok);border-color:color-mix(in srgb,var(--lab-ok) 35%,var(--lab-border));background:color-mix(in srgb,var(--lab-ok) 8%,var(--lab-surface))}
-.cc-badge[data-tone="warn"]{color:var(--lab-warn);border-color:color-mix(in srgb,var(--lab-warn) 35%,var(--lab-border));background:color-mix(in srgb,var(--lab-warn) 8%,var(--lab-surface))}
-.cc-badge[data-tone="danger"]{color:var(--lab-danger);border-color:color-mix(in srgb,var(--lab-danger) 35%,var(--lab-border));background:color-mix(in srgb,var(--lab-danger) 8%,var(--lab-surface))}
-.cc-badge[data-tone="info"]{color:var(--lab-info);border-color:color-mix(in srgb,var(--lab-info) 35%,var(--lab-border));background:color-mix(in srgb,var(--lab-info) 8%,var(--lab-surface))}
+.cc-badge{display:inline-block;padding:3px 9px;border-radius:999px;font:600 11px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;border:1px solid var(--lab-border);background:var(--lab-surface)}
+.cc-badge[data-tone="ok"]{color:var(--lab-ok);border-color:color-mix(in srgb,var(--lab-ok) 35%,var(--lab-surface))}
+.cc-badge[data-tone="warn"]{color:var(--lab-warn);border-color:color-mix(in srgb,var(--lab-warn) 35%,var(--lab-surface))}
+.cc-badge[data-tone="danger"]{color:var(--lab-danger);border-color:color-mix(in srgb,var(--lab-danger) 35%,var(--lab-surface))}
+.cc-badge[data-tone="info"]{color:var(--lab-info);border-color:color-mix(in srgb,var(--lab-info) 35%,var(--lab-surface))}
 
 /* Quick actions — a row on a desktop, a bar above the tab bar on a phone */
 .cc-quick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:4px 0 18px}
@@ -129,3 +140,11 @@
 @media(max-width:520px){.cc-kpi{min-height:140px;padding:12px 12px 10px}.cc-kpi-value{font-size:28px}.cc-head-actions{width:100%;justify-content:space-between}.cc-search{flex:1;justify-content:flex-start}}
 .cc-header h1:focus-visible,.cc-chip:focus-visible,.cc-kpi:focus-visible,.cc-quick-btn:focus-visible,.cc-search:focus-visible,.cc-sched a:focus-visible,.cc-more:focus-visible{outline:3px solid var(--lab-accent);outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.cc-skeleton span,.cc-sync[data-tone="syncing"] .cc-dot{animation:none}.cc-kpi,.cc-quick{transition:none}}
+
+/* Legacy cards on this page: the same semantic tokens, at AA contrast on their own
+   backgrounds (the console-wide pills and captions predate the tokens). */
+#page[data-route="dash"] .pill.teal{color:var(--lab-ok)}
+#page[data-route="dash"] .pill.amber,#page[data-route="dash"] .pill.gold{color:var(--lab-warn)}
+#page[data-route="dash"] .pill.slate,#page[data-route="dash"] .card-foot>span,#page[data-route="dash"] .chip,#page[data-route="dash"] .dt thead th,#page[data-route="dash"] .on-duty .rl,#page[data-route="dash"] .xs.faint{color:var(--lab-muted)}
+#page[data-route="dash"] .trust-badge{color:var(--lab-muted)!important}
+#page[data-route="dash"] .priority-flag.stat{color:var(--lab-danger)}

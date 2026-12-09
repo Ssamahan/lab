@@ -605,7 +605,7 @@ function wireCardExports(root){
     if(!tools) wrap.classList.add('ce-float');
     const compact=!title && !tools;
     if(compact) wrap.classList.add('ce-compact');
-    wrap.innerHTML='<button type="button" class="ce-btn" title="Download this card" aria-label="Download this card">'
+    wrap.innerHTML='<button type="button" class="ce-btn" title="Download this card" aria-label="Export this card">'
       +U.ic('download',12)+(compact?'':'<span>Export</span>'+U.ic('chevron-down',10))+'</button>'
       +'<div class="ce-menu" role="menu">'
       /* A chart exports as an image; a table exports as an image *and* as data. */
