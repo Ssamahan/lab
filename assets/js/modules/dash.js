@@ -6,7 +6,7 @@
 const U=window.LSU, UI=LS.ui, C=LS.charts, S=LS.store;
 const M={}; LS.modules.dash=M;
 let timers=[];
-function clearTimers(){ timers.forEach(t=>clearInterval(t)); timers=[]; }
+function clearTimers(){ timers.forEach(t=>{ if(t&&typeof t.clear==='function') t.clear(); else { clearInterval(t); clearTimeout(t); } }); timers=[]; if(navObserver){ navObserver.disconnect(); navObserver=null; } }
 
 function trend(values){
   /* A percentage over an empty denominator is a lie the register did not tell:
@@ -19,60 +19,279 @@ function trend(values){
   return Math.round((b-a)/a*1000)/10;
 }
 
-function kpiRow(){
-  const st=S.sampleStats();
-  const thr=S.throughput(30);
-  const reg=thr.map(d=>d.registered);
-  const res=thr.map(d=>d.resulted);
-  const cover=S.stockCover();
-  const covTrend=S.stockTrend();
-  const eqaRows=S.eqaSeries('__all');
-  const eqaCmp=eqaRows.length?Math.round(U.avg(eqaRows.map(x=>x.score))*10)/10:null;
-  const complianceSpark=st.tatCompliance==null?[0,0,0,0,0,0,0,0]:S.throughput(30).map(()=>Math.round(st.tatCompliance));
-  return '<div class="grid-12 stagger" style="margin-bottom:16px">'
-   +'<div class="c3">'+UI.stat({label:'Active worklist',value:st.active,icon:'flask-conical',formatted:'0',delta:trend(reg),note:st.today+' registered today',spark:C.spark(reg,{color:'var(--accent)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'TAT compliance · '+st.tatWindow+'d',value:st.tatCompliance==null?0:st.tatCompliance,dec:1,unit:'%',icon:'timer',formatted:'0.0',delta:trend(res),
-      note:st.tatCompliance==null?'No result on the register yet':st.overdue+' past target now',spark:C.spark(complianceSpark,{color:'var(--pos)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Days of stock cover',value:cover.median===null?0:cover.median,unit:'median days',icon:'package',formatted:'0',
-      note:cover.soonest?cover.soonest.name.split(' ')[0]+' in '+cover.soonest.daysLeft+'d':'No consumption logged yet',
-      spark:C.spark(covTrend.filter(x=>x.daysLeft!=null).map(x=>Math.min(x.daysLeft,180)).slice(0,14),{color:'var(--amber)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'EQA composite',value:eqaCmp===null?0:eqaCmp,dec:1,unit:'%',icon:'target',formatted:'0.0',
-      note:eqaRows.length?eqaRows.length+' PT rounds scored':'No PT round scored yet',
-      spark:eqaRows.length?C.spark(eqaRows.map(x=>x.score),{color:'var(--pos)'}):C.spark([0,0,0,0,0,0],{color:'var(--pos)'})})+'</div>'
-   +'</div>';
+/* ——— Command Center blocks ————————————————————————————————
+   Everything below is read from the device's register at the moment it is drawn. A
+   block without records says so and offers the screen that would create them; a
+   block that cannot be read offers a retry; offline, every block says when the data
+   it shows was last written. Nothing is estimated to fill a card. */
+const esc=U.esc;
+const TODAY=()=>U.todayISO();
+function hhmm(iso){ try{ return new Date(iso).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:'Africa/Kigali'}); }catch(e){ return ''; } }
+function ago(iso){ if(!iso) return ''; try{ return U.relTime(iso); }catch(e){ return ''; } }
+function latest(list,field){ const d=list.map(x=>x&&x[field]).filter(Boolean).sort(); return d.length?d[d.length-1]:null; }
+function canEdit(){ return !!(LS.auth&&LS.auth.can&&LS.auth.can('edit')); }
+function roleLabel(){ const u=LS.auth&&LS.auth.user; return u?(u.visitor?'Visitor · read only':(u.role||'')):''; }
+function greeting(hour){ return hour<12?'Good morning':hour<17?'Good afternoon':'Good evening'; }
+
+/* The time the register on this device was last written or brought up to date — what
+   an offline block quotes. */
+function dataAsOf(){
+  const SY=LS.sync;
+  try{
+    if(SY&&SY.state){ const st=SY.state(); const at=[st.lastPullAt,st.lastPushAt].filter(Boolean).sort().pop(); if(at) return at; }
+    const db=S.db(); const meta=db.meta||{};
+    if(meta.savedAt) return meta.savedAt;
+  }catch(e){}
+  return M._renderedAt||null;
+}
+/* Always in the markup, hidden while online, so losing the network never shifts a block
+   into place late — the strip simply appears above them. */
+function offlineStrip(){
+  return '<div class="cc-offline" role="status" data-cc-offline'+(navigator.onLine===false?'':' hidden')+'>You\'re offline'+offlineTime()+'. Everything you record is kept on this device and syncs when the network returns.</div>';
+}
+function offlineTime(){ const at=dataAsOf(); return at?' · showing data from '+esc(hhmm(at)):''; }
+
+function block(id,title,opts){
+  opts=opts||{};
+  return '<section class="cc-block" data-block="'+id+'" aria-labelledby="ccb-'+id+'">'
+   +'<div class="cc-block-head"><div><h2 id="ccb-'+id+'">'+esc(title)+'</h2>'+(opts.sub?'<p class="cc-sub">'+opts.sub+'</p>':'')+'</div>'
+   +(opts.tools?'<div class="cc-tools">'+opts.tools+'</div>':'')+'</div>'
+   +'<div class="cc-block-body" data-block-body="'+id+'"><div class="cc-skeleton" data-block-skeleton="'+id+'" aria-hidden="true"><span></span><span></span><span></span></div>'
+   +'<span class="sr-only" role="status" aria-live="polite">Loading '+esc(title.toLowerCase())+'</span></div>'
+   +'<div class="cc-state" data-block-state="'+id+'" hidden></div>'
+   +'</section>';
+}
+function setBody(root,id,html){
+  const body=root.querySelector('[data-block-body="'+id+'"]'); if(!body) return;
+  body.innerHTML=html; body.hidden=false;
+  const st=root.querySelector('[data-block-state="'+id+'"]'); if(st) st.hidden=true;
+  root.querySelector('[data-block="'+id+'"]').setAttribute('data-state','ready');
+}
+function setState(root,id,state,opts){
+  opts=opts||{};
+  const host=root.querySelector('[data-block="'+id+'"]'); if(!host) return;
+  host.setAttribute('data-state',state);
+  const body=root.querySelector('[data-block-body="'+id+'"]'), box=root.querySelector('[data-block-state="'+id+'"]');
+  if(body) body.hidden=state!=='ready';
+  if(!box) return;
+  if(state==='empty') box.innerHTML='<div class="cc-empty">'+UI.ic(opts.icon||'inbox',18)+'<div><b>'+esc(opts.title||'No data yet')+'</b>'+(opts.body?'<span>'+opts.body+'</span>':'')+'</div>'+(opts.action?'<a class="btn sm" href="'+opts.action.href+'">'+esc(opts.action.label)+'</a>':'')+'</div>';
+  else if(state==='error') box.innerHTML='<div class="cc-error" role="alert">'+UI.ic('alert-triangle',18)+'<div><b>'+esc(opts.title||'This block could not be read')+'</b><span>Your records are safe — nothing was written.</span></div><button class="btn sm" type="button" data-retry-block="'+id+'">Retry</button></div>';
+  else box.innerHTML='';
+  box.hidden=state==='ready'||state==='skeleton';
+}
+/* Draws one block through its reader; a reader that throws becomes a retryable error. */
+function draw(root,id,reader){
+  try{ const out=reader(); if(out&&out.empty) setState(root,id,'empty',out.empty); else setBody(root,id,out&&out.html!==undefined?out.html:out||''); }
+  catch(e){ if(window.console&&console.warn) console.warn('[Command Center] block '+id,e); setState(root,id,'error'); }
 }
 
-function hero(){
-  return '<section class="hero"><div class="dashboard-heading"><h1>Dashboard</h1><span class="dashboard-meta">'+U.esc(U.fmtDateLong())+' · FY '+U.esc(U.fyLabel())+'</span></div>'
-   +'<div class="hero-actions" aria-label="Dashboard actions">'
-   +'<button class="btn primary" data-hero-register>'+U.ic('flask-conical',16)+' Register sample</button>'
-   +'<button class="btn" data-hero-manifest>'+U.ic('clipboard-list',16)+' Build manifest</button>'
-   +'<button class="btn" data-hero-report>'+U.ic('file-text',16)+' Monthly report</button>'
-   +'</div></section>';
+/* ——— Header: greeting, date, Kigali clock, sync badge, search ————— */
+function header(){
+  const u=LS.auth&&LS.auth.user||{};
+  const first=(u.name||'').split(' ')[0]||'there';
+  const hour=kigaliHour();
+  const d=new Date();
+  const date=d.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',timeZone:'Africa/Kigali'});
+  return '<header class="cc-header" aria-labelledby="cc-title">'
+   +'<div class="cc-head-text"><p class="cc-eyebrow">Command Center'+(roleLabel()?' · '+esc(roleLabel()):'')+'</p>'
+   +'<h1 id="cc-title">'+greeting(hour)+', '+esc(first)+'</h1>'
+   +'<p class="cc-date"><span data-cc-date>'+esc(date)+'</span> · <time data-cc-clock>—:—</time> <small>Africa/Kigali</small></p></div>'
+   +'<div class="cc-head-actions"><span class="cc-sync" data-cc-sync data-tone="local" role="status" aria-live="polite"><span class="cc-dot" aria-hidden="true"></span><span data-cc-sync-label>On this device</span></span>'
+   +'<button type="button" class="cc-search" data-cc-search aria-label="Search screens, samples and actions"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button></div>'
+   +'</header>';
+}
+function syncBadge(){
+  if(navigator.onLine===false) return {tone:'offline',label:'Offline'};
+  const SY=LS.sync;
+  if(!SY||!SY.configured||!SY.configured()) return {tone:'local',label:'On this device'};
+  try{
+    const st=SY.state?SY.state():{};
+    if(st.running) return {tone:'syncing',label:'Syncing…'};
+    const p=SY.pendingInfo?SY.pendingInfo():null;
+    if(p&&p.count>0) return {tone:'pending',label:p.count+' to sync'};
+    const f=SY.freshness?SY.freshness():null;
+    if(f&&f.known&&f.at) return {tone:'synced',label:'Synced · '+hhmm(f.at)};
+  }catch(e){}
+  return {tone:'local',label:'Not synced yet'};
+}
+function paintSync(root){
+  const el=root.querySelector('[data-cc-sync]'); if(!el) return;
+  const b=syncBadge(); el.setAttribute('data-tone',b.tone);
+  const l=el.querySelector('[data-cc-sync-label]'); if(l) l.textContent=b.label;
+}
+function paintClock(root){
+  const c=root.querySelector('[data-cc-clock]'); if(!c) return;
+  const now=new Date();
+  c.textContent=now.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Africa/Kigali'});
+  c.setAttribute('datetime',now.toISOString());
+  const d=root.querySelector('[data-cc-date]');
+  if(d) d.textContent=now.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',timeZone:'Africa/Kigali'});
 }
 
-/* A glanceable handover, calculated only from the current device's register.
-   A missing plan is not inferred from contract patterns. */
-function todayDesk(){
-  const iso=U.todayISO(),stats=S.sampleStats(),hasPlan=S.planCovers(iso);
-  const states=hasPlan?S.activeStaff().map(st=>S.shiftState(st,iso)):[];
-  const days=states.filter(st=>st.source==='plan'&&['day','daynight'].includes(st.kind)).length;
-  const standby=states.filter(st=>st.source==='plan'&&st.kind==='secondcall').length;
-  const stocks=S.stockTrend(),low=stocks.filter(item=>item.low).length;
-  const tiles=[
-    {id:'staff',href:'#/roster',number:hasPlan?String(days):'—',unit:hasPlan?'on day duty':'no plan',title:'Working plan',detail:hasPlan?(standby?standby+' on second call · 2C':'No second call recorded'):'No stored working plan covers today',tone:hasPlan?'calm':'unknown',action:'Open working plan'},
-    {id:'referrals',href:'#/samples',number:String(stats.overdue),unit:'past target',title:'Referred samples',detail:stats.active+' active referral'+(stats.active===1?'':'s')+' on the register',tone:stats.overdue?'attention':'calm',action:'Review referrals'},
-    {id:'stock',href:'#/stock',number:stocks.length?String(low):'—',unit:stocks.length?'at reorder level':'no stock list',title:'Supplies',detail:stocks.length?'At or below recorded thresholds':'No consumable items recorded',tone:low?'attention':stocks.length?'calm':'unknown',action:'Open stock register'}
+/* ——— Needs attention ———————————————————————————————— */
+function attention(){
+  const today=TODAY();
+  const stats=S.sampleStats();
+  const expiring=S.stockOverview().filter(x=>x.expiring).length;
+  const eqaRows=S.db().eqa||[];
+  const failed=eqaRows.filter(e=>e.stage==='reported'&&typeof e.score==='number'&&e.score<S.EQA_MIN).length;
+  const awaiting=eqaRows.filter(e=>e.stage==='awaiting').length;
+  const ncPastDue=S.realIncidents().filter(i=>i.status!=='Closed'&&i.due&&String(i.due)<today).length;
+  const pmDue=S.db().equipment.filter(e=>e.role!=='backup'&&e.nextPM&&U.daysBetween(today,e.nextPM)<=30).length;
+  const chips=[
+    {key:'samples',label:'Referred samples past target',count:stats.overdue,href:'#/samples?filter=overdue',tone:'danger'},
+    {key:'stock',label:'Lots expiring within 30 days',count:expiring,href:'#/stock?tab=lots',tone:'warn'},
+    {key:'eqa',label:'EQA/PT failed or awaiting report',count:failed+awaiting,href:'#/eqa',tone:'danger'},
+    {key:'nc',label:'Non-conformances past due',count:ncPastDue,href:'#/quality?tab=incidents',tone:'danger'},
+    {key:'equip',label:'Equipment service due',count:pmDue,href:'#/equipment?tab=pm',tone:'warn'}
   ];
-  return '<section class="today-desk" aria-labelledby="today-desk-title" data-today-desk>'
-   +'<div class="today-desk-head"><div><div class="today-desk-eyebrow"><span class="today-desk-mark" aria-hidden="true"></span> RULI LAB · DAILY HANDOVER</div>'
-   +'<h2 id="today-desk-title">Today, at a glance<span>.</span></h2><p>A clear starting point for the work on your register.</p></div>'
-   +'<div class="today-desk-date"><span>REGISTER DATE</span><b>'+U.esc(U.fmtDate(iso))+'</b><small>Based on this device’s records</small></div></div>'
-   +'<div class="today-desk-grid">'+tiles.map(t=>'<a class="today-desk-tile '+t.tone+'" data-desk="'+t.id+'" href="'+t.href+'">'
-     +'<div class="today-desk-tile-top"><span>'+U.esc(t.title)+'</span><span aria-hidden="true">↗</span></div>'
-     +'<div class="today-desk-metric"><strong>'+U.esc(t.number)+'</strong><span>'+U.esc(t.unit)+'</span></div>'
-     +'<div class="today-desk-detail">'+U.esc(t.detail)+'</div><div class="today-desk-link">'+U.esc(t.action)+' <span aria-hidden="true">→</span></div></a>').join('')+'</div>'
-   +'<div class="today-desk-foot">Counts are a snapshot, not a confirmation of attendance or stock. Open each register to verify.</div></section>';
+  const live=chips.filter(c=>c.count>0);
+  const body=live.length
+    ?'<div class="cc-chips" role="list">'+live.map(c=>'<a class="cc-chip" role="listitem" data-attention="'+c.key+'" data-tone="'+c.tone+'" href="'+c.href+'"><b>'+c.count+'</b><span>'+esc(c.label)+'</span><span class="cc-chip-arrow" aria-hidden="true">→</span></a>').join('')+'</div>'
+    :'<div class="cc-allclear" data-allclear role="status"><span class="cc-allclear-mark" aria-hidden="true">✓</span><div><b>All clear</b><span>Nothing on the register is past its target or due for service.</span></div></div>';
+  return {html:body};
+}
+
+/* ——— KPI cards ————————————————————————————————— */
+/* A trend is printed only when two periods exist; a card with no records says so. */
+function pctChange(prev,cur){ if(prev==null||cur==null||!isFinite(prev)||!isFinite(cur)||prev===0) return null; return Math.round((cur-prev)/prev*1000)/10; }
+function trendText(delta,goodWhenUp,label){
+  if(delta==null) return '';
+  const up=delta>0, flat=Math.abs(delta)<0.05;
+  const good=flat?null:(goodWhenUp?up:!up);
+  return '<span class="cc-trend" data-tone="'+(flat?'flat':good===null?'neutral':good?'ok':'bad')+'">'+(flat?'':up?'▲ ':'▼ ')+Math.abs(delta)+'% <small>'+(label||'vs last month')+'</small></span>';
+}
+function kpiCard(c){
+  const hasValue=c.value!=null;
+  return '<a class="cc-kpi" data-kpi="'+c.key+'" href="'+c.href+'" data-tone="'+(hasValue?c.tone:'none')+'">'
+   +'<span class="cc-kpi-title">'+esc(c.title)+'</span>'
+   +(hasValue?'<span class="cc-kpi-value">'+c.value+(c.unit?'<small>'+esc(c.unit)+'</small>':'')+'</span>'
+     +(c.trend||'')+(c.note?'<span class="cc-kpi-note">'+c.note+'</span>':'')
+     +(c.updatedAt?'<span class="cc-kpi-updated" data-stamp="'+esc(c.updatedAt)+'">Updated '+esc(ago(c.updatedAt))+'</span>':'')
+    :'<span class="cc-kpi-empty">No data yet</span><span class="cc-kpi-action">'+esc(c.emptyLabel||'Open')+'</span>')
+   +'<span class="cc-kpi-open" aria-hidden="true">→</span></a>';
+}
+function pendingCard(key,title,href,ready,draw){
+  return ready?draw():'<a class="cc-kpi cc-kpi-loading" data-kpi="'+key+'" href="'+href+'" data-tone="none" data-pending="'+key+'" aria-busy="true"><span class="cc-kpi-title">'+esc(title)+'</span><span class="cc-kpi-empty"><span class="cc-skeleton" aria-hidden="true"><span></span><span></span></span><span class="sr-only" role="status">Loading '+esc(title.toLowerCase())+'</span></span></a>';
+}
+/* Loads the readers a pending card needs, then redraws the KPI grid once. */
+function resolvePending(root){
+  const list=M._pending||[]; M._pending=[];
+  if(!list.length||!LS.shell||!LS.shell.loadModule) return;
+  const loads=list.map(id=>LS.shell.loadModule(id).catch(()=>null));
+  Promise.all(loads).then(()=>{ if(document.body.contains(root)&&root.querySelector('[data-block-body="kpis"] [data-pending]')) draw(root,'kpis',()=>({html:kpis()})); });
+}
+function kpis(){
+  const today=TODAY(), db=S.db();
+  const stats=S.sampleStats();
+  const thr=S.monthlyThroughput(12);
+  const m=thr.length>=2?thr.slice(-2):null;
+  const referralsTrend=m?pctChange(m[0].registered,m[1].registered):null;
+  const stock=S.stockOverview();
+  const atRisk=stock.filter(x=>x.low||x.expiring);
+  const low=stock.filter(x=>x.low).length, expiring=stock.filter(x=>x.expiring).length;
+  const eqaRows=S.eqaSeries('__all');
+  const latestEqa=eqaRows.length?eqaRows.reduce((a,b)=>String(a.at||a.code)>=String(b.at||b.code)?a:b):null;
+  const eqaTrend=eqaRows.length>=2?pctChange(eqaRows[eqaRows.length-2].score,eqaRows[eqaRows.length-1].score):null;
+  const open=S.realIncidents().filter(i=>i.status!=='Closed');
+  const thisMonth=today.slice(0,7), lastMonth=(()=>{ const d=new Date(today+'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth()-1); return d.toISOString().slice(0,7); })();
+  const openedNow=open.filter(i=>String(i.opened||'').startsWith(thisMonth)).length+0;
+  const closedNow=db.incidents.filter(i=>i.status==='Closed'&&String(i.opened||'').startsWith(thisMonth)).length;
+  const openedPrev=db.incidents.filter(i=>String(i.opened||'').startsWith(lastMonth)).length;
+  const ncTrend=db.incidents.some(i=>String(i.opened||'').startsWith(lastMonth))||openedNow+closedNow>0?pctChange(openedPrev,openedNow+closedNow):null;
+  /* The training and PBF readers live in their own modules, which load on demand; until
+     one is here its card says it is loading rather than inventing a figure. */
+  M._pending=[];
+  const train=LS.modules.training&&LS.modules.training.fifoData?LS.modules.training.fifoData():null;
+  if(!train) M._pending.push('training');
+  const competencyDue=train?train.filter(x=>x.days>365).length:0;
+  const pbf=LS.modules.pbf&&LS.modules.pbf.list?LS.modules.pbf.list():null;
+  if(!pbf) M._pending.push('pbf');
+  const pbfMarked=(pbf||[]).filter(r=>r.visit&&LS.modules.pbf.marks(r.visit).complete).map(r=>({pct:LS.modules.pbf.marks(r.visit).pct,at:r.submitted||r.visit.date,prior:r.prior}));
+  const pbfIndex=pbf&&pbfMarked.length?Math.round(U.avg(pbfMarked.map(r=>r.pct))*10)/10:null;
+  const pbfPrior=pbfMarked.filter(r=>r.prior!=null);
+  const pbfTrend=pbf&&pbfPrior.length?pctChange(U.avg(pbfPrior.map(r=>r.prior)),U.avg(pbfPrior.map(r=>r.pct))):null;
+  const referred=S.referredSamples();
+  const cards=[
+    kpiCard({key:'transit',title:'Referred samples in transit',href:'#/samples?filter=active',value:referred.length?String(stats.active):null,tone:stats.overdue?'danger':'ok',unit:stats.active===1?'sample':'samples',
+      trend:trendText(referralsTrend,true),note:referred.length?(stats.overdue?stats.overdue+' past target':'None past target'):'',
+      updatedAt:latest(referred,'collectionAt'),emptyLabel:'Register a sample'}),
+    kpiCard({key:'stock',title:'Stock at risk',href:'#/stock',value:stock.length?String(atRisk.length):null,tone:atRisk.length?(low?'danger':'warn'):'ok',unit:atRisk.length===1?'item':'items',
+      trend:'',note:stock.length?(low?low+' low'+(expiring?' · '+expiring+' expiring':''):(expiring?expiring+' expiring':'All above thresholds')):'',
+      updatedAt:latest(db.lots||db.consumables||[],'updatedAt'),emptyLabel:'Open stock'}),
+    kpiCard({key:'eqa',title:'Latest EQA/PT result',href:'#/eqa',value:latestEqa?String(Math.round(latestEqa.score*10)/10):null,tone:latestEqa?(latestEqa.score>=S.EQA_MIN?'ok':'danger'):'none',unit:latestEqa?'%':'',
+      trend:latestEqa?trendText(eqaTrend,true,'vs previous round'):'',note:latestEqa?esc(latestEqa.program)+' · '+esc(String(latestEqa.at||'').slice(0,10)):'',
+      updatedAt:latestEqa&&latestEqa.at,emptyLabel:'Record a round'}),
+    kpiCard({key:'nc',title:'Open non-conformances',href:'#/quality?tab=incidents',value:db.incidents.length?String(open.length):null,tone:open.some(i=>i.due&&String(i.due)<today)?'danger':open.length?'warn':'ok',unit:open.length===1?'record':'records',
+      trend:trendText(ncTrend,false),note:open.length?open.filter(i=>i.due&&String(i.due)<today).length+' past due':'None open',
+      updatedAt:latest(db.incidents,'opened'),emptyLabel:'Open quality'}),
+    pendingCard('competency','Staff competency due','#/training',train,function(){
+      return kpiCard({key:'competency',title:'Staff competency due',href:'#/training',value:train.length?String(competencyDue):null,tone:competencyDue?'warn':'ok',unit:competencyDue===1?'person':'people',
+        trend:'',note:train.length?(competencyDue?'waiting over a year in the FIFO queue':'Nobody waiting over a year'):'',
+        updatedAt:latest(db.trainings||[],'end'),emptyLabel:'Open training'});}),
+    pendingCard('pbf','PBF index','#/pbf',pbf,function(){
+      return kpiCard({key:'pbf',title:'PBF index',href:'#/pbf',value:pbfIndex!=null?String(pbfIndex):null,tone:pbfIndex==null?'none':pbfIndex>=80?'ok':pbfIndex>=60?'warn':'danger',unit:pbfIndex!=null?'%':'',
+        trend:pbfTrend!=null?trendText(pbfTrend,true,'vs previous visit'):'',note:pbfMarked.length?(pbfMarked.length+' of '+pbf.length+' centres with a marked visit'):'',
+        updatedAt:latest(pbfMarked,'at'),emptyLabel:'Open PBF'});})
+  ];
+  return '<div class="cc-kpis" role="list">'+cards.map(c=>c.replace('<a class="cc-kpi"','<a role="listitem" class="cc-kpi"')).join('')+'</div>';
+}
+
+/* ——— Today ————————————————————————————————————— */
+function todayPanel(){
+  const iso=TODAY(), db=S.db();
+  const staff=S.activeStaff();
+  const hasPlan=S.planCovers(iso);
+  const states=staff.map(s=>({s,st:S.shiftState(s,iso)}));
+  const onDuty=states.filter(x=>['day','night','daynight'].includes(x.st.kind));
+  const posts={}; onDuty.forEach(x=>{ const p=S.postOf(x.s)||x.s.role||'Unassigned'; posts[p]=(posts[p]||0)+1; });
+  const postRows=Object.keys(posts).sort((a,b)=>posts[b]-posts[a]||a.localeCompare(b));
+  const nights=states.filter(x=>x.st.kind==='night'||x.st.kind==='daynight').map(x=>x.s.name).sort();
+  const trainings=(db.trainings||[]).filter(t=>t.start&&t.start<=iso&&iso<=(t.end||t.start)&&!/^(cancelled|canceled|postponed)$/i.test(String(S.trainingEffectiveStatus(t)||'')));
+  const visits=(db.pbfSchedule||[]).filter(v=>v.plannedDate===iso&&v.status==='scheduled');
+  const pm=(db.equipment||[]).filter(e=>e.role!=='backup'&&e.nextPM&&e.nextPM<=iso);
+  const scheduled=[].concat(
+    trainings.map(t=>({icon:'graduation-cap',text:esc(t.title)+(t.attendees&&t.attendees.length?' · '+t.attendees.length+' attending':''),href:'#/training'})),
+    visits.map(v=>({icon:'calendar-check',text:'PBF supervision · '+esc(v.hcName||v.hc||''),href:'#/pbf'})),
+    pm.map(e=>({icon:'wrench',text:'PM due · '+esc(e.name),href:'#/equipment?tab=pm'}))
+  );
+  const roster=postRows.length
+    ?'<ul class="cc-posts" aria-label="On duty by post">'+postRows.map(p=>'<li><span>'+esc(p)+'</span><b>'+posts[p]+'</b></li>').join('')+'</ul>'
+    :'<p class="cc-muted">Nobody is on today\'s plan.</p>';
+  const nightHtml=nights.length?'<ul class="cc-names" aria-label="On night duty">'+nights.map(n=>'<li>'+U.avatar(n,'sm')+esc(n)+'</li>').join('')+'</ul>':'<p class="cc-muted">No night duty recorded for tonight.</p>';
+  const schedHtml=scheduled.length?'<ul class="cc-sched" aria-label="Scheduled today">'+scheduled.map(x=>'<li><a href="'+x.href+'"><span class="cc-sched-ic">'+U.ic(x.icon,14)+'</span>'+x.text+'</a></li>').join('')+'</ul>'
+    :'<p class="cc-muted">Nothing scheduled on the register for today.</p>';
+  return '<p class="cc-today-source">'+esc(U.fmtDate(iso))+' · '+esc(U.DOWL[U.dow(iso)])+' · '+(hasPlan?'from the working plan':'no working plan covers today — contract pattern shown')+'</p>'
+   +'<div class="cc-today"><div class="cc-today-col"><h3>On duty by post <span class="cc-count">'+onDuty.length+'</span></h3>'+roster+'</div>'
+   +'<div class="cc-today-col"><h3>Night duty <span class="cc-count">'+nights.length+'</span></h3>'+nightHtml+'</div>'
+   +'<div class="cc-today-col cc-today-wide"><h3>Scheduled today <span class="cc-count">'+scheduled.length+'</span></h3>'+schedHtml+'</div></div>';
+}
+
+/* ——— Referral network ——————————————————————————————— */
+function referralNetwork(){
+  const samples=S.referredSamples();
+  const by={};
+  samples.forEach(s=>{ const k=s.healthFacility||s.hospital||'Unspecified'; (by[k]=by[k]||[]).push(s); });
+  const rows=Object.keys(by).map(k=>{
+    const list=by[k]; const resulted=list.filter(s=>s.resultedAt).length;
+    const last=latest(list,'collectionAt')||latest(list,'receivedAt')||latest(list,'resultedAt');
+    const share=resulted/list.length;
+    const badge=!list.length?['Awaiting','info']:share>=0.9?['On track','ok']:share>=0.6?['Watch','warn']:['At risk','danger'];
+    return {name:k,sent:list.length,last,badge};
+  }).sort((a,b)=>b.sent-a.sent||a.name.localeCompare(b.name));
+  const table=rows.length
+    ?'<table class="cc-table" aria-label="Referral network"><thead><tr><th scope="col">Health centre</th><th scope="col" class="num">Samples sent</th><th scope="col">Last movement</th><th scope="col">Status</th></tr></thead><tbody>'
+      +rows.slice(0,6).map(r=>'<tr><th scope="row">'+esc(r.name)+'</th><td class="num">'+r.sent+'</td><td>'+(r.last?esc(U.fmtDateShort(String(r.last).slice(0,10)))+' · '+esc(hhmm(r.last)):'—')+'</td><td><span class="cc-badge" data-tone="'+r.badge[1]+'">'+r.badge[0]+'</span></td></tr>').join('')+'</tbody></table>'
+      +(rows.length>6?'<p class="cc-muted">+'+(rows.length-6)+' more centres on the register</p>':'')
+    :'';
+  return {html:table,empty:table?null:{icon:'truck',title:'No referred sample yet',body:'Samples appear here as they are registered with their health centre.',action:{href:'#/samples?new=1',label:'Register a sample'}}};
+}
+
+/* ——— Quick actions ———————————————————————————————— */
+function quickActions(){
+  if(!canEdit()) return '<div class="cc-quick cc-quick-readonly"><a class="btn" href="#/samples">Open the register</a><a class="btn" href="#/reports">Monthly report</a></div>';
+  const acts=[['referral','New referral','#/samples?new=1','flask-conical'],['receive','Receive sample','#/samples','inbox'],['stock','Log stock','#/stock','package'],['nc','Add NC','#/quality?tab=incidents','shield-alert']];
+  return '<nav class="cc-quick" aria-label="Quick actions">'+acts.map(a=>'<a class="cc-quick-btn" data-quick="'+a[0]+'" href="'+a[2]+'">'+U.ic(a[3],18)+'<span>'+a[1]+'</span></a>').join('')+'</nav>';
 }
 
 function throughputCard(){
@@ -122,22 +341,6 @@ function tatCard(){
   return UI.card({title:'Turnaround by test category',sub:'Referred samples only · category from the referral catalogue',icon:'timer',
     body:'<div id="tatBars"></div>',
     foot:'<span>Target marker shown per category</span><span class="mono">n='+samples.length+'</span>'});
-}
-
-function referralCard(){
-  const rows=S.referralTAT(12);
-  const max=rows.length?rows[0].registered:1;
-  const total=U.sum(rows,r=>r.registered);
-  return UI.card({title:'Referral network',sub:'Who we refer to · registered vs resulted · last 12 months',icon:'truck',
-    body:rows.length?'<div style="display:flex;flex-direction:column;gap:11px">'+rows.map((r,i)=>{
-      const tone=r.compliance==null?'slate':r.compliance>=90?'teal':r.compliance>=70?'amber':'rose';
-      return '<div class="row" style="gap:10px"><div style="width:20px;font-family:var(--font-mono);font-size:10px;color:var(--text-faint)">'+(i+1)+'</div>'
-       +'<div class="grow" style="min-width:0"><div class="row between" style="margin-bottom:4px"><span style="font-size:11.8px;color:var(--text)" class="truncate">'+U.esc(r.lab)+'</span>'
-       +'<span class="mono xs faint">'+r.registered+' sent · '+r.resulted+' back</span></div>'
-       +'<div style="height:5px;border-radius:99px;background:var(--surface-3)"><div style="height:100%;width:'+Math.round(r.registered/max*100)+'%;border-radius:99px;background:linear-gradient(90deg,var(--gold-700),var(--gold-300))"></div></div></div>'
-       +'<div style="text-align:right;width:62px"><span class="pill '+tone+' mono">'+(r.compliance==null?'—':r.compliance+'%')+'</span><div class="xs faint" style="margin-top:3px">'+(r.avgH!=null?r.avgH+'h avg':'no result')+'</div></div></div>';
-    }).join('')+'</div>':'<div class="chart-empty">No referred sample on the register yet</div>',
-    foot:'<span>Compliance = result inside the test target · NRL 72h · CHUK 48h</span><span class="mono">'+total+' referrals</span>'});
 }
 
 function equipmentCard(){
@@ -321,21 +524,38 @@ function watchDashLayout(root){
 }
 M.layout=layoutDash;
 
+/* ——— Screen ————————————————————————————————————— */
+function wireLive(root){
+  paintClock(root); paintSync(root);
+  timers.push(setInterval(()=>{ if(document.body.contains(root)) paintClock(root); },1000));
+  timers.push(setInterval(()=>{ if(document.body.contains(root)) paintSync(root); },30000));
+  const online=()=>{ if(!document.body.contains(root)) return; paintSync(root); const o=root.querySelector('[data-cc-offline]'); if(o){ o.hidden=navigator.onLine!==false; o.innerHTML='You\'re offline'+offlineTime()+'. Everything you record is kept on this device and syncs when the network returns.'; } root.querySelectorAll('.cc-block').forEach(b=>b.setAttribute('data-offline',navigator.onLine===false?'true':'false')); };
+  window.addEventListener('online',online); window.addEventListener('offline',online);
+  timers.push({clear(){ window.removeEventListener('online',online); window.removeEventListener('offline',online); }});
+  const SY=LS.sync;
+  if(SY&&SY.onChange){ const off=SY.onChange(()=>{ if(document.body.contains(root)){ paintSync(root); paintStamps(root); } }); timers.push({clear(){ off(); }}); }
+  if(LS.store&&LS.store.subscribe){ const off=LS.store.subscribe(()=>{ if(document.body.contains(root)) paintStamps(root); }); timers.push({clear(){ off(); }}); }
+}
+/* "Updated … ago" captions follow the clock; they never move the layout. */
+function paintStamps(root){ root.querySelectorAll('[data-stamp]').forEach(el=>{ el.textContent='Updated '+ago(el.getAttribute('data-stamp')); }); }
 M.render=function(root,params){
   clearTimers();
   if(dashOnResize){ window.removeEventListener('resize',dashOnResize); dashOnResize=null; }
+  M._renderedAt=new Date().toISOString();
   const db=S.db();
-  /* Cards go in reading order into one packed grid. `data-span` says how much
-     room a card earns: the throughput chart and the activity feed take two
-     columns, the worklist table takes the whole width because it is a table. */
-  const cqi=LS.auth&&LS.auth.can('edit')&&S.cqiQuarterReminder?S.cqiQuarterReminder():null;
-  const cqiBanner=cqi?'<div class="hint" role="status" style="margin-bottom:14px"><b>Quarter-end TB CQI review:</b> '+cqi.count+' recommendation'+(cqi.count===1?'':'s')+' not fully implemented. Quarter ends '+U.esc(U.fmtDate(cqi.end))+'. <a href="#/eqa?tab=cqi">Review implementation →</a></div>':'';
-  root.innerHTML=hero()+todayDesk()+cqiBanner+kpiRow()
+  /* Blocks arrive with skeletons, then fill in the next frame so a slow first paint
+     shows structure instead of a blank page. Every reader runs inside draw(), so a
+     failing block becomes a retry instead of a broken screen. */
+  root.innerHTML=header()+offlineStrip()
+   +'<div class="cc-block cc-block-strip" data-block="attention" aria-labelledby="ccb-attention"><div class="cc-block-head"><div><h2 id="ccb-attention">Needs attention</h2></div></div>'
+   +'<div class="cc-block-body" data-block-body="attention"><div class="cc-skeleton cc-skeleton-chips" aria-hidden="true"><span></span><span></span><span></span></div><span class="sr-only" role="status" aria-live="polite">Loading attention items</span></div><div class="cc-state" data-block-state="attention" hidden></div></div>'
+   +block('kpis','Laboratory status',{sub:'Counts from recorded records only'})
+   +'<div class="cc-two">'+block('today','Today',{tools:'<a class="cc-more" href="#/roster">Working plan →</a>'})+block('network','Referral network',{tools:'<a class="cc-more" href="#/samples">All samples →</a>'})+'</div>'
+   +quickActions()
    +'<div class="dash-flow" id="dashFlow">'
      +'<div class="dash-card" data-span="half">'+throughputCard()+'</div>'
      +'<div class="dash-card">'+dutyCard()+'</div>'
      +'<div class="dash-card">'+tatCard()+'</div>'
-     +'<div class="dash-card">'+referralCard()+'</div>'
      +'<div class="dash-card">'+eqaCard()+'</div>'
      +'<div class="dash-card">'+equipmentCard()+'</div>'
      +'<div class="dash-card" data-span="half">'+worklistCard()+'</div>'
@@ -343,29 +563,35 @@ M.render=function(root,params){
    +'</div>'
    +(onboardingCard()?'<div style="margin-top:16px" id="obCol">'+onboardingCard()+'</div>':'')
    +trustFooter();
-
-  // throughput chart
+  root.setAttribute('data-route','dash');
+  root.querySelectorAll('.cc-block').forEach(b=>b.setAttribute('data-offline',navigator.onLine===false?'true':'false'));
+  const fill=()=>{
+    if(!document.body.contains(root)) return;
+    draw(root,'attention',attention);
+    draw(root,'kpis',()=>({html:kpis()}));
+    draw(root,'today',()=>({html:todayPanel()}));
+    draw(root,'network',referralNetwork);
+    paintStamps(root);
+    resolvePending(root);
+  };
+  if(window.requestAnimationFrame) window.requestAnimationFrame(fill); else timers.push(setTimeout(fill,0));
+  // chart + action wiring for the detail cards
   const thr=S.monthlyThroughput(12);
   C.line(root.querySelector('#thrChart'),{id:'thr',height:180,series:[
     {name:'Registered',color:'var(--gold)',area:false,values:thr.map(d=>d.registered)},
     {name:'Resulted',color:'var(--chart-2)',area:false,values:thr.map(d=>d.resulted)}
   ],labels:thr.map(d=>d.label),tipFmt:v=>U.fmtNum(v)+' samples',extraTip:i=>'<div class="tr"><span class="k">STAT</span><span class="v">'+thr[i].stat+'</span></div><div class="tr"><span class="k">Gap</span><span class="v">'+(thr[i].registered-thr[i].resulted)+'</span></div>'});
-  // TAT bars
   C.hbars(root.querySelector('#tatBars'),{items:(function(){
     const samples=S.referredSamples().filter(s=>s.resultedAt);
     const byCat=U.groupBy(samples,s=>referralCat(s.test));
     return Object.keys(byCat).map(cat=>{ const list=byCat[cat]; const tat=U.avg(list.map(s=>S.tatFor(s).elapsedH)); const target=U.avg(list.map(s=>S.tatFor(s).targetH));
       return {label:cat,value:Math.round(tat),display:Math.round(tat)+'h',suffix:'avg',target:Math.round(target),tone:tat>target?'amber':'teal'}; }).sort((a,b)=>b.value-a.value).slice(0,7);
   })()});
-  // EQA — an external-quality score chart, all PTs by default
   const eqaSel=root.querySelector('#eqaProgram');
   const drawEqa=(prog)=>{
     const rows=S.eqaSeries(prog||'__all');
     const host=root.querySelector('#eqaChart'); if(!host) return;
-    if(!rows.length){
-      host.innerHTML='<div class="chart-empty">No PT round has been scored yet. Record a round in the EQA workspace and its score appears here.</div>';
-      return;
-    }
+    if(!rows.length){ host.innerHTML='<div class="chart-empty">No PT round has been scored yet. Record a round in the EQA workspace and its score appears here.</div>'; return; }
     C.line(host,{id:'eqa',height:236,labels:rows.map(x=>x.code),yFmt:v=>Math.round(v)+'%',
       series:[{name:'PT score',color:'var(--accent)',values:rows.map(x=>x.score)}],
       bands:[{from:0,to:S.EQA_MIN,color:'rgba(226,109,109,.08)'}],
@@ -374,13 +600,10 @@ M.render=function(root,params){
   };
   if(eqaSel){ eqaSel.value='__all'; eqaSel.onchange=()=>drawEqa(eqaSel.value); }
   drawEqa('__all');
-
-  // hero actions
-  root.querySelector('[data-hero-register]').onclick=()=>{ location.hash='#/samples?new=1'; };
-  root.querySelector('[data-hero-manifest]').onclick=()=>{ location.hash='#/samples?manifest=1'; };
-  /* the monthly return is one press from the Command Center, not only from the rail */
-  const hr=root.querySelector('[data-hero-report]');
-  if(hr) hr.onclick=()=>{ location.hash='#/reports'; };
+  const search=root.querySelector('[data-cc-search]'); if(search) search.onclick=()=>{ if(LS.shell&&LS.shell.openPalette) LS.shell.openPalette(); };
+  /* Retry is delegated: the buttons are created when a block fills, after this function
+     has returned, so a direct handler would miss them. */
+  if(!root.dataset.ccRetryWired){ root.dataset.ccRetryWired='1'; root.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-retry-block]'); if(!b) return; setState(root,b.dataset.retryBlock,'skeleton'); fill(); }); }
   // onboarding actions
   U.$$('[data-ob]',root).forEach(b=>b.onclick=()=>{
     S.commit(d=>{ d.settings.onboarding[b.dataset.ob]=true; },{action:'onboarding.step',entity:'settings',detail:'Completed setup step: '+b.dataset.ob});
@@ -388,17 +611,18 @@ M.render=function(root,params){
   });
   const dis=root.querySelector('[data-ob-dismiss]'); if(dis) dis.onclick=()=>{ S.commit(d=>{ d.settings.onboarding.dismissed=true; },{action:'onboarding.dismiss',entity:'settings'}); LS.shell.refresh(); };
 
-  // pack the cards once the charts have painted, then keep them packed on resize
   layoutDash(root);
   watchDashLayout(root);
-
-  // gentle magnetic hover on primary CTAs
-  if(!U.reduced() && window.matchMedia('(pointer:fine)').matches){
-    U.$$('.btn.magnetic').forEach(b=>{
-      b.addEventListener('mousemove',e=>{ const r=b.getBoundingClientRect(); const dx=(e.clientX-(r.left+r.width/2))/r.width*8; const dy=(e.clientY-(r.top+r.height/2))/r.height*8; b.style.transform='translate('+dx.toFixed(1)+'px,'+dy.toFixed(1)+'px)'; });
-      b.addEventListener('mouseleave',()=>{ b.style.transform=''; });
-    });
-  }
+  wireLive(root);
+  stickQuickBar(root);
 };
+/* The quick-action row sits above the phone tab bar and steps aside with it. */
+function stickQuickBar(root){
+  const bar=root.querySelector('.cc-quick'); const nav=document.getElementById('bottomNav'); if(!bar) return;
+  const place=()=>{ bar.classList.toggle('cc-quick-raised',!!(nav&&!nav.classList.contains('is-hidden')&&getComputedStyle(nav).display!=='none')); };
+  place();
+  if(nav&&window.MutationObserver){ navObserver=new MutationObserver(place); navObserver.observe(nav,{attributes:true,attributeFilter:['class']}); }
+}
+let navObserver=null;
 M._clear=clearTimers;
 })();

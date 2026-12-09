@@ -417,6 +417,8 @@ function wireBody(){
   if(tab==='fifo') drawYears(r.querySelector('#trYears'),'trYrMain');
   if(tab==='history') drawYears(r.querySelector('#trYears'),'trYrHist');
 }
+/* The FIFO queue as the roster draws it — the Command Center reads the same waiting days. */
+M.fifoData=fifoData;
 M.render=function(root,params){
   rootEl=root; tab=params.tab==='map'?'fifo':(params.tab||'fifo'); q=params.q||'';
   root.innerHTML='<div class="page-head"><div><h1>Training roster</h1><div class="sub">Competency is a controlled asset: a FIFO queue that is visibly fair, a registry that survives staff turnover, and certificates on file.</div></div>'

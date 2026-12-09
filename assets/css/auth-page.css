@@ -1,19 +1,4 @@
-/* Login + Command Center refresh tokens. Scoped so legacy modules keep their own palette. */
-:root{
-  --lab-canvas:#FAFAF9;--lab-surface:#FFFFFF;--lab-ink:#1C1917;--lab-muted:#57534E;
-  --lab-border:#D6D3D1;--lab-accent:#0F5FA8;--lab-accent-hover:#0B4C87;
-  --lab-ok:#15803D;--lab-warn:#B45309;--lab-danger:#B91C1C;--lab-info:#0369A1;
-  --lab-card-radius:12px;--lab-input-radius:8px;--lab-shadow:0 18px 52px rgba(28,25,23,.08);
-  --lab-display:600 28px/1.14 system-ui,-apple-system,"Segoe UI",sans-serif;
-  --lab-body:400 16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
-  --lab-caption:400 13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;
-}
-[data-theme="ink"]{
-  --lab-canvas:#111827;--lab-surface:#1F2937;--lab-ink:#F5F5F4;--lab-muted:#CBD5E1;
-  --lab-border:#475569;--lab-accent:#60A5FA;--lab-accent-hover:#93C5FD;
-  --lab-ok:#4ADE80;--lab-warn:#FBBF24;--lab-danger:#F87171;--lab-info:#38BDF8;
-  --lab-shadow:0 18px 52px rgba(0,0,0,.28);
-}
+/* Login page. Tokens live in lab-tokens.css. */
 #auth.auth-refresh{position:fixed;inset:0;z-index:150;display:block;overflow:auto;background:var(--lab-canvas);color:var(--lab-ink);font:var(--lab-body);color-scheme:light}
 [data-theme="ink"] #auth.auth-refresh{color-scheme:dark}
 #auth.auth-refresh[hidden]{display:none}
