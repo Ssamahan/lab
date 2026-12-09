@@ -98,26 +98,41 @@ function header(){
    +'<p class="cc-date"><span data-cc-date>'+esc(date)+'</span> · <time data-cc-clock>—:—</time> <small>Africa/Kigali</small></p></div>'
    +'<div class="cc-head-actions"><span class="cc-sync" data-cc-sync data-tone="local" role="status" aria-live="polite"><span class="cc-dot" aria-hidden="true"></span><span data-cc-sync-label>On this device</span></span>'
    +'<button type="button" class="cc-search" data-cc-search title="Search screens, samples and actions"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button></div>'
+   /* the cause, in plain words, and when this device last exchanged something with the shared copy */
+   +'<p class="cc-sync-line" data-cc-sync-line role="status" aria-live="polite" hidden></p>'
    +'</header>';
 }
+/* One badge, the same four words everywhere (LS.sync.badge): Offline / Syncing / Synced /
+   Failed, with "N to sync" while work is queued and nothing is wrong. On failure the cause
+   is in the badge's title and a Retry now button sits beside it; the line under it says
+   when this device last exchanged something with the shared copy. */
 function syncBadge(){
-  if(navigator.onLine===false) return {tone:'offline',label:'Offline'};
   const SY=LS.sync;
-  if(!SY||!SY.configured||!SY.configured()) return {tone:'local',label:'On this device'};
-  try{
-    const st=SY.state?SY.state():{};
-    if(st.running) return {tone:'syncing',label:'Syncing…'};
-    const p=SY.pendingInfo?SY.pendingInfo():null;
-    if(p&&p.count>0) return {tone:'pending',label:p.count+' to sync'};
-    const f=SY.freshness?SY.freshness():null;
-    if(f&&f.known&&f.at) return {tone:'synced',label:'Synced · '+hhmm(f.at)};
-  }catch(e){}
-  return {tone:'local',label:'Not synced yet'};
+  if(!SY||!SY.badge) return navigator.onLine===false?{tone:'offline',label:'Offline'}:{tone:'local',label:'On this device'};
+  try{ return SY.badge(); }catch(e){ return {tone:'local',label:'Not synced yet'}; }
+}
+function syncLine(b){
+  if(!b) return '';
+  if(b.tone==='synced') return b.lastSyncedAt?('Last synced '+LSU.relTime(b.lastSyncedAt)):'';
+  if(b.tone==='failed') return (b.cause?b.cause+' ':'')+(b.lastSyncedAt?('Last synced '+LSU.relTime(b.lastSyncedAt)+'.'):'Nothing has been exchanged with the shared copy from this device yet.');
+  if(b.tone==='offline') return 'Everything you record is kept on this device and goes to the shared copy when the connection returns.';
+  if(b.tone==='pending') return b.queued===1?'1 change is waiting to go to the shared copy.':(b.queued||0)+' changes are waiting to go to the shared copy.';
+  return '';
 }
 function paintSync(root){
   const el=root.querySelector('[data-cc-sync]'); if(!el) return;
   const b=syncBadge(); el.setAttribute('data-tone',b.tone);
+  el.title=b.cause||('Shared copy: '+b.label);
   const l=el.querySelector('[data-cc-sync-label]'); if(l) l.textContent=b.label;
+  let retry=el.parentElement.querySelector('[data-cc-retry]');
+  if(b.tone==='failed'||b.tone==='offline'){
+    if(!retry){ retry=document.createElement('button'); retry.type='button'; retry.className='cc-retry'; retry.setAttribute('data-cc-retry',''); retry.textContent='Retry now';
+      retry.onclick=()=>{ if(LS.sync&&LS.sync.retryNow) LS.sync.retryNow(); };
+      el.insertAdjacentElement('afterend',retry); }
+    retry.hidden=false;
+  } else if(retry) retry.hidden=true;
+  const line=el.closest('.cc-header')&&el.closest('.cc-header').querySelector('[data-cc-sync-line]');
+  if(line){ const t=syncLine(b); line.textContent=t; line.hidden=!t; }
 }
 function paintClock(root){
   const c=root.querySelector('[data-cc-clock]'); if(!c) return;
@@ -528,6 +543,7 @@ M.layout=layoutDash;
 function wireLive(root){
   paintClock(root); paintSync(root);
   timers.push(setInterval(()=>{ if(document.body.contains(root)) paintClock(root); },1000));
+  timers.push(setInterval(()=>{ if(!document.body.contains(root)) return; const b=syncBadge(); if(b.tone==='syncing'||b.tone==='failed'||b.tone==='offline'||b.retryIn) paintSync(root); },1000));
   timers.push(setInterval(()=>{ if(document.body.contains(root)) paintSync(root); },30000));
   const online=()=>{ if(!document.body.contains(root)) return; paintSync(root); const o=root.querySelector('[data-cc-offline]'); if(o){ o.hidden=navigator.onLine!==false; o.innerHTML='You\'re offline'+offlineTime()+'. Everything you record is kept on this device and syncs when the network returns.'; } root.querySelectorAll('.cc-block').forEach(b=>b.setAttribute('data-offline',navigator.onLine===false?'true':'false')); };
   window.addEventListener('online',online); window.addEventListener('offline',online);

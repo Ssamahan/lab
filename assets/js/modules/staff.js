@@ -838,7 +838,7 @@ function wire(){
   });
   r.querySelectorAll('[data-cloud-sync]').forEach(b=>b.onclick=async()=>{
     b.disabled=true;
-    const res=await SY.sync({force:false});
+    const res=await (SY.retryNow?SY.retryNow({force:false}):SY.sync({force:false}));
     b.disabled=false;
     UI.toast(res.ok?'Sync complete · '+res.action:(res.reason||'Sync did not finish'),{type:res.ok?'ok':'warn',duration:6000});
     paint();

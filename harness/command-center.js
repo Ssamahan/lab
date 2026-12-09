@@ -58,11 +58,24 @@ const assert=require('node:assert/strict'),{boot}=require('./env');
   assert.match(root.querySelector('[data-cc-sync-label]').textContent,/Offline/);
   Object.defineProperty(w.navigator,'onLine',{value:true,configurable:true});w.dispatchEvent(new w.Event('online'));
   /* Sync badge tones from the sync layer */
-  const SY=w.LS.sync,saved={configured:SY.configured,state:SY.state,pendingInfo:SY.pendingInfo,freshness:SY.freshness};
-  SY.configured=()=>true;SY.state=()=>({running:true});w.LS.modules.dash.render(root,{});await new Promise(r=>setTimeout(r,80));
+  /* v6.9.212: the badge is LS.sync.badge() — one function, four words — so that is the seam */
+  const SY=w.LS.sync,saved={configured:SY.configured,badge:SY.badge};
+  const badge=b=>{ SY.configured=()=>true; SY.badge=()=>Object.assign({tone:'synced',label:'Synced',cause:null,retryIn:null,queued:0,lastSyncedAt:null},b); w.dispatchEvent(new w.Event('online')); };
+  badge({tone:'syncing',label:'Syncing…'});w.LS.modules.dash.render(root,{});await new Promise(r=>setTimeout(r,80));
   assert.match(root.querySelector('[data-cc-sync-label]').textContent,/Syncing/);
-  SY.state=()=>({});SY.pendingInfo=()=>({count:2});w.dispatchEvent(new w.Event('online'));assert.match(root.querySelector('[data-cc-sync-label]').textContent,/2 to sync/);
-  SY.pendingInfo=()=>({count:0});SY.freshness=()=>({known:true,at:new Date().toISOString()});w.dispatchEvent(new w.Event('online'));assert.match(root.querySelector('[data-cc-sync-label]').textContent,/^Synced · \d\d:\d\d$/);
+  badge({tone:'pending',label:'2 to sync',queued:2});assert.match(root.querySelector('[data-cc-sync-label]').textContent,/2 to sync/);
+  assert.match(root.querySelector('[data-cc-sync-line]').textContent,/2 changes are waiting/);
+  badge({tone:'synced',label:'Synced',lastSyncedAt:new Date().toISOString()});assert.match(root.querySelector('[data-cc-sync-label]').textContent,/^Synced$/);
+  assert.match(root.querySelector('[data-cc-sync-line]').textContent,/^Last synced /);
+  /* Failed: the cause is on the line, Retry now is a button beside the badge */
+  badge({tone:'failed',label:'Failed',cause:'The shared copy did not answer within 10 seconds.',lastSyncedAt:new Date(Date.now()-3600e3).toISOString(),gaveUp:true});
+  assert.equal(root.querySelector('[data-cc-sync]').getAttribute('data-tone'),'failed');
+  assert.match(root.querySelector('[data-cc-sync-label]').textContent,/^Failed$/);
+  assert.match(root.querySelector('[data-cc-sync-line]').textContent,/did not answer within 10 seconds/);
+  assert.match(root.querySelector('[data-cc-sync-line]').textContent,/Last synced /);
+  const retry=root.querySelector('[data-cc-retry]');assert(retry&&!retry.hidden,'Retry now is offered when the sync has failed');
+  let retried=false;SY.retryNow=()=>{retried=true;return Promise.resolve({ok:true});};retry.click();assert(retried,'Retry now calls LS.sync.retryNow');
+  badge({tone:'synced',label:'Synced'});assert(root.querySelector('[data-cc-retry]').hidden,'and hides again once synced');
   Object.assign(SY,saved);
   /* Role awareness */
   const admin=A.user;

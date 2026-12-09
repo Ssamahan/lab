@@ -146,7 +146,11 @@ UI.modal=function(o){
    +(o.foot!==false?'<div class="modal-foot">'+(o.foot||'<button class="btn" data-close>Close</button>')+'</div>':'')
    +'</div></div>');
   host.appendChild(wrap);
-  const close=()=>{ wrap.style.opacity='0'; wrap.style.transition='opacity .16s'; setTimeout(()=>wrap.remove(),160); };
+  /* close() runs for every way a layer goes — the X, a footer button, Escape, the scrim,
+     UI.closeAll() — so a surface with a question can settle it here and never leave a
+     promise (and whatever is waiting on it, such as a sync) open for ever. */
+  let closed=false;
+  const close=()=>{ if(closed) return; closed=true; wrap.style.opacity='0'; wrap.style.transition='opacity .16s'; setTimeout(()=>wrap.remove(),160); if(o.onClose) try{ o.onClose(); }catch(e){} };
   wrap.addEventListener('mousedown',e=>{ if(e.target===wrap) popLayer(); });
   pushLayer(close);
   bindClose(wrap);
@@ -156,9 +160,12 @@ UI.modal=function(o){
 };
 UI.confirm=function(o){
   return new Promise(res=>{
+    /* Settled on every path: the buttons below, and — through onClose — Escape, the scrim
+       and UI.closeAll(), which used to leave the promise open and the caller waiting. */
     const m=UI.modal({title:o.title||'Confirm',sub:o.body||'',foot:''
       +'<button class="btn" data-close>'+U.esc(o.cancel||'Cancel')+'</button>'
       +'<button class="btn '+(o.danger?'danger':'primary')+'" data-yes>'+U.esc(o.confirm||'Continue')+'</button>',
+      onClose:()=>res(false),
       onMount:(el,close)=>{ el.querySelector('[data-yes]').onclick=()=>{ close(); res(true); }; el.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>res(false))); }});
   });
 };

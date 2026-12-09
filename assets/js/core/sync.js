@@ -20,17 +20,40 @@ const TABLE='lab_registers';
 const ROW_ID='ruli-dh';
 const DEVICE_KEY='labSystems.deviceId.v1';
 const STATE_KEY='labSystems.syncState.v1';
-let busy=false, timer=null, listeners=[];
-/* A network that never answers must not hold the sync lock forever. Aborting a write
-   does not prove the server rejected it: leave the local queue intact until a later
-   confirmed response. */
+let busy=false, timer=null, listeners=[], syncSeq=0;
+/* How long one network step may take, headers AND body, and how long the whole sync may
+   hold the lock before it is stopped. A network that never answers must not hold the sync
+   lock for ever: that is what "Syncing…" for the rest of the day was. Aborting a write
+   does not prove the server rejected it, so the local queue is left intact either way. */
+const NET_TIMEOUT_MS=10000, SYNC_CAP_MS=45000, MAX_TRIES=5;
+SY.NET_TIMEOUT_MS=NET_TIMEOUT_MS; SY.SYNC_CAP_MS=SYNC_CAP_MS; SY.MAX_TRIES=MAX_TRIES;   /* tests may shorten them */
+function networkError(){
+  const e=new Error('The shared copy did not answer within '+Math.round((Number(SY.NET_TIMEOUT_MS)||NET_TIMEOUT_MS)/1000)+' seconds. Check this device’s connection — the changes stay queued and go when it answers.');
+  e.timeout=true; return e;
+}
+/* "No connection" is a request that could not be made at all (DNS, refused, dropped).
+   A request that was made and did not answer in time is a timeout: it is a failure with a
+   cause, not proof that the device is offline. */
+function isNetworkError(e){ return !!(e&&(e.connection||(e&&e.name==='TypeError'&&/fetch|network/i.test(e.message||'')))); }
+function isTimeout(e){ return !!(e&&e.timeout); }
 async function syncFetch(url, opts){
   opts=opts||{};
   const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),25000);
-  try{ return await fetch(url,Object.assign({},opts,{signal:controller.signal})); }
-  catch(e){ if(controller.signal.aborted) throw new Error('The shared copy did not answer within 25 seconds. Check this device’s connection.'); throw e; }
-  finally{ clearTimeout(timer); }
+  const clock=setTimeout(()=>controller.abort(),Number(SY.NET_TIMEOUT_MS)||NET_TIMEOUT_MS);
+  const stop=()=>clearTimeout(clock);
+  let r;
+  try{ r=await fetch(url,Object.assign({},opts,{signal:controller.signal})); }
+  catch(e){ stop(); if(controller.signal.aborted) throw networkError();
+    if(e&&e.name==='TypeError'){ const c=new Error('This device could not reach the shared copy. Check the connection — the changes stay queued and go when it returns.'); c.connection=true; throw c; }
+    throw e; }
+  /* The clock keeps running until the body has been read: headers that arrive and a body
+     that stalls (a thick register on a weak signal) held every sync before this. */
+  const guarded=read=>()=>{
+    if(controller.signal.aborted) return Promise.reject(networkError());
+    return Promise.race([read(),new Promise((_,rej)=>controller.signal.addEventListener('abort',()=>rej(networkError()),{once:true}))]).finally(stop);
+  };
+  try{ r.text=guarded(r.text.bind(r)); r.json=guarded(r.json.bind(r)); }catch(e){}
+  return r;
 }
 
 /* The only thing the console needs is the PROJECT address:
@@ -457,7 +480,7 @@ SY.pull=async function(){
 SY.pullBare=async function(){
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
   const q=s=>TABLE+'?id=eq.'+encodeURIComponent(ROW_ID)+'&select='+s;
-  const send=s=>fetch(c.url+'/rest/v1/'+q(s),{headers:{'apikey':c.key,'Content-Type':'application/json'}});
+  const send=s=>syncFetch(c.url+'/rest/v1/'+q(s),{headers:{'apikey':c.key,'Content-Type':'application/json'}});
   let r=await send(COLS_FULL), body='';
   if(!r.ok){
     body=(await r.text())||'';
@@ -524,7 +547,7 @@ SY.schemaSQL=async function(){
   const paths=['supabase/schema.sql','./supabase/schema.sql','/lab/supabase/schema.sql'];
   for(const p of paths){
     try{
-      const r=await fetch(p,{cache:'no-cache'});
+      const r=await syncFetch(p,{cache:'no-cache'});
       if(r.ok){ const t=await r.text(); if(/create table/i.test(t)) return t; }
     }catch(e){}
   }
@@ -793,7 +816,7 @@ SY.diagnose=async function(){
     const h={'apikey':c.key};
     if(session.token) h.Authorization='Bearer '+session.token;
     else if(keyKind(c.key)==='jwt') h.Authorization='Bearer '+c.key;
-    const r=await fetch(endpoint(TABLE+'?select=id&limit=1'),{headers:h});
+    const r=await syncFetch(endpoint(TABLE+'?select=id&limit=1'),{headers:h});
     if(r.status===404){
       const body=(await r.text().catch(()=>''))||'';
       if(/PGRST20[0-9]|Could not find the table|does not exist/i.test(body)) row('Table lab_registers',false,'The table does not exist yet. SQL Editor → New query → paste the schema → Run.');
@@ -813,7 +836,7 @@ SY.diagnose=async function(){
     const vu=baseUrl(v.endpoint), vk=String(v.key||'').trim();
     row('Visitor route · key',!!vk,vk?('shared.js carries '+keyFingerprint(vk)+' for '+vu.replace(/^https?:\/\//,'')):'shared.js has no key.');
     try{
-      const r=await fetch(vu+'/auth/v1/signup',{method:'POST',headers:{'apikey':vk,'Content-Type':'application/json'},body:'{}'});
+      const r=await syncFetch(vu+'/auth/v1/signup',{method:'POST',headers:{'apikey':vk,'Content-Type':'application/json'},body:'{}'});
       const body=(await r.text())||'';
       if(r.ok) row('Visitor route · anonymous session',true,'A session was created with the shared key — a phone in incognito can read the register.');
       else if(r.status===422&&/anonymous/i.test(body)) row('Visitor route · anonymous session',false,'The project refuses the anonymous session: “'+body.slice(0,120)+'”. Turn on Authentication → Sign In / Providers → Allow anonymous sign-ins.');
@@ -821,7 +844,7 @@ SY.diagnose=async function(){
       else row('Visitor route · anonymous session',false,'Answered '+r.status+': “'+body.slice(0,140)+'”.');
     }catch(e){ row('Visitor route · anonymous session',false,'Network: '+e.message); }
     try{
-      const r=await fetch(vu+'/rest/v1/'+TABLE+'?select=id&limit=1',{headers:{'apikey':vk}});
+      const r=await syncFetch(vu+'/rest/v1/'+TABLE+'?select=id&limit=1',{headers:{'apikey':vk}});
       if(r.ok) row('Visitor route · key-only read',true,'The register answers a request that carries only the key, so a visitor reads it even when the session route is refused.');
       else row('Visitor route · key-only read',false,'The register answered '+r.status+' to a key-only read — the visitor depends on the anonymous session.');
     }catch(e){}
@@ -1236,8 +1259,19 @@ SY.sync=async function(opts){
     finally{ busy=false; }
   }
   if(opts.auto && typeof navigator!=='undefined' && navigator.onLine===false) return {ok:false, reason:'Offline'};
-  busy=true; setState({running:true});
+  busy=true; setState({running:true, asking:false});
   const quiet=!!opts.quiet;
+  /* The whole cycle is capped too. Every step below has its own clock, but a step added
+     later must not be able to bring back a lock that never opens: when the cap fires the
+     lock is released and the state says what happened, and a late finish from the old
+     cycle is ignored (seq) rather than allowed to unlock a newer one. */
+  const seq=++syncSeq;
+  const cap=setTimeout(()=>{
+    if(seq!==syncSeq||!busy) return;
+    busy=false;
+    setState({running:false, asking:false, lastError:'The sync did not finish within '+Math.max(1,Math.round((Number(SY.SYNC_CAP_MS)||SYNC_CAP_MS)/1000))+' seconds and was stopped. Nothing is lost — the changes stay queued.', failCount:Math.min(MAX_TRIES,(Number(state().failCount)||0)+1)});
+    SY.emit('capped');
+  },Number(SY.SYNC_CAP_MS)||SYNC_CAP_MS);
   try{
     const c=cfg();
     /* In a background poll, ask for the revision first and stop if nothing moved. */
@@ -1263,7 +1297,7 @@ SY.sync=async function(opts){
             return {ok:true, action:'restored', lost};
           }
         }
-        setState({lastCheckAt:U.nowISO(), running:false, lastError:null, failCount:0, nextTryAt:null,
+        setState({lastCheckAt:U.nowISO(), running:false, lastError:null, failCount:0, nextTryAt:null, gaveUp:false, netDown:false,
           lastRemoteAt:v.updated_at||state().lastRemoteAt||null,
           lastRemoteBy:v.updated_by||state().lastRemoteBy||null,
           remoteIsMine:v.client_id?v.client_id===deviceId():state().remoteIsMine,
@@ -1312,10 +1346,15 @@ SY.sync=async function(opts){
           if(!quiet) UI.toast('Both copies had new records, so they were combined — nothing typed here was lost',{type:'warn',duration:7000});
           return {ok:true, action:'combined', conflict:true, counts:res&&res.after};
         }
-        const choice=await conflictChoice(remote);
+        /* A question is not a sync in progress: the badge says a decision is waiting, and
+           the question settles whichever way it is closed (see UI.confirm). */
+        setState({running:false, asking:true});
+        let choice='remote';
+        try{ choice=await conflictChoice(remote); }catch(e){ choice='remote'; }
+        if(seq!==syncSeq) return {ok:false, reason:'This sync was superseded'};
         if(choice==='remote'){ applyRemote(remote); UI.toast('Register updated from the other device',{type:'ok'}); return {ok:true, action:'pulled'}; }
         if(choice==='local'){ await publish(); UI.toast('This device published its register',{type:'ok'}); return {ok:true, action:'pushed'}; }
-        return {ok:false, reason:'Kept this device unchanged'};
+        return {ok:false, reason:'Kept this device unchanged — the shared copy was not taken, and the changes here still wait', kept:true};
       }
       applyRemote(remote);
       if(!quiet) UI.toast('Register updated from the shared cloud',{type:'ok'});
@@ -1323,10 +1362,10 @@ SY.sync=async function(opts){
     }
     if(hasLocalChanges() || opts.force){
       const row=await publish();
-      if(state().failCount||state().nextTryAt) setState({failCount:0, nextTryAt:null});
+      if(state().failCount||state().nextTryAt||state().gaveUp||state().netDown) setState({failCount:0, nextTryAt:null, gaveUp:false, netDown:false});
       return {ok:true, action:row&&row.combined?'combined':'pushed'};
     }
-    if(state().failCount||state().nextTryAt||state().lastError) setState({failCount:0, nextTryAt:null, lastError:null});
+    if(state().failCount||state().nextTryAt||state().lastError||state().gaveUp||state().netDown) setState({failCount:0, nextTryAt:null, lastError:null, gaveUp:false, netDown:false});
     setState({lastCheckAt:U.nowISO(), running:false,
       remoteRevision:remote.revision==null?state().remoteRevision:remote.revision});
     return {ok:true, action:'noop'};
@@ -1337,13 +1376,22 @@ SY.sync=async function(opts){
        two seconds for ever on a dead link: the wait doubles from two seconds up to
        thirty, and any success puts it back to the normal rhythm. The count of changes
        still waiting is reported by SY.pendingInfo() so the header can say it. */
-    const fails=Math.min(6,(Number(state().failCount)||0)+1);
-    const wait=Math.min(30000,2000*Math.pow(2,fails-1));
-    setState({running:false, lastError:msg, failCount:fails, nextTryAt:Date.now()+wait,
+    /* Backoff with jitter — half to one and a half times a doubling wait — and a hard cap:
+       after MAX_TRIES failed attempts the loop stops trying by itself and the badge says
+       Failed with a Retry button, instead of retrying every few seconds for ever. Coming
+       back online, returning to the tab, a manual retry or a reopen starts again. */
+    const maxTries=Number(SY.MAX_TRIES)||MAX_TRIES;
+    const fails=Math.min(maxTries,(Number(state().failCount)||0)+1);
+    const base=Math.min(30000,2000*Math.pow(2,fails-1));
+    const wait=Math.round(base*(0.5+Math.random()));
+    const gaveUp=fails>=maxTries;
+    setState({running:false, asking:false, lastError:msg, failCount:fails, nextTryAt:gaveUp?null:Date.now()+wait, gaveUp,
+      netDown:isNetworkError(e),
       schemaNote:schemaIssue?'The table does not match schema.sql — re-run it.':state().schemaNote});
-    return {ok:false, reason:msg, retryIn:wait, schemaIssue:schemaIssue, badCredentials:!!(e&&e.badCredentials), anonymousAllowed:(e&&e.anonymousAllowed)===undefined?null:e.anonymousAllowed};
+    return {ok:false, reason:msg, retryIn:gaveUp?null:wait, gaveUp, network:isNetworkError(e), timeout:isTimeout(e), schemaIssue:schemaIssue, badCredentials:!!(e&&e.badCredentials), anonymousAllowed:(e&&e.anonymousAllowed)===undefined?null:e.anonymousAllowed};
   }finally{
-    busy=false; setState({running:false});
+    clearTimeout(cap);
+    if(seq===syncSeq){ busy=false; setState({running:false, asking:false}); }
   }
 };
 
@@ -1451,7 +1499,7 @@ const VAULT='lab_report_months';
 SY.vaultConfigured=()=>SY.configured();
 SY.vaultPushMonth=async function(ym,doc){
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
-  const send=async()=>fetch(c.url+'/rest/v1/'+VAULT,{
+  const send=async()=>syncFetch(c.url+'/rest/v1/'+VAULT,{
     method:'POST',
     headers:await headers({'Prefer':'return=minimal'}),
     body:JSON.stringify([{ym, data:doc, updated_by:(LS.auth.user&&LS.auth.user.name)||'device'}])
@@ -1459,7 +1507,7 @@ SY.vaultPushMonth=async function(ym,doc){
   let r=await send();
   if(r.status===401||r.status===403){
     /* no session, or the key alone: try the bare route before giving up */
-    r=await fetch(c.url+'/rest/v1/'+VAULT,{
+    r=await syncFetch(c.url+'/rest/v1/'+VAULT,{
       method:'POST', headers:{'apikey':c.key,'Content-Type':'application/json','Prefer':'return=minimal'},
       body:JSON.stringify([{ym, data:doc, updated_by:(LS.auth.user&&LS.auth.user.name)||'device'}])});
   }
@@ -1474,8 +1522,8 @@ SY.vaultPushMonth=async function(ym,doc){
 SY.vaultPull=async function(){
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
   const q=VAULT+'?select=ym,data,updated_at,updated_by&order=ym.asc';
-  let r=await fetch(c.url+'/rest/v1/'+q,{headers:await headers()});
-  if(r.status===401||r.status===403) r=await fetch(c.url+'/rest/v1/'+q,{headers:{'apikey':c.key}});
+  let r=await syncFetch(c.url+'/rest/v1/'+q,{headers:await headers()});
+  if(r.status===401||r.status===403) r=await syncFetch(c.url+'/rest/v1/'+q,{headers:{'apikey':c.key}});
   if(r.status===404) throw new Error('VAULT_TABLE_MISSING');
   if(!r.ok) throw new Error('Vault read failed ('+r.status+')');
   return r.json();
@@ -1527,8 +1575,8 @@ SY.vaultMerge=async function(){
 SY.vaultDeleteMonth=async function(ym){
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
   const url=c.url+'/rest/v1/'+VAULT+'?ym=eq.'+encodeURIComponent(ym);
-  let r=await fetch(url,{method:'DELETE',headers:await headers()});
-  if(r.status===401||r.status===403) r=await fetch(url,{method:'DELETE',headers:{'apikey':c.key}});
+  let r=await syncFetch(url,{method:'DELETE',headers:await headers()});
+  if(r.status===401||r.status===403) r=await syncFetch(url,{method:'DELETE',headers:{'apikey':c.key}});
   if(r.status===404) throw new Error('VAULT_TABLE_MISSING');
   if(!r.ok) throw new Error('Vault delete failed ('+r.status+')');
   return true;
@@ -1550,15 +1598,31 @@ SY.vaultStatus=function(){
 
 /* Both copies changed at once: show what is at stake and let the operator choose.
    Nothing is overwritten until they do. */
+/* The question is answered one of three ways, and every way of leaving it counts:
+     'local'  — Publish this device (overwrites the shared copy; the other version is kept
+                in the register history);
+     'remote' — Use the other device (this device takes the shared copy; what it showed is
+                kept in restore points);
+     'keep'   — the X, Escape, a tap outside, a route change: nothing is replaced, the
+                changes here keep waiting, and the sync ends instead of hanging.
+   Before v6.9.212 the third way left the promise open and the sync lock held. */
 function conflictChoice(remote){
   const localStamp=state().lastPushAt||'never';
-  return UI.confirm({
-    title:'Two devices changed the register',
-    body:'<p class="small">The shared copy was updated '+U.relTime(remote.updated_at)+' by '+U.esc(remote.updated_by||'another device')+', and this device has changes the cloud has not seen ('+(state().lastPushAt?'last pushed '+U.relTime(localStamp):'never pushed')+').</p>'
-      +'<p class="small" style="margin-top:8px">A snapshot of this device is taken before anything is replaced, so the other version can always be restored.</p>'
-      +'<ul class="small" style="margin:10px 0 0 16px;line-height:1.7"><li><b>Use the other device</b> — pull the shared copy over this one.</li><li><b>Publish this device</b> — overwrite the shared copy with what is here.</li></ul>',
-    confirm:'Publish this device', cancel:'Use the other device'
-  }).then(ok=>ok?'local':'remote');
+  return new Promise(res=>{
+    let answered=false;
+    const answer=v=>{ if(answered) return; answered=true; res(v); };
+    UI.modal({title:'Two devices changed the register',
+      sub:'<p class="small">The shared copy was updated '+U.relTime(remote.updated_at)+' by '+U.esc(remote.updated_by||'another device')+', and this device has changes the cloud has not seen ('+(state().lastPushAt?'last published '+U.relTime(localStamp):'never published')+').</p>'
+        +'<p class="small" style="margin-top:8px">A snapshot of this device is taken before anything is replaced, so the other version can always be restored.</p>'
+        +'<ul class="small" style="margin:10px 0 0 16px;line-height:1.7"><li><b>Use the other device</b> — pull the shared copy over this one.</li><li><b>Publish this device</b> — overwrite the shared copy with this one.</li><li><b>Decide later</b> — nothing changes now; your changes stay queued.</li></ul>',
+      foot:'<button class="btn" data-keep>Decide later</button>'
+        +'<button class="btn" data-remote>Use the other device</button>'
+        +'<button class="btn primary" data-local>Publish this device</button>',
+      onClose:()=>answer('keep'),
+      onMount:(el,close)=>{ el.querySelector('[data-local]').onclick=()=>{ close(); answer('local'); };
+        el.querySelector('[data-remote]').onclick=()=>{ close(); answer('remote'); };
+        el.querySelector('[data-keep]').onclick=()=>{ close(); answer('keep'); }; }});
+  });
 }
 
 /* ——— Wiring ————————————————————————————————————— */
@@ -1586,7 +1650,10 @@ SY.pendingInfo=function(){
     lastRemoteBy:st.lastRemoteBy||null, remoteIsMine:st.remoteIsMine===undefined?null:st.remoteIsMine,
     remoteAge:ago(st.lastRemoteAt), nextTryAt:nextTryAt||null,
     retryIn:nextTryAt?Math.max(0,nextTryAt-Date.now()):0,
-    failCount:Number(st.failCount)||0, live:!!liveTimer, running:busy,
+    failCount:Number(st.failCount)||0, live:!!liveTimer, running:busy, asking:!!st.asking,
+    gaveUp:!!st.gaveUp, netDown:!!st.netDown, offline:SY.offline(),
+    /* the last time this device and the shared copy actually exchanged something */
+    lastSyncedAt:[st.lastPushAt,st.lastPullAt].filter(Boolean).sort().pop()||null,
     waiting:count>0};
 };
 
@@ -1663,8 +1730,10 @@ SY.startLive=function(){
     if(busy) return;
     if(typeof navigator!=='undefined' && navigator.onLine===false) return;
     if(typeof document!=='undefined' && document.visibilityState==='hidden') return;
-    const nt=Number(state().nextTryAt||0);
+    const st=state();
+    const nt=Number(st.nextTryAt||0);
     if(nt && Date.now()<nt) return;                 /* waiting out a failure, not asleep */
+    if(st.gaveUp) return;                           /* tried MAX_TRIES times: waits for a person, or for the link to come back */
     SY.sync({auto:true, quiet:true}).catch(()=>{});
   }, c.pollMs);
   SY.emit('live');
@@ -1709,7 +1778,9 @@ SY.start=function(){
   if(SY._started) return; SY._started=true;
   window.addEventListener('online',()=>{
     if(!SY.configured()) return;
-    setState({nextTryAt:null, failCount:0});      /* a fresh link deserves an immediate try */
+    /* a fresh link deserves an immediate try — and is one of the things that starts a
+       device back up after it had given up */
+    setState({nextTryAt:null, failCount:0, gaveUp:false, netDown:false});
     SY.startLive(); SY.schedule(300);
   });
   window.addEventListener('offline',()=>{});
@@ -1722,7 +1793,7 @@ SY.start=function(){
   /* a tab that becomes visible again catches up immediately */
   if(typeof document!=='undefined'&&document.addEventListener){
     document.addEventListener('visibilitychange',()=>{
-      if(document.visibilityState==='visible'&&SY.configured()){ setState({nextTryAt:null, failCount:0}); SY.sync({auto:true, quiet:true}).catch(()=>{}); }
+      if(document.visibilityState==='visible'&&SY.configured()){ setState({nextTryAt:null, failCount:0, gaveUp:false, netDown:navigator.onLine===false}); SY.sync({auto:true, quiet:true}).catch(()=>{}); }
       else if(document.visibilityState==='hidden'){ try{ SY.flush(); }catch(e){} }
     });
   }
@@ -1748,11 +1819,38 @@ SY.start=function(){
 };
 SY.emit=function(kind){ listeners.forEach(fn=>{ try{ fn(kind,state()); }catch(e){} }); };
 SY.onChange=function(fn){ listeners.push(fn); return ()=>{ listeners=listeners.filter(x=>x!==fn); }; };
+/* Offline is two facts, not one: what the browser says (navigator.onLine, which can be
+   wrong on a phone that has a Wi-Fi icon and no internet) and what the last real request
+   said. Either one being "no" is enough to show Offline. */
+SY.offline=function(){
+  if(typeof navigator!=='undefined'&&navigator.onLine===false) return true;
+  return !!state().netDown;
+};
+/* The one badge every surface shows, from the same four words: Offline / Syncing /
+   Synced / Failed (plus "N to sync" when work is queued and nothing is wrong). cause is
+   plain words for a person; lastSyncedAt is the last real exchange with the shared copy. */
+SY.badge=function(){
+  if(!SY.configured()) return {tone:'local', label:'On this device', cause:null, retryIn:null, queued:0, lastSyncedAt:null};
+  const st=state();
+  const info=SY.pendingInfo();
+  const base={cause:st.lastError||null, retryIn:info.retryIn||null, queued:info.count, lastSyncedAt:info.lastSyncedAt, gaveUp:!!st.gaveUp};
+  if(SY.offline()) return Object.assign(base,{tone:'offline', label:'Offline', cause:base.cause||'This device has no connection right now. Everything you record is kept here and goes to the shared copy when the connection returns.'});
+  if(st.running) return Object.assign(base,{tone:'syncing', label:'Syncing…'});
+  if(st.asking) return Object.assign(base,{tone:'failed', label:'Needs your decision', cause:'Two devices changed the register. Answer the question on screen to finish this sync.'});
+  if(st.lastError) return Object.assign(base,{tone:'failed', label:'Failed', retryIn:st.gaveUp?null:base.retryIn});
+  if(info.count>0) return Object.assign(base,{tone:'pending', label:info.count+' to sync'});
+  if(base.lastSyncedAt) return Object.assign(base,{tone:'synced', label:'Synced'});
+  if(st.lastCheckAt) return Object.assign(base,{tone:'synced', label:'Synced · checked '+U.relTime(st.lastCheckAt)});
+  return Object.assign(base,{tone:'pending', label:'Not synced yet'});
+};
+/* A manual retry starts the count again: a person pressing Retry is a fresh decision. */
+SY.retryNow=function(opts){ setState({nextTryAt:null, failCount:0, gaveUp:false, netDown:false, lastError:null}); return SY.sync(Object.assign({auto:false, quiet:false}, opts||{})); };
 SY.statusText=function(){
   const st=state();
   if(!SY.configured()) return 'Local only';
   if(st.running) return 'Syncing…';
-  if(st.lastError) return 'Last sync failed';
+  if(st.asking) return 'Waiting for your decision';
+  if(st.lastError) return st.gaveUp?'Sync failed · Retry now':'Last sync failed';
   /* 'Synced <date>' was the phrase that started this: it read as "your data is from that
      day" when it only ever meant "this device last exchanged something then". */
   if(st.lastCheckAt) return 'Checked '+U.relTime(st.lastCheckAt);
@@ -1764,9 +1862,12 @@ SY.statusText=function(){
 SY.liveLabel=function(){
   if(!SY.configured()) return null;
   const st=state();
-  if(typeof navigator!=='undefined'&&navigator.onLine===false) return {tone:'warn', text:'Offline — queued'};
-  if(st.running) return {tone:'teal', text:'Syncing…'};
-  if(st.lastError) return {tone:'rose', text:'Last sync failed'};
+  const b=SY.badge();
+  const toneOf={offline:'warn', syncing:'teal', failed:'rose', pending:'slate', synced:'teal', local:'slate'};
+  if(b.tone==='offline') return {tone:'warn', text:'Offline — queued'};
+  if(b.tone==='failed') return {tone:'rose', text:b.label};
+  if(b.tone==='syncing') return {tone:'teal', text:'Syncing…'};
+  if(b.tone==='pending') return {tone:'slate', text:b.label};
   if(liveTimer) return {tone:'teal', text:'Live · '+SY.statusText()};
   return {tone:'slate', text:SY.statusText()};
 };
