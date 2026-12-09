@@ -5,8 +5,7 @@
    blocking the first paint. They are inserted where they stood in <head> — before the
    shared tokens — so the cascade order, and every override written against it, is
    unchanged. window.LS_cssReady settles once both are applied (or have failed, or the
-   window has loaded, or after a few seconds), and the shell waits for it before it
-   draws the signed-in console. */
+   window has loaded), and the shell waits for it before it draws the signed-in console. */
 (function(){
   'use strict';
   if(window.LS_cssReady) return;
