@@ -11,12 +11,13 @@ const snapshot=(months,{fetchedAt='2026-12-09T10:00:00.000Z',issues=[],tabs=Obje
   quality:{status:qualityStatus,months:Object.keys(months).length,partialMonths,issueCount:issues.length,warningCount,unmappedCount,unclearCount}
 });
 const old=snapshot({
-  '2024-08':month('2024-08',{test:{pos:2,neg:7}},{'O+':{used:3}}),
+  '2024-08':month('2024-08',{test:{pos:2,neg:7}},{'O+':{used:3}},{catchment:113292}),
   '2026-10':month('2026-10',{test:{pos:4}})
 });
 for(const invalid of [-1,1.25,'2',NaN,Infinity]){
   assert.equal(validSnapshot(snapshot({'2024-08':month('2024-08',{}, {},{unclearCount:invalid})})),false,'reject invalid month unclearCount '+String(invalid));
   assert.equal(validSnapshot(snapshot({'2024-08':month('2024-08')} ,{unclearCount:invalid})),false,'reject invalid quality unclearCount '+String(invalid));
+  assert.equal(validSnapshot(snapshot({'2024-08':month('2024-08',{}, {},{catchment:invalid})})),false,'reject invalid catchment population '+String(invalid));
 }
 assert.equal(validSnapshot(snapshot({'2024-08':month('2024-08',{}, {},{unclearCount:1})})),false,'unclear source month cannot be marked complete');
 const partial=month('2024-08',{test:{pos:8,neg:7,total:9}},{'O+':{used:4,req:6}},{sourceStatus:'partial',sourceWarningCount:1,unmappedCount:1});
@@ -33,6 +34,7 @@ assert(out.months['2024-08'].sourceReview.some(x=>x.kind==='source-conflict'&&x.
 assert(out.months['2024-08'].sourceReview.some(x=>x.kind==='source-conflict'&&x.field==='used'));
 assert(out.months['2024-08'].sourceReview.some(x=>x.kind==='total-mismatch'));
 assert.equal(out.months['2024-08'].meta.unmappedCount,1);
+assert.equal(out.months['2024-08'].meta.catchment,113292,'a later source read with no population does not erase stored catchment metadata');
 assert(out.months['2026-10']&&out.months['2025-01']);
 assert.deepEqual(out.tabs,incoming.tabs);assert.equal(out.fetchedAt,incoming.fetchedAt);
 assert.equal(Object.hasOwn(out,'workbookCells'),false);

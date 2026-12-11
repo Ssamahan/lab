@@ -159,6 +159,7 @@ function buildSnapshot(sheets,reader,options){
     const warnings=originalWarnings.map(safeWarning);
     const unmatchedCount=Array.isArray(result.unmatched)?result.unmatched.length:0;
     const monthUnclearCount=safeCount(result.unclear)||0;
+    const catchment=safeCount(result.catchment);
     warningCount+=originalWarnings.length;unmappedCount+=unmatchedCount;unclearCount+=monthUnclearCount;
     const partial=originalWarnings.length>0||unmatchedCount>0||monthUnclearCount>0;
     months[key]={
@@ -170,7 +171,8 @@ function buildSnapshot(sheets,reader,options){
         rowCount,
         sourceWarningCount:originalWarnings.length,
         unmappedCount:unmatchedCount,
-        unclearCount:monthUnclearCount
+        unclearCount:monthUnclearCount,
+        ...(catchment===null?{}:{catchment})
       },
       values:payload.values,
       blood:payload.blood,

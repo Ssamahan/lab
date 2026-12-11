@@ -92,6 +92,22 @@
 .cc-kpi-action{align-self:start;color:var(--lab-accent);font:600 12px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
 .cc-kpi-open{position:absolute;right:12px;top:12px;color:var(--lab-muted);font-size:14px}
 
+/* Annual catchment population — observations come from January reports only. */
+.cc-pop-overview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:7px}
+.cc-pop-stat{min-width:0;display:grid;align-content:start;gap:3px;padding:10px 11px;border:1px solid var(--lab-border);border-radius:9px;background:var(--lab-canvas)}
+.cc-pop-stat>span{color:var(--lab-muted);font:600 11px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
+.cc-pop-stat>b,.cc-pop-change>b{color:var(--lab-ink);font:650 22px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.cc-pop-stat>small,.cc-pop-change>small{color:var(--lab-muted);font:400 11px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
+.cc-pop-change{border-left:3px solid var(--lab-accent)}
+.cc-pop-chart{min-width:0;margin:4px -4px 8px}
+.cc-pop-chart .chart-wrap{margin:0}
+.cc-pop-table{font-size:12px}
+.cc-pop-empty{display:flex;align-items:flex-start;gap:11px;padding:8px 0;color:var(--lab-muted)}
+.cc-pop-empty-icon{display:grid;place-items:center;flex:0 0 34px;height:34px;border-radius:9px;background:var(--lab-canvas);color:var(--lab-accent)}
+.cc-pop-empty b{display:block;color:var(--lab-ink);font-size:14px}
+.cc-pop-empty p{margin:4px 0 7px;font:var(--lab-caption)}
+.cc-pop-caption{margin:7px 0 0;color:var(--lab-muted);font:400 10.5px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+
 /* Today + referral network */
 .cc-two{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:16px}
 .cc-two .cc-block{margin:0 0 16px}

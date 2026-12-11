@@ -10,8 +10,9 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
 const row=cells=>{const a=[];for(const [c,v] of Object.entries(cells))a[+c]=v;return a;};
 /* the district HMIS layout: four block headings on one row, the identification
    cells, the results heading, then figure rows in the side-by-side blocks */
-function tab(name,{month,year,header=true,results=true,figures=true}={}){
+function tab(name,{month,year,population,header=true,results=true,figures=true}={}){
   const rows=[];
+  if(population!==undefined) rows.push(row({0:'2. Catchment Area Population',1:population}));
   if(header) rows.push(row({10:'I. Laboratory',22:'4. Urine',35:'6. Blood',46:'VIII. Blood Supply'}));
   if(results) rows.push(row({12:'Exams',15:'Positive',16:'Negative',17:'<5yrs',18:'5+yrs'}));
   if(month||year) rows.push(row({13:'5. Year',14:year||'2026/2027',16:'6. Month',17:month||''}));
@@ -44,10 +45,13 @@ function tab(name,{month,year,header=true,results=true,figures=true}={}){
   ok(R.monthFromRows(tab('x',{month:'January',year:'2026/2027'}).rows)==='2027-01','“6. Month | January” in financial year 2026/2027 is January 2027');
   /* ——— the whole workbook: every tab discovered, sorted across the year rollover ——— */
   const reader=w.LS.modules.reports.__read;
-  const snap=buildSnapshot([tab('Nov 26'),tab('Dec 26'),tab('Jan 27'),tab('Feb 27')],reader,{fetchedAt:'2026-12-09T10:00:00.000Z'});
+  const snap=buildSnapshot([tab('Nov 26',{population:115897}),tab('Dec 26',{population:115897}),tab('Jan 27',{population:117000}),tab('Feb 27',{population:117000})],reader,{fetchedAt:'2026-12-09T10:00:00.000Z'});
   ok(JSON.stringify(Object.keys(snap.months))===JSON.stringify(['2026-11','2026-12','2027-01','2027-02']),'four tabs become four months in chronological order across the year rollover');
   ok(JSON.stringify(snap.tabs)===JSON.stringify(['month:2026-11','month:2026-12','month:2027-01','month:2027-02'])&&snap.issues.length===0&&snap.fetchedAt==='2026-12-09T10:00:00.000Z','the read records safe month references, no issues, and when it happened');
   ok(snap.months['2027-02'].meta.tab==='month:2027-02'&&snap.months['2027-02'].values.m1.pos===2,'each month stores only its canonical month reference and figures');
+  ok(snap.months['2027-01'].meta.catchment===117000&&snap.months['2026-11'].meta.catchment===115897,'the aggregate snapshot retains only the labelled catchment population');
+  ok(reader.matchSheet(tab('Jan 27',{population:'117,000'}).rows).catchment===117000,'the report reader accepts a formatted integer population');
+  ok(reader.matchSheet(tab('Jan 27',{population:-1}).rows).catchment===null&&reader.matchSheet(tab('Jan 27',{population:'117, 000'}).rows).catchment===null&&reader.catchmentPopulation([row({0:'2. Catchment Area Population',1:117000}),row({0:'Catchment population',1:118000})])===null&&reader.catchmentPopulation([row({0:'2. Catchment Area Population',2:117000})])===null,'negative, mixed-format, conflicting or non-adjacent population figures are not guessed');
   ok(snap.privacy.status==='screened'&&snap.privacy.rawCellsIncluded===false&&snap.quality.status==='complete','synthetic month tabs pass the automated screen without retaining cells');
   const numeric=buildSnapshot([tab('11/2026')],reader);
   ok(numeric.months['2026-11']&&numeric.months['2026-11'].meta.tab==='month:2026-11','a numeric tab name is stored only as November 2026');
@@ -88,6 +92,8 @@ function tab(name,{month,year,header=true,results=true,figures=true}={}){
   ok(!S.setReportSource(badCounts,{})&&!S.hasReportSource(),'the browser store rejects negative unclear-row metadata');
   const missingCount=JSON.parse(JSON.stringify(snap.months));delete missingCount['2026-11'].meta.unclearCount;
   ok(!S.setReportSource(missingCount,{})&&!S.hasReportSource(),'the browser store rejects source metadata without an unclear-row count');
+  const badPopulation=JSON.parse(JSON.stringify(snap.months));badPopulation['2027-01'].meta.catchment='117000';
+  ok(!S.setReportSource(badPopulation,{})&&!S.hasReportSource(),'the browser store rejects non-integer population metadata');
   const inconsistent=JSON.parse(JSON.stringify(snap.months));inconsistent['2026-11'].meta.unclearCount=2;
   ok(!S.setReportSource(inconsistent,{})&&!S.hasReportSource(),'the browser store rejects an unclear month marked complete');
   w.LS.sync.stopLive();
@@ -122,6 +128,8 @@ function tab(name,{month,year,header=true,results=true,figures=true}={}){
   ok(select&&JSON.stringify(Array.from(select.options).map(o=>o.value).filter(k=>k>='2026-11'))===JSON.stringify(['2027-02','2027-01','2026-12','2026-11']),'the Return-for list offers the workbook months, newest first');
   chips=Array.from(page.querySelectorAll('[data-report-window] [data-month]'));
   ok(chips.some(c=>c.dataset.month==='2026-11'&&c.dataset.state==='recorded')&&chips.some(c=>c.dataset.month==='2026-12'&&c.dataset.state==='recorded'),'the reporting window shows the workbook months as recorded');
+  const imported=reader.matchSheet(tab('Jan 28',{population:120000}).rows);
+  ok(S.reportImportMonth('2028-01',imported.values,{meta:{catchment:imported.catchment},blood:imported.blood})&&S.reportMonth('2028-01').meta.catchment===120000,'importing a workbook month retains its labelled catchment population');
   const nov=chips.find(c=>c.dataset.month==='2026-11'); nov.click();
   ok(page.querySelector('[data-report-window] [data-month].on')&&page.querySelector('[data-report-window] [data-month].on').dataset.month==='2026-11','tapping a chip opens that month');
   const unclearNotice=page.querySelector('.rep-card [role="status"]');

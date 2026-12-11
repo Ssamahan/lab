@@ -9,6 +9,7 @@ const {boot,ok,done}=require('./env');
  S.clearPending();
  const zeroSaved=JSON.stringify(S.db().reporting.months['2025-02']),zeroPending=S.pendingChanges();
  const before=JSON.stringify(S.db()); const beforeMonth=JSON.stringify(S.reportMonth('2026-10'));
+ w.LS.privateNames.connected=()=>true; /* model the authorized in-memory session before delivering a protected source */
  const base={month:'2025-01',meta:{source:'District monthly workbook',tab:'month:2025-01',sourceStatus:'partial',rowCount:10,sourceWarningCount:1,unmappedCount:0,unclearCount:0},values:{x64:{total:10},oNa:{pos:1,neg:9}},blood:{'O+':{recv:12,used:7}},sourceReview:[{kind:'total-mismatch',lineId:'oNa',pos:1,neg:9,sourceTotal:11,calculated:10}],unmatched:[]};
  const zeroSource={month:'2025-02',meta:{},values:{x64:{total:75}},blood:{},sourceReview:[],unmatched:[]};
  const conflict={month:'2026-10',meta:{},values:{x64:{total:999}},blood:{},sourceReview:[],unmatched:[]};
@@ -17,7 +18,7 @@ const {boot,ok,done}=require('./env');
  ok(protectedZero.values.x64.total===75&&protectedZero._sourceViewLocalState==='zero-only'&&JSON.stringify(S.db().reporting.months['2025-02'])===zeroSaved&&S.pendingChanges()===zeroPending,'protected source overlays a local zero only in the read-only view');
  ok(JSON.stringify(S.db())===before&&S.pendingChanges()===0,'loading source does not modify shared register or queue');
  ok(S.reportMonths().includes('2025-01')&&S.reportSummary('2025-01').bloodTotals.used===7,'source months and blood supply are available in analysis');
- w.LS.privateNames.connected=()=>true; await go('#/reports');const sel=w.document.querySelector('#repMonth');sel.value='2025-01';sel.dispatchEvent(new w.Event('change'));
+ await go('#/reports');const sel=w.document.querySelector('#repMonth');sel.value='2025-01';sel.dispatchEvent(new w.Event('change'));
  ok(w.document.querySelector('input[data-line="oNa"][data-field="neg"]').readOnly&&w.document.querySelector('[data-row="oNa"]')?.textContent.includes('Needs review')&&w.document.querySelector('[data-report-source-view="online"]'),'source figures are red-flagged and read-only while secure editing is unfinished');
  const zeroSel=w.document.querySelector('#repMonth');zeroSel.value='2025-02';zeroSel.dispatchEvent(new w.Event('change'));
  ok(w.document.querySelector('input[data-line="x64"][data-field="total"]')?.value==='75'&&w.document.querySelector('input[data-line="x64"][data-field="total"]').readOnly&&/only zero figures/.test(w.document.querySelector('[data-report-source-view="online"]').textContent),'protected source value replaces a zero-only local value in the rendered read-only view');

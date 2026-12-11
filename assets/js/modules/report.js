@@ -1350,6 +1350,35 @@ const num=x=>{
   if(v===''||v==='-'||v==='—'||/^n\/?a$/i.test(v)) return null;
   return isNaN(+v)?null:Math.round(+v);
 };
+/* Population is report identification metadata, not a test line. Keep only a single
+   unambiguous, non-negative integer from the labelled catchment row; never infer it
+   from a neighbouring field or carry a monthly value into a different year. */
+function populationInteger(value){
+  if(typeof value==='number') return Number.isSafeInteger(value)&&value>=0&&value<=1000000000?value:null;
+  const raw=String(value==null?'':value).trim().replace(/\u00a0/g,' ');
+  if(!raw) return null;
+  const grouped=/^\d{1,3}(?:,\d{3})+$/.test(raw)||/^\d{1,3}(?: \d{3})+$/.test(raw);
+  const digits=/^\d+$/.test(raw)?raw:grouped?raw.replace(/[ ,]/g,''):'';
+  if(!digits) return null;
+  const n=Number(digits);
+  return Number.isSafeInteger(n)&&n>=0&&n<=1000000000?n:null;
+}
+function catchmentPopulation(rows){
+  const found=[];
+  (rows||[]).forEach(row=>{
+    if(!Array.isArray(row)) return;
+    row.forEach((cell,c)=>{
+      const label=String(cell==null?'':cell).toLowerCase().replace(/[^a-z0-9]/g,'');
+      if(!/^(?:2)?catchment(?:area)?population$/.test(label)) return;
+      /* The workbook places the value in the cell immediately to the right. Do not
+         skip blank cells: a later number could belong to a different field. */
+      const value=populationInteger(row[c+1]);
+      if(value!=null) found.push(value);
+    });
+  });
+  const unique=Array.from(new Set(found));
+  return unique.length===1?unique[0]:null;
+}
 /* The figures for a row are the run of numbers that follows its label. The sheet is
    laid out in blocks side by side, so the numbers for the next block sit further along
    the same row — the run stops at the first real gap, which is what keeps the blood
@@ -1523,6 +1552,7 @@ function matchSheet(rows){
   });
   const matched=Object.keys(values).length;
   return {values,blood,bloodDetail,detail:Object.keys(detail).map(k=>detail[k]),matched,unmatched,unclear,sourceWarnings,
+    catchment:catchmentPopulation(rows),
     skipped:Math.max(0,(rows||[]).length-rowsWithFigures-unmatched.length)};
 }
 function textToRows(text){
@@ -1632,7 +1662,7 @@ function workbookModal(){
         let loaded=0, ex=0;
         let left=0;
         ready.slice().sort((a,b)=>a.key<b.key?-1:1).forEach(f=>{
-          if(S.reportImportMonth(f.key,f.match.values,{meta:{source:'District workbook · sheet “'+f.name+'”',monthName:monthLabel(f.key).split(' ')[0]},blood:f.match.blood,sourceReview:f.match.sourceWarnings})) { loaded++; ex+=f.match.matched; }
+          if(S.reportImportMonth(f.key,f.match.values,{meta:{source:'District workbook · sheet “'+f.name+'”',monthName:monthLabel(f.key).split(' ')[0],catchment:f.match.catchment==null?undefined:f.match.catchment},blood:f.match.blood,sourceReview:f.match.sourceWarnings})) { loaded++; ex+=f.match.matched; }
           S.reportStashUnmatched(f.key,f.match.unmatched||[]);
           left+=(f.match.unmatched||[]).length;
         });
@@ -1669,7 +1699,7 @@ function importModal(){
         if(!r.matched) return UI.toast('Nothing matched — paste the sheet again',{type:'warn'});
         if(r.sourceWarnings&&r.sourceWarnings.length) return UI.toast('Nothing imported: the source totals need review.',{type:'warn',duration:9000});
         const src=(el.querySelector('#impSrc').value||'').trim();
-        if(!S.reportImportMonth(key,r.values,{meta:{source:src||('Loaded from the district workbook'),monthName:monthLabel(key).split(' ')[0],year:U.fyLabel?U.fyLabel():''},blood:r.blood,sourceReview:r.sourceWarnings}))
+        if(!S.reportImportMonth(key,r.values,{meta:{source:src||('Loaded from the district workbook'),monthName:monthLabel(key).split(' ')[0],year:U.fyLabel?U.fyLabel():'',catchment:r.catchment==null?undefined:r.catchment},blood:r.blood,sourceReview:r.sourceWarnings}))
           return UI.toast('Nothing imported: existing figures differ or this device cannot edit.',{type:'warn',duration:9000});
         S.reportStashUnmatched(key,r.unmatched||[]);
         monthKey=key; close(); UI.toast(r.matched+' examinations loaded on this device; online storage not yet verified.',{type:'warn'}); renderInner(rootEl);
@@ -1877,6 +1907,6 @@ window.addEventListener('ls:private-session',()=>{if(historyActive())startHistor
 M.month=()=>pickMonth();
 /* Test seams — the reader and the matcher are the one place a workbook can be
    misread, so they are reachable from the harness without going through the DOM. */
-M.__read={monthFromName,monthFromRows,matchSheet,parsePasted,figureText,districtSchema};
+M.__read={monthFromName,monthFromRows,matchSheet,parsePasted,figureText,districtSchema,catchmentPopulation};
 M.__window={reportDeadline,reportWindowState,monthAdd,WINDOW_TEXT};
 })();

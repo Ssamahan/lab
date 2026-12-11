@@ -15,7 +15,7 @@ const number=x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0&&x<=1_000_000
 const issueKinds=new Set(['unreadable-tab','empty-tab','unrecognized-tab','missing-schema','duplicate-tab','duplicate-month','mapping-failed','no-mapped-values']);
 const {ISSUE_MESSAGES}=require('./report-source-build.cjs');
 const topKeys=new Set(['schemaVersion','months','issues','tabs','fetchedAt','privacy','quality']);
-const monthMetaKeys=new Set(['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs']);
+const monthMetaKeys=new Set(['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs','catchment']);
 const privacyKeys=new Set(['status','patientIdentifierFindings','ambiguousLabelFindings','rawCellsIncluded','findings']);
 const qualityKeys=new Set(['status','months','partialMonths','issueCount','warningCount','unmappedCount','unclearCount']);
 const issueKeys=new Set(['tab','kind','message','monthKey','missing']);
@@ -53,6 +53,7 @@ function validMonth(key,m){
   if(meta.source!=='District monthly workbook'||meta.tab!=='month:'+key||!['ok','partial'].includes(meta.sourceStatus))return false;
   if(!number(meta.rowCount)||!number(meta.sourceWarningCount)||!number(meta.unmappedCount)||!number(meta.unclearCount))return false;
   if(meta.duplicateTabs!==undefined&&!number(meta.duplicateTabs))return false;
+  if(meta.catchment!==undefined&&!number(meta.catchment))return false;
   const needsReview=meta.sourceWarningCount>0||meta.unmappedCount>0||meta.unclearCount>0||(meta.duplicateTabs||0)>0;
   if(meta.sourceStatus!==(needsReview?'partial':'ok'))return false;
   if(!Array.isArray(m.sourceReview)||!m.sourceReview.every(validReview))return false;
@@ -115,7 +116,12 @@ function mergeSnapshots(previous,incoming){
         else if(prior!==value)addDistinct(original.sourceReview,[{kind:'source-conflict',group,id,field,originalValue:prior,incomingValue:value}]);
       }
     }
+    /* A missing population on a later workbook read is not evidence that a previously
+       recorded January baseline should be erased. A newly reported value is still
+       accepted; an absent one leaves the prior aggregate intact. */
+    const priorCatchment=original.meta.catchment;
     original.meta=copy(next.meta);
+    if(next.meta.catchment===undefined&&priorCatchment!==undefined) original.meta.catchment=priorCatchment;
   }
   /* Read-level metadata describes the incoming workbook and therefore replaces the
      previous values. It contains only enumerated codes, counts and safe coordinates. */

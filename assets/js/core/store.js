@@ -2400,8 +2400,9 @@ function safeSourceMonth(key,m){
   if(!Object.keys(m).every(k=>allowed.has(k))||!sourceMetricMap(m.values,false)||!sourceMetricMap(m.blood,true))return false;
   if(m.unmatched!==undefined&&(!Array.isArray(m.unmatched)||m.unmatched.length))return false;
   const meta=m.meta||{};
-  const metaKeys=new Set(['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs']);
+  const metaKeys=new Set(['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs','catchment']);
   if(typeof meta!=='object'||Array.isArray(meta)||Object.keys(meta).some(k=>!metaKeys.has(k)))return false;
+  if(meta.catchment!==undefined&&!sourceCount(meta.catchment))return false;
   if(meta.source!==undefined&&meta.source!=='District monthly workbook')return false;
   if(meta.tab!==undefined&&meta.tab!=='month:'+key)return false;
   if(meta.sourceStatus!==undefined&&!['ok','partial'].includes(meta.sourceStatus))return false;
