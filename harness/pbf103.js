@@ -93,7 +93,7 @@ const click=el=>el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('cl
   const cokoRow=[...doc.querySelectorAll('[data-pbf-row]')].find(r=>/Coko/.test(r.textContent));
   ok(!!cokoRow&&/100%/.test(cokoRow.textContent),'against the health centre it belongs to');
   ok(!/marks pending/.test(cokoRow.textContent),'without calling it pending');
-  ok(/scored on \d+ questions/.test(cokoRow.textContent),'and it says how many questions the score was marked on',cokoRow.textContent.slice(0,140));
+  ok(!/scored on \d+ questions/.test(cokoRow.textContent),'centre rows stay compact; detailed question counts are in the scorecard drawer',cokoRow.textContent.slice(0,140));
 
   /* the drawer used to throw before it could draw the scorecard */
   click(cokoRow.querySelector('[data-open]')); await tick(500);

@@ -110,18 +110,33 @@ function sectionHTML(sec){
     +'</div>';
 }
 function reviewCard(key){
-  const month=S.reportMonth(key), review=month.sourceReview||[];
+  const month=S.reportMonth(key), review=month.sourceReview||[], meta=month.meta||{};
   const pending=review.map((item,index)=>({item,index})).filter(x=>!x.item.reviewedAt);
-  if(!pending.length) return '';
-  return '<div role="status" style="border:1px solid #b42318;color:#b42318;padding:12px;margin:12px 0;border-radius:8px">'
-    +'<b>Needs your review · '+pending.length+' source '+(pending.length===1?'item':'items')+'</b>'
-    +'<p class="xs">The workbook figures below remain recorded. Compare them with the original; editing is disabled for protected source months until safe syncing is available.</p>'
+  const sourceView=month._sourceView==='workbook-copy', sourceGroups=month._sourceViewGroups||[];
+  const details=[];
+  if(sourceGroups.length){
+    const reason=month._sourceViewLocalState==='zero-only'
+      ?'the saved device month contains only zero figures'
+      :'the device has no recorded figures';
+    details.push('online workbook values are shown for '+sourceGroups.join(' and ')+' because '+reason);
+  }
+  if(month._deviceConflictCount>0)details.push(month._deviceConflictCount+' local field difference'+(month._deviceConflictCount===1?'':'s')+'; saved device values were left unchanged');
+  if(meta.unclearCount>0)details.push(meta.unclearCount+' row'+(meta.unclearCount===1?' has':'s have')+' fewer figures than the form expects');
+  if(meta.sourceWarningCount>0)details.push(meta.sourceWarningCount+' printed total mismatch'+(meta.sourceWarningCount===1?'':'es'));
+  if(meta.unmappedCount>0)details.push(meta.unmappedCount+' unmapped aggregate row'+(meta.unmappedCount===1?'':'s')+' (labels are not shown)');
+  if(meta.duplicateTabs>0)details.push(meta.duplicateTabs+' duplicate month tab'+(meta.duplicateTabs===1?'':'s'));
+  if(meta.sourceStatus==='partial'&&!details.length)details.push('the source month is marked partial');
+  if(!pending.length&&!details.length)return '';
+  return '<div role="status" data-report-source-view="'+(sourceView?'online':'')+'" style="border:1px solid #b42318;color:#b42318;padding:12px;margin:12px 0;border-radius:8px">'
+    +'<b>'+(sourceView?'Showing a read-only workbook copy':pending.length?'Needs your review · '+pending.length+' source '+(pending.length===1?'item':'items'):'Workbook figures need review')+'</b>'
+    +(details.length?'<p class="xs">'+U.esc(details.join('; '))+'.</p>':'')
+    +(sourceView?'<p class="xs">Your saved device month has not been overwritten or cleared. The workbook values shown are read-only; this source month cannot be edited from the report.</p>':'<p class="xs">The aggregate figures remain recorded. Compare them with the original workbook; source-month editing is not available here.</p>')
     +pending.map(({item:x,index})=>'<div style="padding:8px 0;border-top:1px solid #b42318">'
       +'<b>'+U.esc(x.label||(x.group==='blood'?'Blood group ':'')+(x.id||'Source item'))+'</b>'+(x.sourceRow?' · Excel row '+U.esc(x.sourceRow):'')+'<br>'
       +(x.kind==='device-conflict'?'Workbook '+U.esc(x.field)+': '+U.esc(x.sourceValue)+'; device value: '+U.esc(x.deviceValue)
         :x.kind==='source-conflict'?'Previous source '+U.esc(x.field)+': '+U.esc(x.originalValue)+'; New workbook: '+U.esc(x.incomingValue)
         :x.kind==='total-mismatch'?'Workbook: positive '+U.esc(x.pos)+', negative-column '+U.esc(x.neg)+', total '+U.esc(x.sourceTotal)+'; sum '+U.esc(x.calculated)
-        :'Negative-column value '+U.esc(x.neg)+'; confirm whether it is negative or total tests. Age columns: '+U.esc(x.under5)+' and '+U.esc(x.over5))
+        :'A source figure needs review.')
       +(x.formulas&&Object.keys(x.formulas).length?'<div class="xs">Workbook formulas: '+U.esc(Object.values(x.formulas).join(' · '))+'</div>':'')
       +(canEdit()?'<button class="btn xs" data-review-item="'+index+'">Mark reviewed</button>':'')+'</div>').join('')+'</div>';
 }
@@ -409,7 +424,7 @@ function head(sm){
    +'<div class="sub">The laboratory\u2019s HMIS return to Gakenke District — the form the district receives, the analysis behind it, and an export laid out like the paper sheet.</div></div>'
    +'<div class="actions">'
      +'<div class="rep-month"><label class="xs faint">Return for</label><select class="select mono" id="repMonth">'+opts+'</select></div>'
-     +(LS.privateNames&&LS.privateNames.connected()?'<button class="btn" data-private-reports>Load protected history</button>':'')
+     +workbookButton()
      +(S.reportSourceSheets&&S.reportSourceSheets().length?'<button class="btn" data-original-sheets>Original sheet values</button>':'')
      +'<a class="btn" data-report-source-link href="https://docs.google.com/spreadsheets/d/1KHAK1Wsd-xAuIgP3mNcd9100qaf0h15u/edit" target="_blank" rel="noopener noreferrer">Original Drive workbook</a>'
      +'<button class="btn" data-new-month>'+UI.ic('calendar-days',15)+'New month</button>'
@@ -426,21 +441,35 @@ function head(sm){
      +'<span class="xs faint">'+(S.reportMonths().length)+' month'+(S.reportMonths().length===1?'':'s')+' on file · '+(S.reportMonths().length?'since '+monthLabel(S.reportMonths().slice().sort()[0]):'no history yet')+'</span>'
    +'</div>'
    +'<div class="rep-strip">'+status
-     +(S.hasReportSourceMonth&&S.hasReportSourceMonth(sm.key)?'<span class="pill amber">Protected source · read-only · existing device figures take precedence</span>':'')
+     +(S.hasReportSourceMonth&&S.hasReportSourceMonth(sm.key)?'<span class="pill amber">'
+       +(S.hasProtectedReportMonth&&S.hasProtectedReportMonth(sm.key)?'Protected workbook source':'Shared workbook copy')
+       +' · read-only · saved device figures are unchanged</span>':'')
      +'<span class="pill slate mono" data-strip-tests>'+U.fmtNum(sm.totals.tests)+' tests</span>'
      +'<span class="pill slate mono" data-strip-positives>'+U.fmtNum(sm.totals.qualPositives)+' positives</span>'
      +'<span class="pill slate mono" data-strip-blood>'+sm.bloodTotals.used+' packs transfused</span>'
-     +'<span class="grow"></span><span class="xs faint">Section IX laboratory · section VIII blood supply · the same order every month</span></div>';
+     +'<span class="grow"></span><span class="xs faint">Section IX laboratory · section VIII blood supply · the same order every month</span></div>'
+    +fetchedLine();
 }
 function renderInner(root){
   const sm=summary();
   root.innerHTML=head(sm)
+    +(tab==='return'?windowStrip(sm):'')
     +(tab==='analysis'?analysisTab(sm):tab==='hiv'?hivTab():returnTab(sm));
+  root.querySelectorAll('[data-report-window] [data-month]').forEach(b=>b.onclick=()=>{ monthKey=b.dataset.month; renderInner(root); });
   const sel=root.querySelector('#repMonth');
   if(sel) sel.onchange=()=>{ monthKey=sel.value; renderInner(root); };
-  const priv=root.querySelector('[data-private-reports]'); if(priv) priv.onclick=async()=>{
-    priv.disabled=true; try{const n=await LS.privateNames.loadReportSource(); UI.toast(n+' source months loaded for review',{type:'ok'});renderInner(root);}
-    catch(e){priv.disabled=false;UI.toast(e.message||'Protected history could not load',{type:'warn',duration:10000});}
+  /* “Refresh data” reads the district workbook copy again (private session); when
+     there is no session the same place offers to open one — the copy never loads
+     without it, and the screen says so instead of showing an empty month. */
+  const refresh=root.querySelector('[data-report-refresh]'); if(refresh) refresh.onclick=()=>refreshProtectedHistory(true);
+  const signin=root.querySelector('[data-report-signin]'); if(signin) signin.onclick=async()=>{
+    signin.disabled=true;
+    try{
+      if(!LS.modules.samples) await (LS.shell.loadModule('samples'));
+      if(LS.modules.samples&&LS.modules.samples.privateNamesModal) LS.modules.samples.privateNamesModal();
+      else UI.toast('Open Samples → Private patient names to sign in',{type:'warn',duration:8000});
+    }catch(e){ UI.toast(e.message||'The private sign-in could not open',{type:'warn'}); }
+    finally{ if(historyActive()) renderInner(root); }
   };
   const raw=root.querySelector('[data-original-sheets]'); if(raw) raw.onclick=sourceSheetModal;
   const nm=root.querySelector('[data-new-month]'); if(nm) nm.onclick=newMonthModal;
@@ -1087,7 +1116,7 @@ function mapCard(key){
     +'<div class="xs faint" style="margin-top:2px">'
       +rows.slice(0,4).map(r=>U.esc(r.label)+' <span class="mono">'+r.nums.join('·')+'</span>').join(' &nbsp;·&nbsp; ')
       +(rows.length>4?' …':'')+'</div>'
-    +'<div class="xs faint" style="margin-top:4px">'+(S.hasReportSourceMonth&&S.hasReportSourceMonth(key)?'This source row is retained separately and is not counted. Editing protected history is not yet available.':'This row is retained separately and not counted until placed.')+'</div></div>'
+    +'<div class="xs faint" style="margin-top:4px">'+(S.hasReportSourceMonth&&S.hasReportSourceMonth(key)?'This workbook source is retained separately and is not counted. Editing source months is not available here.':'This row is retained separately and not counted until placed.')+'</div></div>'
     +(S.hasReportSourceMonth&&S.hasReportSourceMonth(key)?'':'<button class="btn sm" data-map-rows="'+U.esc(key)+'">'+UI.ic('check',13)+'Place them</button>')
   +'</div>';
 }
@@ -1136,12 +1165,22 @@ function mapModal(key){
 const MONTH_ABBR={jan:1,january:1,feb:2,february:2,mar:3,march:3,apr:4,april:4,may:5,jun:6,june:6,jul:7,july:7,
   aug:8,august:8,sep:9,sept:9,september:9,oct:10,october:10,nov:11,november:11,dec:12,december:12};
 /* A sheet is named the way the district names it — “Oct 26”, “September 2024”,
-   “Sep-25”, “2024-10”. The month it stands for is read off that name; when the name
-   says nothing, no month is assumed and the reader is asked. */
+   “Sep-25”, “2024-10”, “11/2026”, “2026/11”, “NOVEMBER_2026”. The month it stands
+   for is read off that name in any case, spacing or separator; when the name says
+   nothing, no month is assumed and the sheet's own “6. Month”/“5. Year” cells are
+   read instead (monthFromRows). */
 function monthFromName(name){
   const raw=String(name||'').trim();
   const iso=/^(\d{4})[-_ ](\d{1,2})$/.exec(raw);
   if(iso){ const m=+iso[2]; if(m>=1&&m<=12) return iso[1]+'-'+String(m).padStart(2,'0'); }
+  /* a month and a full year written as numbers: “11/2026” or “2026/11”, also with
+     “-”, “.” or “_”. A two-digit year is not accepted here — “11/26” is not a date
+     anyone should have to guess. */
+  const numeric=/^(\d{1,2})\s*[\/\-._]\s*(\d{4})$/.exec(raw)||/^(\d{4})\s*[\/\-._]\s*(\d{1,2})$/.exec(raw);
+  if(numeric){
+    const yearFirst=/^\d{4}/.test(raw), m=+(yearFirst?numeric[2]:numeric[1]), y=+(yearFirst?numeric[1]:numeric[2]);
+    if(m>=1&&m<=12) return y+'-'+String(m).padStart(2,'0');
+  }
   const t=raw.toLowerCase().replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
   const words=t.split(' ');
   let mon=0, yr=0;
@@ -1179,6 +1218,65 @@ function monthFromRows(rows){
   return y+'-'+String(mon).padStart(2,'0');
 }
 const normLabel=x=>String(x==null?'':x).toLowerCase().replace(/[^a-z0-9]+/g,'');
+/* What every monthly tab must carry before a single figure is read — the district
+   HMIS layout's four block headings on one row, the “6. Month”/“5. Year” cells that
+   say which month it is, and the “Exams / Positive / Negative” results heading. A tab
+   that lacks one of these is reported by name, with the missing item in the sheet's
+   own words, instead of being read wrongly or silently skipped. */
+const DISTRICT_BLOCKS={10:'I. Laboratory',22:'4. Urine',35:'6. Blood',46:'VIII. Blood Supply'};
+function districtSchema(rows){
+  const list=Array.isArray(rows)?rows:[];
+  const filled=list.some(r=>Array.isArray(r)&&r.some(c=>c!==null&&c!==undefined&&String(c).trim()!==''));
+  if(!filled) return {ok:false,empty:true,missing:[]};
+  const anywhere=label=>list.some(r=>Array.isArray(r)&&r.some(c=>normLabel(c)===normLabel(label)));
+  const missing=[];
+  const blockRow=list.some(r=>Array.isArray(r)&&Object.keys(DISTRICT_BLOCKS).every(c=>normLabel(r[c])===normLabel(DISTRICT_BLOCKS[c])));
+  if(!blockRow){
+    Object.values(DISTRICT_BLOCKS).forEach(l=>{ if(!anywhere(l)) missing.push(l); });
+    if(!missing.length) missing.push('the four block headings (I. Laboratory · 4. Urine · 6. Blood · VIII. Blood Supply) on one row');
+  }
+  const results=list.some(r=>Array.isArray(r)&&r.some(c=>normLabel(c)==='exams')&&r.some(c=>normLabel(c)==='positive')&&r.some(c=>normLabel(c)==='negative'));
+  if(!results) missing.push('the results heading “Exams · Positive · Negative”');
+  /* which month the sheet says it is — needed only when the tab's name does not say */
+  const identification=[];
+  if(!anywhere('6. Month')) identification.push('6. Month');
+  if(!anywhere('5. Year')) identification.push('5. Year');
+  return {ok:!missing.length,empty:false,missing,identification};
+}
+/* The reporting window. A month's return may arrive until the 5th of the month
+   after it (end of that day, Africa/Kigali — UTC+2, no daylight saving). Until then
+   a missing month is “awaiting”, not missing; after it, it is “not reported”. The
+   app can only call a month “not reported” when it has actually looked at the
+   district workbook copy — without a private session it says so instead. */
+const KIGALI_OFFSET_MS=2*60*60*1000, REPORT_DUE_DAY=5;
+function reportDeadline(key){
+  if(!/^\d{4}-\d{2}$/.test(String(key||''))) return null;
+  const y=+String(key).slice(0,4), m=+String(key).slice(5,7);
+  /* 23:59:59.999 on the 5th in Kigali is 21:59:59.999 UTC the same day */
+  return new Date(Date.UTC(y,m,REPORT_DUE_DAY,23-KIGALI_OFFSET_MS/3600000,59,59,999));
+}
+function monthAdd(key,delta){
+  const y=+String(key).slice(0,4), m=+String(key).slice(5,7)-1+delta;
+  const d=new Date(Date.UTC(y,m,1));
+  return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0');
+}
+function reportWindowState(key,now,opts){
+  const o=opts||{}, has=!!o.hasData;
+  if(has) return 'recorded';
+  const deadline=reportDeadline(key);
+  if(!deadline) return 'unknown';
+  const t=now==null?Date.now():(now instanceof Date?now.getTime():now);
+  if(t<=deadline.getTime()) return 'awaiting';
+  /* past the deadline: only a device that has the workbook copy may say “not reported” */
+  return o.sourceChecked?'not_reported':'unchecked';
+}
+const WINDOW_TEXT={
+  recorded:['Recorded','ok'],
+  awaiting:key=>{const next=monthAdd(key,1);return ['Awaiting report · due 5 '+(U.M3?U.M3[+next.slice(5,7)-1]:'')+' '+next.slice(0,4),'slate'];},
+  not_reported:['Not reported','warn'],
+  unchecked:['Sign in to check the district workbook','slate'],
+  unknown:['—','slate']
+};
 /* The district prints its sheet with the form's numbering inside the label —
    “6.4 Full Blood Count”, “5.1.a Fresh”, “1. Blood Smears Plasmodium”. The number is
    the most reliable thing on the row, so it is tried first, then the wording with the
@@ -1677,13 +1775,66 @@ M.render=async function(root,params){
 };
 /* The workbook is a protected snapshot, not a live connection to Excel. Refresh it
    only with an authorised private session; never copy it into the shared register. */
+function workbookButton(){
+  const P=LS.privateNames, allowed=!!(LS.auth.user&&LS.auth.user.id==='u1');
+  if(!allowed) return '';
+  if(P&&P.connected()) return '<button class="btn" data-private-reports data-report-refresh '+(historyLoading?'disabled':'')+' title="Read the district workbook copy again">'+UI.ic('refresh-cw',15)+(historyLoading?'Reading…':'Refresh data')+'</button>';
+  return '<button class="btn" data-report-signin title="The district workbook copy loads during a private session">'+UI.ic('lock',15)+'Load district workbook</button>';
+}
+/* Where the months on screen come from, and when the workbook copy was last read —
+   said plainly, in both states, so a month that is absent is never mistaken for a
+   month that was never reported. */
+function fetchedLine(){
+  const P=LS.privateNames, connected=!!(P&&P.connected()), allowed=!!(LS.auth.user&&LS.auth.user.id==='u1');
+  let text;
+  if(!allowed) text='Showing the months recorded on this device.';
+  else if(!connected) text='Showing the months recorded on this device. The district workbook copy — every tab of “Laboratory Monthly Reports” — loads after you sign in to the private project.';
+  else if(historyLoading) text='Reading the district workbook copy…';
+  else if(historyError) text='The district workbook copy could not be refreshed: '+historyError+' The months already loaded are unchanged.';
+  else{
+    const meta=P.reportMeta?P.reportMeta():null;
+    const copy=meta&&meta.fetchedAt?meta.fetchedAt:(meta&&meta.created_at?meta.created_at:null);
+    text='District workbook copy: '+(copy?'read from Drive '+U.relTime(copy):'time unknown')+(historyChecked?' · loaded on this device '+U.relTime(new Date(historyChecked).toISOString()):'')+'. A new tab appears here after the hourly refresh reads it.';
+  }
+  return '<p class="xs faint rep-fetched" data-report-fetched role="status">'+U.esc(text)+'</p>';
+}
+/* The reporting window, month by month, newest last: recorded (this device or the
+   workbook copy), awaiting until the 5th of the next month, not reported after it —
+   or, past the deadline without a workbook copy on this device, a request to sign in
+   rather than a claim that the month was never sent. */
+function kigaliMonth(now){
+  const d=new Date((now==null?Date.now():now)+KIGALI_OFFSET_MS);
+  return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0');
+}
+function windowStrip(sm){
+  const P=LS.privateNames, connected=!!(P&&P.connected());
+  const checked=connected&&!!historyChecked;
+  const known=S.reportMonths().slice().sort(), current=kigaliMonth();
+  const first=known.length?known[0]:current;
+  let start=monthAdd(current,-11); if(first<start) start=first;
+  if(sm.key<start) start=sm.key;
+  const chips=[], end=sm.key>current?sm.key:current;
+  for(let k=start;k<=end;k=monthAdd(k,1)){
+    const has=known.indexOf(k)>=0;
+    const state=reportWindowState(k,Date.now(),{hasData:has,sourceChecked:checked});
+    const entry=WINDOW_TEXT[state], pair=typeof entry==='function'?entry(k):entry;
+    const label=typeof pair[0]==='function'?pair[0](k):pair[0];
+    chips.push('<button type="button" class="rep-win-chip'+(k===sm.key?' on':'')+'" data-month="'+k+'" data-state="'+state+'" title="'+U.esc(label)+'">'
+      +'<span class="mono xs">'+U.esc(monthLabel(k))+'</span><span class="pill '+pair[1]+'">'+U.esc(label)+'</span></button>');
+  }
+  return '<div class="rep-win" data-report-window><div class="rep-win-head xs faint">Reporting window'+(connected?'':' — district workbook copy not loaded on this device')+'</div>'
+    +'<div class="rep-win-row">'+chips.join('')+'</div></div>';
+}
 function historyStatus(){
   const connected=!!(LS.privateNames&&LS.privateNames.connected());
   let text;
   if(!connected) text='Showing months available on this device. Protected workbook history requires a private session.';
   else if(historyLoading) text='Checking protected workbook snapshot…';
   else if(historyError) text='Protected snapshot could not be refreshed: '+historyError+' Existing available months are unchanged.';
-  else if(historyChecked) text='Protected workbook snapshot checked '+U.relTime(historyChecked)+'. Changes to the original workbook appear only after the protected snapshot is updated.';
+  else if(historyChecked){
+    const meta=LS.privateNames.reportMeta?LS.privateNames.reportMeta():null;
+    text='Protected workbook snapshot checked '+U.relTime(historyChecked)+(meta&&meta.fetchedAt?'; the copy was read from Drive '+U.relTime(meta.fetchedAt):'')+'. Changes to the original workbook appear here after the hourly refresh reads them.';
+  }
   else text='Protected workbook snapshot has not been checked in this session.';
   return '<div class="hint" data-history-status role="status">'+U.esc(text)+(connected?' <button class="btn xs" data-history-refresh '+(historyLoading?'disabled':'')+'>Check protected snapshot</button>':'')+'</div>';
 }
@@ -1726,5 +1877,6 @@ window.addEventListener('ls:private-session',()=>{if(historyActive())startHistor
 M.month=()=>pickMonth();
 /* Test seams — the reader and the matcher are the one place a workbook can be
    misread, so they are reachable from the harness without going through the DOM. */
-M.__read={monthFromName,monthFromRows,matchSheet,parsePasted,figureText};
+M.__read={monthFromName,monthFromRows,matchSheet,parsePasted,figureText,districtSchema};
+M.__window={reportDeadline,reportWindowState,monthAdd,WINDOW_TEXT};
 })();

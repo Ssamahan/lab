@@ -10,6 +10,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
   const dates=['2026-12-21','2026-12-22','2026-12-23','2026-12-25','2026-12-26'];
   const rows=people.map((person,i)=>({id:person.id,name:person.name,codes:['D','D',i===5?'':'D','D','D']}));
   db.workingPlans['2026-12']={primary:{dates,staff:rows,meta:{}},versions:[]};
+  /* Refresh if December is already selected; the plan was inserted after boot. */
+  doc.querySelector('[data-nav="0"]').click();await wait(15);
   let guard=0;while(!doc.querySelector('[data-nav="0"]').textContent.includes('Dec')&&guard++<15){doc.querySelector('[data-nav="1"]').click();await wait(15);}
   let card=doc.querySelector('[data-second-call]'),buttons=card.querySelectorAll('[data-second-call-review]');assert.equal(buttons.length,4);assert.equal(buttons[0].dataset.date,'2026-12-21');assert.equal(buttons[1].dataset.date,'2026-12-22');assert.notEqual(buttons[0].dataset.secondCallReview,buttons[1].dataset.secondCallReview);
   const before=JSON.stringify(db.workingPlans['2026-12']);UI.confirm=async()=>false;buttons[0].click();await wait(20);assert.equal(JSON.stringify(db.workingPlans['2026-12']),before);

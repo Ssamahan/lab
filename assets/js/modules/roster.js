@@ -395,7 +395,8 @@ function gridView(){
       +'</div>';
   };
   return '<details class="roster-legend"><summary>Shift key</summary>'+legend()+'</details>'
-   +'<div class="card table-card plan-fit"><div class="dt-scroll"><table class="cal">'+head+'<tbody>'+body+'</tbody>'+footer+'</table></div>'
+   +'<div class="card table-card plan-fit"><div class="plan-scroll-hint" role="note"><span>Month grid</span><span>Swipe sideways · names stay pinned</span></div>'
+   +'<div class="dt-scroll" role="region" tabindex="0" aria-label="Working plan month grid. Swipe horizontally to see all dates; staff names remain pinned."><table class="cal">'+head+'<tbody>'+body+'</tbody>'+footer+'</table></div>'
    +'<div class="card-foot"><span>'+(p.meta&&p.meta.official?'Official published plan — edits are audited':p.meta&&p.meta.transcribed?'Transcribed record of the paper plan — not published':p.meta&&p.meta.generated?'Draft generated from staff patterns':'Edited plan')+' · '+p.dates.length+' days'
      +(p.meta&&p.meta.carriedFrom?' · takes over from '+U.fmtDateShort(p.meta.carriedFrom)+' (previous month)':'')
      +' · '+(p.meta&&p.meta.label?U.esc(p.meta.label):'')+'</span><span class="pill '+(under.length?'amber':'teal')+'">'+(under.length?under.length+' days under-covered (day duty)':'Day coverage complete')+'</span></div></div>'

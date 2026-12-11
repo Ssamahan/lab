@@ -467,10 +467,12 @@ function kpis(){
    +'<div class="c3">'+UI.stat({label:'Leading centre',value:s.top?total(s.top):0,unit:'%',icon:'award',formatted:'0',note:s.top?s.top.name:'No scorecard yet',spark:spark(s.rows.filter(r=>total(r)!=null).map(total))})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Below the green band',value:s.below,icon:'alert-triangle',formatted:'0',note:s.below?'Support plan required':(s.scored?'Every scored centre is green':'Nothing scored yet'),spark:spark([s.below])})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Marks pending',value:s.pending,icon:'clipboard-list',formatted:'0',note:s.pending?'Visits recorded without a full scorecard':'Every visit has a full scorecard',spark:spark([s.pending])})+'</div></div>'
-   +'<div class="card pad" style="margin-bottom:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">'
-     +'<span class="pill '+(s.scored?'teal':'slate')+'">'+UI.ic('calculator',12)+'Index auto-calculated</span>'
-     +'<span class="small grow">The index is <b>marks earned ÷ marks available × 100</b> — the nine questions carry 25 marks between them, so 25/25 is 100 %. Each domain reports its own percentage of its own marks; the weights only describe how the report is composed and add to 100 %. A centre gets an index once <b>every</b> question is marked.</span>'
-     +'<span class="xs faint">'+questions().length+' questions · '+liveDomains().length+' domains in use</span></div>';
+   +'<div class="pbf-method-note" role="note">'
+     +'<span class="pill '+(s.scored?'teal':'slate')+'">'+UI.ic('calculator',12)+'Index method</span>'
+     +'<b>Marks earned ÷ marks available × 100</b>'
+     +'<span class="xs faint">'+questions().length+' questions · '+liveDomains().length+' domains in use</span>'
+     +'<details><summary>How it is scored</summary><p>The current sheet has '+questions().length+' questions worth '+fmtMarks(totalMarks())+' marks. Each domain reports its own percentage of its own marks; report-composition weights are separate and total 100%. A centre receives an index only after every question on that visit’s sheet is marked.</p></details>'
+     +'</div>';
 }
 /* Visits whose scorecard is not finished. They are the reason a centre is absent
    from the index, so the count is a button that opens them, one Evaluate each. */
@@ -569,21 +571,34 @@ function rowData(){
     return tb-ta;
   });
 }
+function centreRowHTML(r){
+  const t=total(r), d=delta(r);
+  return '<tr data-pbf-row="'+r.id+'" style="cursor:pointer">'
+    +'<td><div class="primary-cell"><b>'+U.esc(r.name)+'</b><small>'+U.esc(statusLine(r))+'</small></div></td>'
+    +liveDomains().map(domain=>{ const v=r.scores?r.scores[domain.key]:null; const m=r.dm?r.dm[domain.key]:null;
+      return '<td class="num" title="'+U.esc(domain.label)+(m?' · '+fmtMarks(m.got)+' of '+fmtMarks(m.max)+' marks':'')+'"><span class="idx-chip '+bandOf(v)+'">'+(v==null?'—':v)+'</span></td>'; }).join('')
+    +'<td>'+(t!=null?'<span class="pill '+tone(t)+'">'+t+'%</span>'
+      :r.state&&r.state.key==='pending'?'<span class="pill amber">marks pending</span>'
+      :'<span class="pill blue">not yet visited</span>')+'</td>'
+    +'<td class="num xs faint">'+(r.prior==null?'—':r.prior)+'</td>'
+    +'<td class="mono xs" style="color:var(--'+(d==null?'text-faint':d>0?'pos':d<0?'crit':'text-faint')+')">'+(d==null?'—':(d>0?'+':'')+d)+'</td>'
+    +'<td><button class="icon-btn" style="width:26px;height:26px" data-open="'+r.id+'">'+UI.ic('chevron-right',14)+'</button></td></tr>';
+}
 function rowsHTML(){
-  const rows=rowData();
-  const w=domainWeights();
-  if(!rows.length) return '<tr><td colspan="'+(liveDomains().length+5)+'"><div style="padding:26px 8px">'+UI.empty({art:'search',title:'No health centre matches',body:'Try a shorter search term.'})+'</div></td></tr>';
-  return rows.map(r=>{ const t=total(r), d=delta(r);
-    return '<tr data-pbf-row="'+r.id+'" style="cursor:pointer">'
-      +'<td><div class="primary-cell"><b>'+U.esc(r.name)+'</b><small>'+U.esc(statusLine(r))+'</small></div></td>'
-      +liveDomains().map(d=>{ const v=r.scores?r.scores[d.key]:null; const m=r.dm?r.dm[d.key]:null;
-        return '<td class="num" title="'+U.esc(d.label)+(m?' · '+fmtMarks(m.got)+' of '+fmtMarks(m.max)+' marks':'')+'"><span class="idx-chip '+bandOf(v)+'">'+(v==null?'—':v)+'</span></td>'; }).join('')
-      +'<td>'+(t!=null?'<span class="pill '+tone(t)+'">'+t+'%</span>'
-        :r.state&&r.state.key==='pending'?'<span class="pill amber">marks pending</span>'
-        :'<span class="pill blue">not yet visited</span>')+'</td>'
-      +'<td class="num xs faint">'+(r.prior==null?'—':r.prior)+'</td>'
-      +'<td class="mono xs" style="color:var(--'+(d==null?'text-faint':d>0?'pos':d<0?'crit':'text-faint')+')">'+(d==null?'—':(d>0?'+':'')+d)+'</td>'
-      +'<td><button class="icon-btn" style="width:26px;height:26px" data-open="'+r.id+'">'+UI.ic('chevron-right',14)+'</button></td></tr>'; }).join('');
+  const rows=rowData(), colspan=liveDomains().length+5;
+  if(!rows.length) return '<tr><td colspan="'+colspan+'"><div style="padding:26px 8px">'+UI.empty({art:'search',title:'No health centre matches',body:'Try a shorter search term.'})+'</div></td></tr>';
+  const unvisited=rows.filter(r=>!r.visits&&r.state&&r.state.key==='due');
+  const visible=rows.filter(r=>unvisited.indexOf(r)<0);
+  let html=visible.map(centreRowHTML).join('');
+  if(unvisited.length){
+    html+='<tr class="pbf-unvisited-summary"><td colspan="'+colspan+'"><details class="pbf-unvisited-list"'+(q?' open':'')+'>'
+      +'<summary><span><b>Not yet visited</b><small>'+unvisited.length+' centre'+(unvisited.length===1?'':'s')+' without a recorded supervision</small></span>'
+      +'<span class="pill blue">'+unvisited.length+'</span></summary>'
+      +'<div class="pbf-unvisited-items">'+unvisited.map(r=>'<button type="button" class="pbf-unvisited-row" data-pbf-row="'+r.id+'">'
+        +'<span><b>'+U.esc(r.name)+'</b><small>'+U.esc(r.state.detail||'No supervision recorded')+'</small></span>'
+        +'<span class="pill blue">Open centre</span></button>').join('')+'</div></details></td></tr>';
+  }
+  return html;
 }
 function table(){
   const w=domainWeights();
@@ -1433,17 +1448,17 @@ function paintTrend(root){
     const series=[{name:'District index',color:'var(--gold-bright)',values:t.district}]
       .concat(t.doms.map(d=>({name:d.name,color:d.color,values:d.values,area:false,dashed:true})))
       .filter(x=>x.values.some(v=>v!=null));
-    C.line(el,{series,labels:t.labels,height:250,min:trendFloor(t),max:100,yTicks:4,target:{value:S.PBF_MIN,label:S.PBF_MIN+'% floor'},id:'pbfTrend',tipFmt:v=>v+'%'});
+    C.line(el,{series,labels:t.labels,height:250,min:trendFloor(t),max:100,yTicks:4,target:{value:S.PBF_MIN,label:S.PBF_MIN+'% floor'},id:'pbfTrend',tipFmt:v=>v+'%',smooth:false});
   } else {
     const shown=t.centres.filter(c=>c.values.some(v=>v!=null)).slice(0,8);
     if(!shown.length){ el.innerHTML='<div class="chart-empty">No health centre has a complete scorecard in these quarters yet.</div>'; return; }
-    C.line(el,{series:shown.map(c=>({name:c.name,color:c.color,values:c.values,area:false})),labels:t.labels,height:250,min:trendFloor(t),max:100,yTicks:4,id:'pbfTrend',tipFmt:v=>v+'%'});
+    C.line(el,{series:shown.map(c=>({name:c.name,color:c.color,values:c.values,area:false})),labels:t.labels,height:250,min:trendFloor(t),max:100,yTicks:4,id:'pbfTrend',tipFmt:v=>v+'%',smooth:false});
   }
 }
 function trendSide(){
   const t=trendModel();
   if(!t.keys.length) return '';
-  const gain=(t.first!=null&&t.last!=null)?t.last-t.first:null;
+  const gain=t.keys.length>1&&t.first!=null&&t.last!=null?t.last-t.first:null;
   const rows=t.keys.map((k,i)=>{
     const v=t.district[i], prev=i?t.district[i-1]:null, d=(v!=null&&prev!=null)?v-prev:null;
     return '<div class="list-row" style="padding:5px 0"><div class="lr-main"><div class="lr-title" style="font-size:11px">'+U.esc(t.labels[i])+'</div>'
@@ -1464,14 +1479,17 @@ function trendSide(){
 }
 function trendCard(){
   const t=trendModel();
-  return UI.card({title:'Progress by quarter',sub:'Every quarter you record adds a point — the index should climb',icon:'trending-up',
+  const baseline=t.keys.length===1
+    ?'<div class="pbf-trend-baseline" role="note"><b>Baseline only</b><span>One quarter has a complete scorecard. A second recorded quarter is needed to show movement.</span></div>'
+    :'';
+  return UI.card({title:'Progress by quarter',sub:'Completed scorecards by recorded quarter · performance may rise or fall',icon:'trending-up',
     tools:'<div class="seg">'+[['district','District & domains'],['centres','Health centres']].map(([k,l])=>'<button class="'+(trendTab===k?'on':'')+'" data-trend="'+k+'">'+l+'</button>').join('')+'</div>',
-    body:'<div class="trend-grid"><div class="trend-chart">'+trendChart()
+    body:'<div class="trend-grid"><div class="trend-chart">'+trendChart()+baseline
       +'<div class="legend" style="margin-top:6px">'+(trendTab==='district'
         ?'<span class="lg"><span class="sw" style="background:var(--gold-bright)"></span>District index</span>'+t.doms.map(d=>'<span class="lg"><span class="sw" style="background:'+d.color+'"></span>'+U.esc(d.name.split(' ')[0])+'</span>').join('')
         :t.centres.filter(c=>c.values.some(v=>v!=null)).slice(0,8).map(c=>'<span class="lg"><span class="sw" style="background:'+c.color+'"></span>'+U.esc(c.name)+'</span>').join(''))
       +'</div></div><div class="trend-side">'+trendSide()+'</div></div>',
-    foot:'<span>'+(t.keys.length?t.keys.length+' quarter'+(t.keys.length===1?'':'s')+' recorded':'nothing recorded yet')+' · the line only moves when a full scorecard is entered · <b>0 % means every question scored zero</b>, not that a centre was skipped — a missing quarter is left as a gap</span><span class="mono">'+questions().length+' questions · '+fmtMarks(totalMarks())+' marks</span>'});
+    foot:'<span>'+(t.keys.length?t.keys.length+' quarter'+(t.keys.length===1?'':'s')+' recorded':'nothing recorded yet')+' · a point is added only when a full scorecard is entered · <b>0 % means every question scored zero</b>, not that a centre was skipped — a missing quarter is left as a gap</span><span class="mono">'+questions().length+' questions · '+fmtMarks(totalMarks())+' marks</span>'});
 }
 function visitLog(){
   const visits=(S.db().pbfVisits||[]).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)));

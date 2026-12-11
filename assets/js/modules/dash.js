@@ -6,7 +6,7 @@
 const U=window.LSU, UI=LS.ui, C=LS.charts, S=LS.store;
 const M={}; LS.modules.dash=M;
 let timers=[];
-function clearTimers(){ timers.forEach(t=>{ if(t&&typeof t.clear==='function') t.clear(); else { clearInterval(t); clearTimeout(t); } }); timers=[]; if(navObserver){ navObserver.disconnect(); navObserver=null; } }
+function clearTimers(){ timers.forEach(t=>{ if(t&&typeof t.clear==='function') t.clear(); else { clearInterval(t); clearTimeout(t); } }); timers=[]; }
 
 function trend(values){
   /* A percentage over an empty denominator is a lie the register did not tell:
@@ -631,15 +631,6 @@ M.render=function(root,params){
   layoutDash(root);
   watchDashLayout(root);
   wireLive(root);
-  stickQuickBar(root);
 };
-/* The quick-action row sits above the phone tab bar and steps aside with it. */
-function stickQuickBar(root){
-  const bar=root.querySelector('.cc-quick'); const nav=document.getElementById('bottomNav'); if(!bar) return;
-  const place=()=>{ bar.classList.toggle('cc-quick-raised',!!(nav&&!nav.classList.contains('is-hidden')&&getComputedStyle(nav).display!=='none')); };
-  place();
-  if(nav&&window.MutationObserver){ navObserver=new MutationObserver(place); navObserver.observe(nav,{attributes:true,attributeFilter:['class']}); }
-}
-let navObserver=null;
 M._clear=clearTimers;
 })();

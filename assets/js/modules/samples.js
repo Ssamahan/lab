@@ -140,6 +140,7 @@ function privateNamesModal(){
       el.querySelectorAll('[data-pn-remote]').forEach(b=>b.onclick=()=>run(b,()=>P.resolve(b.dataset.pnRemote,'remote')));
     }});
 }
+M.privateNamesModal=privateNamesModal;   /* the Reports screen opens the same sign-in */
 /* Historical NRL reports are deliberately separate from the public sample register. */
 function privateResultsModal(){
   const P=LS.privateNames;

@@ -162,7 +162,11 @@ function activeNav(id){
     b.classList.toggle('active',on);
     if(on) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
   });
-  U.$$('.bnav-item').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));
+  U.$$('.bnav-item').forEach(b=>{
+    const on=b.dataset.tab===id;
+    b.classList.toggle('active',on);
+    if(on) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
+  });
 }
 
 /* ——— Chrome ————————————————————————————— */
@@ -171,16 +175,15 @@ SH.build=function(){
   if(navEl) navEl.innerHTML=navHTML();
   const bn=document.getElementById('bottomNav');
   if(bn){
-    /* On a phone the bar is icons alone: a symbol is read faster than a word, and
-       the word never fits under a thumb anyway. Each button keeps its name in the
-       title and the aria-label, so a screen reader still says what it is. The last
-       one is an upward arrow — it lifts the full module list up over the page. */
+    /* Keep the primary destinations legible at a glance. The icon is a quick visual
+       cue; the short visible label means nobody has to guess what an unfamiliar
+       symbol opens. The last button lifts the full module list over the page. */
     /* The five working groups, each opening its home screen; a group whose screens a role
        may not open is left out here, exactly as it is in the rail and the More sheet. */
     const items=[['dash','Operations','layout-dashboard'],['roster','Scheduling','calendar-days'],['quality','Quality','shield-check'],['training','People','users'],['pbf','PBF','target']]
       .filter(([k])=>ROUTES[k]&&(!ROUTES[k].permission||LS.auth.can(ROUTES[k].permission)));
-    bn.innerHTML=items.map(([k,tt,ic])=>'<button class="bnav-item" data-tab="'+k+'" title="'+tt+'" aria-label="'+tt+'">'+U.ic(ic,20)+'<span class="lbl">'+tt+'</span></button>').join('')
-      +'<button class="bnav-item" data-more="1" title="All modules" aria-label="All modules">'+U.ic('chevron-up',20)+'</button>';
+    bn.innerHTML=items.map(([k,tt,ic])=>'<button class="bnav-item" data-tab="'+k+'" title="'+tt+'" aria-label="'+tt+'">'+U.ic(ic,20)+'<span class="lbl" aria-hidden="true">'+tt+'</span></button>').join('')
+      +'<button class="bnav-item" data-more="1" title="All modules" aria-label="All modules">'+U.ic('chevron-up',20)+'<span class="lbl" aria-hidden="true">More</span></button>';
   }
   LS.auth.renderUserChip();
   paintVisitorBar();
@@ -434,6 +437,11 @@ SH.route=async function(opts){
   document.title=r.title+' · Lab Systems — Ruli District Hospital';
   const page=document.getElementById('page');
   if(!page) return;
+  page.dataset.route=id;
+  /* The shared-shell queue chip is redundant on the Command Center, which has its
+     own detailed sync status and retry action. Refresh it after the route is known so
+     it returns immediately when the user leaves the dashboard. */
+  try{ paintSyncChip(); }catch(e){}
   // permission gate
   if(r.permission && !LS.auth.can(r.permission)){
     const visitor=!!(LS.auth.isVisitor&&LS.auth.isVisitor());
@@ -449,7 +457,6 @@ SH.route=async function(opts){
   // A navigation always closes any open drawer or modal. Leaving a layer open
   // used to keep the body scroll-locked, which is what made scrolling feel broken.
   try{ UI.closeAll(); }catch(e){}
-  page.dataset.route=id;
   page.innerHTML='<div class="page">'+UI.skel(3,'kpi')+'<div style="height:16px"></div>'+UI.skel(1,'table')+'</div>';
   const guard=beginGuard(id,page);
   if(document.body.classList.contains('rail-open')) document.body.classList.remove('rail-open');
@@ -851,6 +858,11 @@ SH.logout=async function(){
 function paintSyncChip(){
   const chip=document.getElementById('syncChip');
   if(!chip) return;
+  const page=document.getElementById('page');
+  if(page&&page.dataset.route==='dash'){
+    chip.hidden=true; chip.classList.remove('on');
+    return;
+  }
   const SY=window.LS&&LS.sync;
   if(!SY||!SY.configured||!SY.configured()){ chip.hidden=true; chip.classList.remove('on'); return; }
   if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()){ chip.hidden=true; chip.classList.remove('on'); return; }

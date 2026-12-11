@@ -39,7 +39,11 @@ const {boot,ok,done}=require('./env');
  ok(m.unmatched.some(x=>x.label==='Pregnancy Test'&&x.nums[0]===14&&x.nums[1]===25),'additional pregnancy row is retained separately, not silently added');
  ok(m.sourceWarnings.some(x=>x.label==='Synthetic mismatch'&&x.sourceTotal===9&&x.calculated===5),'a conflicting printed total is flagged');
  ok(!m.sourceWarnings.some(x=>x.kind==='malaria-negative-meaning')&&m.values.m1.a0===51&&m.values.m1.a1===37,'age groups and results are parallel without a malaria review warning');
- const S=w.LS.store, prev=JSON.stringify(S.reportMonth('2026-10'));
+ const S=w.LS.store;
+ /* v6.9.213 — the app no longer transcribes October 2026 into the register; the
+    suite records the month it needs itself, with the figures it conflicts against */
+ if(!S.db().reporting.months['2026-10']) S.db().reporting.months['2026-10']={month:'2026-10',meta:{},values:{x64:{pos:0,neg:0,total:1364},x61:{pos:0,neg:0}},blood:{},notes:'',lines:null};
+ const prev=JSON.stringify(S.reportMonth('2026-10'));
  ok(JSON.stringify(S.reportMonth('2026-10'))===prev,'review does not alter stored month');
  const original=JSON.stringify(S.reportMonth('2026-10'));
  const conflicts=S.reportImportConflicts('2026-10',{x64:{total:99999}},{});

@@ -3,7 +3,7 @@ const wait=()=>new Promise(r=>setTimeout(r,120));
 (async()=>{
  const {w,go}=await boot('#/reports');const S=w.LS.store,P=w.LS.privateNames,d=w.document;w.LS.sync.stopLive();
  let loads=0;P.connected=()=>true;
- P.loadReportSource=async()=>{loads++;S.setReportSource({'2023-06':{month:'2023-06',meta:{source:'Test snapshot'},values:{x64:{total:23}},blood:{},sourceReview:[]}},{});return 1;};
+ P.loadReportSource=async()=>{loads++;S.setReportSource({'2023-06':{month:'2023-06',meta:{source:'District monthly workbook',tab:'month:2023-06',sourceStatus:'ok',rowCount:1,sourceWarningCount:0,unmappedCount:0,unclearCount:0},values:{x64:{total:23}},blood:{},sourceReview:[]}},{});return 1;};
  await go('#/reports');
  await wait();
  ok(loads===1&&!!d.querySelector('#repMonth option[value="2023-06"]'),'protected months load on the return page without visiting analysis');

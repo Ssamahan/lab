@@ -1531,7 +1531,7 @@ SY.vaultPull=async function(){
 /* Insert months only. An existing key is reported as a failure; it is never replaced. */
 SY.vaultPushAll=async function(){
   if(S.hasReportSource&&S.hasReportSource()) return {ok:false, reason:'Private source months cannot be copied to the shared vault.'};
-  const months=S.reportMonths();
+  const months=S.reportLocalMonths?S.reportLocalMonths():S.reportMonths();
   if(!months.length) return {ok:false, reason:'No months on file yet'};
   let done=0, failed=0;
   for(const ym of months){
@@ -1545,11 +1545,21 @@ SY.vaultPushAll=async function(){
 /* Add months this device does not have. Different existing documents require review. */
 SY.vaultMerge=async function(){
   const rows=await SY.vaultPull();
+  /* Keep shape-checked workbook-tagged rows available as a read-only in-memory
+     preview. A differing local month stays intact; the view can then show the online
+     copy without silently replacing anything on the device. */
+  const workbook={};
+  rows.forEach(row=>{
+    if(row&&typeof row.ym==='string'&&row.data&&row.data.month===row.ym&&row.data.meta&&row.data.meta.source==='District monthly workbook')
+      workbook[row.ym]=row.data;
+  });
+  if(S.setReportVaultSource) S.setReportVaultSource(workbook);
+  const localMonths=S.reportLocalMonths?S.reportLocalMonths():S.reportMonths();
   const have=S.reportMonths();
   const add=[], newer=[];
   rows.forEach(row=>{
     if(!row||!row.ym||!row.data) return;
-    const local=S.reportMonth(row.ym);
+    const local=localMonths.indexOf(row.ym)>=0&&S.reportLocalMonth?S.reportLocalMonth(row.ym):S.reportMonth(row.ym);
     const same=JSON.stringify(local)===JSON.stringify(row.data);
     if(have.indexOf(row.ym)<0) add.push(row.ym);
     /* Never overwrite a different month merely because of a timestamp. */

@@ -412,7 +412,7 @@ function wireBody(){
     const years=Object.keys(g).sort();
     if(!years.length){ el.innerHTML='<div class="chart-empty">No training sessions recorded yet</div>'; return; }
     C.line(el,{id,height:210,series:[{name:'Sessions',color:'var(--gold)',values:years.map(k=>g[k].length)}],labels:years,
-      yFmt:v=>Math.round(v),padLeft:30,tipFmt:v=>v+' session'+(v===1?'':'s'),drawMs:900});
+      yFmt:v=>Math.round(v),padLeft:30,tipFmt:v=>v+' session'+(v===1?'':'s'),drawMs:900,smooth:false});
   };
   if(tab==='fifo') drawYears(r.querySelector('#trYears'),'trYrMain');
   if(tab==='history') drawYears(r.querySelector('#trYears'),'trYrHist');
