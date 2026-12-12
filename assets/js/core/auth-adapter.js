@@ -10,6 +10,14 @@ const provider=requestedProvider==='local'||requestedProvider==='supabase-bff'?r
 const localSignIn=auth.login.bind(auth);
 const SESSION_KEY='labSystems.session.v2';
 let serverSession=false;
+let restoreNotice=null;
+function hasSavedServerMarker(){
+  try{
+    const raw=localStorage.getItem(SESSION_KEY)||sessionStorage.getItem(SESSION_KEY);
+    const saved=raw?JSON.parse(raw):null;
+    return !!(saved&&saved.method==='supabase-bff'&&Number(saved.expires)>Date.now());
+  }catch(_){return false;}
+}
 
 function announce(result){
   try{document.dispatchEvent(new CustomEvent('lab:auth-result',{detail:{ok:!!(result&&result.ok)}}));}catch(_){}
@@ -89,6 +97,7 @@ function expireServerSession(){
 const adapter={
   provider,
   async signIn(username,password,options){
+    restoreNotice=null;
     if(provider==='local')return announce(presentable(await localSignIn({...(options||{}),username,password})));
     if(provider!=='supabase-bff')return announce({ok:false,reason:'This build requests an unsupported sign-in provider. Local sign-in is disabled.'});
     try{
@@ -102,6 +111,7 @@ const adapter={
           LS.store.save();
         }
       }catch(_){}
+      restoreNotice=null;
       return announce({ok:true,user:auth.user});
     }catch(error){
       clearInMemoryUser();
@@ -111,22 +121,42 @@ const adapter={
   async restore(){
     if(provider==='local')return {ok:true,user:auth.user||null,local:true};
     if(provider!=='supabase-bff'){clearInMemoryUser();return {ok:false,code:'provider_unavailable'};}
+    const hadMarker=hasSavedServerMarker();
     if(!window.LSBff){
       const offline=typeof navigator!=='undefined'&&navigator.onLine===false;
-      clearInMemoryUser();
-      return {ok:false,code:offline?'network':'service_unavailable',offline};
+      restoreNotice=hadMarker?{message:'The saved session could not be checked. It has not been cleared. Support code: SESSION-CLIENT.',retryable:true}:null;
+      return {ok:false,code:offline?'network':'service_unavailable',offline,retryable:true};
     }
     const result=await window.LSBff.restore();
-    if(result&&result.ok&&applyServerSession(result))return {ok:true,user:auth.user,server:true};
-    if((result&&result.code==='network')||typeof navigator!=='undefined'&&navigator.onLine===false){
-      // No local cached role is authoritative in BFF mode. Keep the register and queue,
-      // but clear the unverified identity so no stale local Admin session grants UI access.
-      clearInMemoryUser();
-      return {ok:false,offline:true,localUser:null};
+    if(result&&result.ok&&applyServerSession(result)){
+      restoreNotice=null;
+      return {ok:true,user:auth.user,server:true};
     }
-    clearInMemoryUser();
-    return {ok:false,code:result&&result.code||'signed_out'};
+    const explicitSignOut=!!(result&&result.signedOut&&Number(result.status)===401&&
+      (result.code==='signed_out'||result.code==='access_revoked'));
+    if(explicitSignOut){
+      clearInMemoryUser();
+      restoreNotice=hadMarker?{
+        message:result.code==='access_revoked'
+          ?'The server revoked this session. Sign in again. Support code: SESSION-REVOKED.'
+          :'Session cookie was not accepted. Sign in again. Support code: SESSION-401.',
+        retryable:false
+      }:null;
+      return {ok:false,code:result.code,signedOut:true};
+    }
+    if(serverSession&&auth.user)
+      return {ok:true,user:auth.user,server:true,temporarilyUnverified:true,reason:result&&result.reason};
+    if(!hadMarker&&!serverSession&&auth.user&&!String(auth.user.id||'').startsWith('server-'))
+      clearInMemoryUser();
+    const offline=!!(result&&result.code==='network')||typeof navigator!=='undefined'&&navigator.onLine===false;
+    const code=result&&result.status?`SESSION-${result.status}`:'SESSION-NETWORK';
+    restoreNotice=hadMarker?{
+      message:`The session could not be verified and was not cleared. Retry when the service is reachable. Support code: ${code}.`,
+      retryable:true
+    }:null;
+    return {ok:false,code:result&&result.code||'session_unavailable',offline,retryable:true,reason:restoreNotice&&restoreNotice.message};
   },
+  getRestoreNotice(){return restoreNotice?Object.assign({},restoreNotice):null;},
   hasServerSession(){return provider==='supabase-bff'&&serverSession;},
   clearServerSession(){serverSession=false;},
   expireServerSession,

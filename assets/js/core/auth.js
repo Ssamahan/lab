@@ -499,8 +499,11 @@ A.mount=function(onSuccess){
   if(otpBack) otpBack.onclick=()=>{ setMode('pass'); say(''); };
   if(retry) retry.onclick=()=>{ if(form&&typeof form.requestSubmit==='function') form.requestSubmit(); else if(form) form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})); };
   /* Staged state held in memory for one sign-in only: never written anywhere. */
-  let pendingRotate=null, pendingEnroll=null;
+  let pendingRotate=null, pendingEnroll=null, submitting=false;
   const submit=async()=>{
+    if(submitting)return;
+    submitting=true;
+    let keepLocked=false;
     say('');
     const remember=screen.querySelector('#authRemember')&&screen.querySelector('#authRemember').checked;
     try{
@@ -510,13 +513,13 @@ A.mount=function(onSuccess){
         if(np.value===pendingRotate.password){ say('The new password must be different from the one being retired.'); return; }
         const res=await A.completeRotation({username:pendingRotate.username, password:pendingRotate.password, newPassword:np.value, remember});
         if(!res.ok){ say(res.reason||'The password was not changed.'); return; }
-        pendingRotate=null; done(res); return;
+        pendingRotate=null; keepLocked=true; done(res); return;
       }
       if(mode==='otp' && pendingEnroll){
         const code=(screen.querySelector('#authCode')||{}).value;
         const res=await A.confirmEnrollment({username:pendingEnroll.username, password:pendingEnroll.password, code:code, secret:pendingEnroll.secret, remember});
         if(!res.ok){ say(res.reason||'The code was not accepted.'); return; }
-        pendingEnroll=null; done(res); return;
+        pendingEnroll=null; keepLocked=true; done(res); return;
       }
       const res=await A.login({username:usr.value, password:pwd.value, code:(screen.querySelector('#authCode')||{}).value, remember});
       if(res.needRotate){
@@ -535,13 +538,19 @@ A.mount=function(onSuccess){
         if(res.needCode){ setMode('otp'); const code=screen.querySelector('#authCode'); if(code) code.focus({preventScroll:true}); }
         say(res.reason||'Sign-in failed.',!!res.retryable); return;
       }
-      done(res);
+      keepLocked=true; done(res);
     }catch(e){ say(e&&e.message?e.message:'Sign-in failed.',!!(e&&e.retryable)); }
+    finally{
+      if(!keepLocked){
+        submitting=false;
+        try{document.dispatchEvent(new CustomEvent('lab:auth-result',{detail:{ok:false}}));}catch(_){}
+      }
+    }
   };
   const done=(res)=>{
     say('');
     screen.style.transition='opacity .3s ease'; screen.style.opacity='0';
-    setTimeout(()=>{ screen.hidden=true; screen.style.opacity='1'; onSuccess&&onSuccess(res.user); },300);
+    setTimeout(()=>{ screen.hidden=true; screen.style.opacity='1'; submitting=false; onSuccess&&onSuccess(res.user); },300);
   };
   form.addEventListener('submit',e=>{ e.preventDefault(); submit(); });
   const sso=U.$$('[data-sso]',screen);

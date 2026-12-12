@@ -47,13 +47,13 @@ function allowedOrigin(origin, requestOrigin) {
   if (!origin) return true;
   return origin === requestOrigin || FIXED_ORIGINS.has(origin);
 }
-function sessionCookie(header) {
-  for (const item of String(header || '').split(';')) {
-    const at = item.indexOf('=');
-    if (at < 0 || item.slice(0, at).trim() !== 'lab_session') continue;
-    return `lab_session=${item.slice(at + 1).trim()}`;
+function setCookieValues(headers) {
+  if (headers && typeof headers.getSetCookie === 'function') return headers.getSetCookie();
+  if (headers && typeof headers.getAll === 'function') {
+    try { return headers.getAll('set-cookie'); } catch (_) {}
   }
-  return '';
+  const value = headers && headers.get('set-cookie');
+  return value ? [value] : [];
 }
 
 export function createWorkerHandler(config) {
@@ -100,7 +100,7 @@ export function createWorkerHandler(config) {
     if (contentType) headers.set('content-type', contentType);
     const ifMatch = request.headers.get('if-match');
     if (ifMatch) headers.set('if-match', ifMatch);
-    const cookie = sessionCookie(request.headers.get('cookie'));
+    const cookie = request.headers.get('cookie');
     if (cookie) headers.set('cookie', cookie);
     let response;
     try {
@@ -119,10 +119,11 @@ export function createWorkerHandler(config) {
       });
     }
     const responseHeaders = new Headers();
-    for (const name of ['content-type', 'set-cookie', 'retry-after']) {
+    for (const name of ['content-type', 'retry-after']) {
       const value = response.headers.get(name);
       if (value) responseHeaders.set(name, value);
     }
+    for (const cookie of setCookieValues(response.headers)) responseHeaders.append('set-cookie', cookie);
     for (const [name, value] of corsHeaders(origin)) responseHeaders.set(name, value);
     return new Response(response.body, { status: response.status, headers: responseHeaders });
   };

@@ -46,9 +46,14 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   assert(!/setItem\(/.test(read('assets/js/core/login-page.js')),'the sign-in page must not persist credentials');
 
   w.LS.landing={show(){d.getElementById('auth').hidden=true;},signIn(){d.getElementById('auth').hidden=false;w.LS.auth.mount(()=>{});}};
-  A.user=null;w.LS.landing.signIn();
+  A.user=null;
+  const restoreNotice=AD.getRestoreNotice;
+  AD.getRestoreNotice=()=>({message:'Session cookie was not accepted. Sign in again. Support code: SESSION-401.',retryable:false});
+  w.LS.landing.signIn();
   const screen=d.getElementById('auth'),form=d.getElementById('authForm'),user=d.getElementById('authUser'),pass=d.getElementById('authPass'),err=d.getElementById('authErr');
   assert.equal(screen.hidden,false);
+  assert.equal(err.textContent.trim(),'Session cookie was not accepted. Sign in again. Support code: SESSION-401.','session verification failures are shown with a short support code');
+  AD.getRestoreNotice=restoreNotice;
   assert.equal(d.querySelector('label[for="authUser"]').textContent.trim(),'Username');assert.equal(d.querySelector('label[for="authPass"]').textContent.trim(),'Password');
   assert.equal(d.querySelectorAll('#auth .auth-tabs, #auth [role="tab"]').length,0,'the stray Password tab is removed from the form header');
   assert.equal(user.compareDocumentPosition(pass)&w.Node.DOCUMENT_POSITION_FOLLOWING,w.Node.DOCUMENT_POSITION_FOLLOWING,'Username precedes Password');
@@ -62,6 +67,19 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   assert.doesNotMatch(d.querySelector('#auth .login-help').innerHTML,/email-login|staff-password-reset|sysadmin-preview|staff-catalog/);
   assert.match(d.querySelector('#auth .login-foot').textContent,/v6\.9\.213/);
   assert.equal(d.getElementById('authSessionExpired').hidden,true);assert.equal(d.getElementById('authOffline').hidden,true);
+
+  /* Double submit is suppressed at the form boundary until the pending auth result settles. */
+  const originalAdapterSignIn=AD.signIn;let pendingAttempts=0,releasePending;
+  AD.signIn=()=>{pendingAttempts++;return new Promise(resolve=>{releasePending=resolve;});};
+  user.value='kelvin';pass.value='test-only-password';
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  assert.equal(pendingAttempts,1,'a second submit cannot start another login request');
+  assert.equal(d.getElementById('authSubmit').disabled,true,'Sign in stays disabled while authentication is pending');
+  releasePending({ok:false,reason:'Sign-in service is temporarily unavailable.'});
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(form.getAttribute('aria-busy'),'false','the form unlocks when the pending request settles');
+  AD.signIn=originalAdapterSignIn;
 
   /* Wrong credentials: one message, fields flagged, form re-enabled. */
   w.localStorage.removeItem('labSystems.attempts.v1');

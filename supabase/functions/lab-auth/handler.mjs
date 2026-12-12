@@ -1,5 +1,7 @@
-const COOKIE = 'lab_session';
-const COOKIE_PATH = '/api/lab-auth';
+const COOKIE = '__Host-lab_session';
+const COOKIE_PATH = '/';
+const LEGACY_COOKIE = 'lab_session';
+const LEGACY_COOKIE_PATH = '/api/lab-auth';
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const dayMs = 24 * 60 * 60 * 1000;
@@ -61,13 +63,22 @@ function cookieValue(request) {
 }
 function setCookie(token, maxAge) {
   const age = Number.isFinite(maxAge) ? `; Max-Age=${Math.max(0, Math.floor(maxAge))}` : '';
-  return `${COOKIE}=${encodeURIComponent(token)}; Path=${COOKIE_PATH}; HttpOnly; Secure; SameSite=None${age}`;
+  return `${COOKIE}=${encodeURIComponent(token)}; Path=${COOKIE_PATH}; Secure; HttpOnly; SameSite=Lax${age}`;
 }
 function clearCookie() {
-  return `${COOKIE}=; Path=${COOKIE_PATH}; HttpOnly; Secure; SameSite=None; Max-Age=0`;
+  return `${COOKIE}=; Path=${COOKIE_PATH}; Secure; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
-function cookieResponse(status, body, cookie) {
-  return json(status, body, { 'set-cookie': cookie });
+function clearLegacyCookie() {
+  return `${LEGACY_COOKIE}=; Path=${LEGACY_COOKIE_PATH}; Secure; HttpOnly; SameSite=None; Max-Age=0`;
+}
+function cookieResponse(status, body, cookies) {
+  const out = new Headers();
+  for (const cookie of Array.isArray(cookies) ? cookies : [cookies])
+    if (cookie) out.append('set-cookie', cookie);
+  return json(status, body, out);
+}
+function clearSessionCookies() {
+  return [clearCookie(), clearLegacyCookie()];
 }
 function parseBearer(request) {
   const value = cookieValue(request);
@@ -275,7 +286,7 @@ export function createHandler(config) {
   }
   async function authorize(request) {
     const opaque = parseBearer(request);
-    if (!opaque) return { error: cookieResponse(401, { ok: false, error: 'signed_out' }, clearCookie()) };
+    if (!opaque) return { error: cookieResponse(401, { ok: false, error: 'signed_out' }, clearSessionCookies()) };
     const hash = await sha256(opaque);
     let rows;
     try { rows = await sessionRows(hash); }
@@ -283,18 +294,18 @@ export function createHandler(config) {
     const row = rows[0];
     const timestamp = now();
     if (!row || row.revoked_at || !row.token_ciphertext) {
-      return { error: cookieResponse(401, { ok: false, error: 'signed_out' }, clearCookie()) };
+      return { error: cookieResponse(401, { ok: false, error: 'signed_out' }, clearSessionCookies()) };
     }
     const sessionExpires = Date.parse(row.expires_at);
     if (!Number.isFinite(sessionExpires) || sessionExpires <= timestamp) {
       await revoke(hash);
-      return { error: cookieResponse(401, { ok: false, error: 'signed_out' }, clearCookie()) };
+      return { error: cookieResponse(401, { ok: false, error: 'signed_out' }, clearSessionCookies()) };
     }
     let tokens;
     try { tokens = await open(row.token_ciphertext, serviceKey); }
     catch (_) {
       await revoke(hash);
-      return { error: cookieResponse(401, { ok: false, error: 'signed_out' }, clearCookie()) };
+      return { error: cookieResponse(401, { ok: false, error: 'signed_out' }, clearSessionCookies()) };
     }
     let accessExpiry = Date.parse(row.access_expires_at) || 0;
     if (accessExpiry <= timestamp + 60_000) {
@@ -303,7 +314,7 @@ export function createHandler(config) {
       catch (error) {
         if (refreshRejected(error)) {
           await revoke(hash);
-          return { error: cookieResponse(401, { ok: false, error: 'signed_out' }, clearCookie()) };
+          return { error: cookieResponse(401, { ok: false, error: 'signed_out' }, clearSessionCookies()) };
         }
         if (Number(error && error.status) === 429) return { error: fail(429, 'try_later') };
         return { error: fail(503, 'auth_service_unavailable') };
@@ -327,25 +338,25 @@ export function createHandler(config) {
       if(status!==401&&status!==403&&!(error&&error.code==='42501'))
         return { error: fail(503,'auth_service_unavailable') };
       await revoke(hash);
-      return { error: cookieResponse(401, { ok: false, error: 'access_revoked' }, clearCookie()) };
+      return { error: cookieResponse(401, { ok: false, error: 'access_revoked' }, clearSessionCookies()) };
     }
     if (typeof currentRole !== 'string' || !currentRole) {
       await revoke(hash);
-      return { error: cookieResponse(401, { ok: false, error: 'access_revoked' }, clearCookie()) };
+      return { error: cookieResponse(401, { ok: false, error: 'access_revoked' }, clearSessionCookies()) };
     }
     let profile;
     try { profile = await profileFor(row.user_id); }
     catch (_) { return { error: fail(503,'auth_service_unavailable') }; }
     if (!profile || profile.username !== row.username) {
       await revoke(hash);
-      return { error: cookieResponse(401, { ok: false, error: 'access_revoked' }, clearCookie()) };
+      return { error: cookieResponse(401, { ok: false, error: 'access_revoked' }, clearSessionCookies()) };
     }
     let resolved;
     try { resolved = await resolveLogin(profile.username); }
     catch (_) { return { error: fail(503,'auth_service_unavailable') }; }
     if (!resolved || resolved.user_id !== row.user_id || resolved.member_role !== currentRole) {
       await revoke(hash);
-      return { error: cookieResponse(401, { ok: false, error: 'access_revoked' }, clearCookie()) };
+      return { error: cookieResponse(401, { ok: false, error: 'access_revoked' }, clearSessionCookies()) };
     }
     const sessionExpiry = row.remember_me ? timestamp + 30 * dayMs : Date.parse(row.expires_at);
     try {
@@ -437,7 +448,7 @@ export function createHandler(config) {
       ok: true,
       user: { username: member.username, name: member.display_name, role: member.member_role },
       expires_at: new Date(expiresAt).toISOString()
-    }, setCookie(rawSession, age));
+    }, [setCookie(rawSession, age), clearLegacyCookie()]);
   }
 
   async function handleSession(request) {
@@ -453,8 +464,8 @@ export function createHandler(config) {
     if (!isJsonRequest(request)) return fail(415, 'invalid_request');
     const raw = parseBearer(request);
     if (raw && !(await revoke(await sha256(raw))))
-      return cookieResponse(503, { ok: false, error: 'logout_unconfirmed' }, clearCookie());
-    return cookieResponse(200, { ok: true }, clearCookie());
+      return cookieResponse(503, { ok: false, error: 'logout_unconfirmed' }, clearSessionCookies());
+    return cookieResponse(200, { ok: true }, clearSessionCookies());
   }
   async function handleRegister(request, url) {
     const session = await authorize(request);

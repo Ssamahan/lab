@@ -44,6 +44,26 @@ function signInError(message,retryable,code){
   if(code) error.code=code;
   return error;
 }
+function retryBackoff(){return new Promise(resolve=>setTimeout(resolve,250));}
+async function readSession(timeoutMs){
+  for(let attempt=0;attempt<2;attempt++){
+    let result;
+    try{result=await jsonRequest('/session',{method:'GET',timeoutMs});}
+    catch(error){
+      if(attempt===0){await retryBackoff();continue;}
+      return {ok:false,code:'network',status:0,reason:(error&&error.message)||'network',retryable:true};
+    }
+    const status=Number(result.response.status)||0;
+    const code=result.data&&result.data.error;
+    if(result.response.ok&&result.data&&result.data.ok&&result.data.user)
+      return {ok:true,user:result.data.user,expires_at:result.data.expires_at||null,status};
+    if(status===401&&(code==='signed_out'||code==='access_revoked'))
+      return {ok:false,code,status,signedOut:true,retryable:false};
+    if(attempt===0){await retryBackoff();continue;}
+    return {ok:false,code:code||`http_${status||'unknown'}`,status,signedOut:false,retryable:true};
+  }
+  return {ok:false,code:'session_unavailable',status:0,signedOut:false,retryable:true};
+}
 async function jsonRequest(path,options){
   const rootUrl=base();
   if(!rootUrl) throw signInError('Sign-in service is not configured. Support code: CONFIG.',false,'not_configured');
@@ -69,25 +89,44 @@ async function signIn(credentials){
     password:String(credentials.password||''),
     remember:!!credentials.remember
   })});
-  if(result.response.ok&&result.data&&result.data.ok&&result.data.user) return result.data;
-  const code=result.data&&result.data.error;
-  const status=Number(result.response.status)||0;
-  if(status===401) throw signInError('Username or password is incorrect. Support code: AUTH-401.',false,'invalid_credentials');
-  if(status===429||code==='try_later') throw signInError('Too many attempts. Wait a few minutes, then try again. Support code: RATE-429.',false,'try_later');
-  if(status===404) throw signInError('Sign-in service is not reachable (route error). Support code: ROUTE-404.',true,'route_404');
-  if(status>=500||code==='auth_service_unavailable'||code==='session_storage_unavailable'||code==='service_unavailable')
-    throw signInError(`Sign-in service is not reachable (route error). Support code: SERVICE-${status||'UNKNOWN'}.`,true,code||'service_unavailable');
-  if(status===403) throw signInError('Sign-in request is not authorized. Contact support. Support code: AUTH-403.',false,'not_authorized');
-  const retryable=status>=500;
-  throw signInError(`Sign-in request could not be completed. Support code: AUTH-${status||'UNKNOWN'}.`,retryable,code||`http_${status}`);
+  if(!result.response.ok||!result.data||!result.data.ok||!result.data.user){
+    const code=result.data&&result.data.error;
+    const status=Number(result.response.status)||0;
+    if(status===401) throw signInError('Username or password is incorrect. Support code: AUTH-401.',false,'invalid_credentials');
+    if(status===429||code==='try_later') throw signInError('Too many attempts. Wait a few minutes, then try again. Support code: RATE-429.',false,'try_later');
+    if(status===404) throw signInError('Sign-in service is not reachable (route error). Support code: ROUTE-404.',true,'route_404');
+    if(status>=500||code==='auth_service_unavailable'||code==='session_storage_unavailable'||code==='service_unavailable')
+      throw signInError(`Sign-in service is not reachable (route error). Support code: SERVICE-${status||'UNKNOWN'}.`,true,code||'service_unavailable');
+    if(status===403) throw signInError('Sign-in request is not authorized. Contact support. Support code: AUTH-403.',false,'not_authorized');
+    const retryable=status>=500;
+    throw signInError(`Sign-in request could not be completed. Support code: AUTH-${status||'UNKNOWN'}.`,retryable,code||`http_${status}`);
+  }
+  const session=await readSession();
+  if(session.ok){
+    const loginUsername=String(result.data.user.username||'').trim().toLowerCase();
+    const sessionUsername=String(session.user.username||'').trim().toLowerCase();
+    if(!loginUsername||sessionUsername!==loginUsername)
+      throw signInError('The confirmed session does not match the account you signed in as. Support code: SESSION-MISMATCH.',false,'session_mismatch');
+    return session;
+  }
+  if(session.signedOut){
+    const revoked=session.code==='access_revoked';
+    throw signInError(revoked
+      ?'The server rejected this session. Sign in again. Support code: SESSION-REVOKED.'
+      :'Session cookie was not accepted. Sign in again. Support code: SESSION-401.',false,
+      revoked?'session_revoked':'session_cookie_not_accepted');
+  }
+  throw signInError(`Could not confirm the sign-in session. Please retry. Support code: SESSION-${session.status||'NETWORK'}.`,true,'session_unavailable');
 }
 async function restore(){
-  try{
-    /* Startup must not hold the offline-first shell behind a long network wait. */
-    const result=await jsonRequest('/session',{method:'GET',timeoutMs:3000});
-    if(result.response.ok&&result.data&&result.data.ok&&result.data.user) return {ok:true,user:result.data.user,expires_at:result.data.expires_at||null};
-    return {ok:false,code:result.data&&result.data.error||'signed_out',status:result.response.status};
-  }catch(error){return {ok:false,code:'network',reason:error.message};}
+  /* A transient response is retried once; only the two explicit 401 session codes
+     are authoritative sign-out signals. */
+  const result=await readSession(3000);
+  if(result.ok) return {ok:true,user:result.user,expires_at:result.expires_at};
+  return {ok:false,code:result.code,status:result.status,signedOut:!!result.signedOut,
+    retryable:!!result.retryable,reason:result.signedOut
+      ?(result.code==='access_revoked'?'The server revoked this session.':'Session cookie was not accepted.')
+      :'The session could not be verified; it has not been cleared.'};
 }
 async function signOut(){
   try{

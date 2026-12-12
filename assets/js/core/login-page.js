@@ -28,6 +28,14 @@ function bindScreen(){
   form.dataset.loginPresentation='ready';
   const error=d.getElementById('authErr'),errorMessage=d.getElementById('authErrMessage'),submit=d.getElementById('authSubmit');
   const pass=d.getElementById('authPass'),user=d.getElementById('authUser');
+  const notice=LS.authAdapter&&LS.authAdapter.getRestoreNotice?LS.authAdapter.getRestoreNotice():null;
+  if(notice&&notice.message){
+    if(errorMessage) errorMessage.textContent=String(notice.message);
+    const feedback=d.getElementById('authFeedback');
+    if(feedback) feedback.hidden=false;
+    if(error) error.hidden=false;
+    const retry=d.getElementById('authRetry');if(retry) retry.hidden=true;
+  }
   const tabs=[...screen.querySelectorAll('[data-auth-tab]')];
   const controls=[...form.querySelectorAll('input,select,textarea,button[type="button"]')];
   let busy=false;
@@ -43,7 +51,10 @@ function bindScreen(){
   /* Every credential check ends by announcing its result (lab:auth-result, carrying
      only ok/not ok), which is what re-enables the form — never the error text, since
      the flow clears the message before it starts and again when it changes step. */
-  d.addEventListener('lab:auth-result',()=>setBusy(false));
+  d.addEventListener('lab:auth-result',event=>{
+    if(event&&event.detail&&event.detail.ok===true)return;
+    setBusy(false);
+  });
   const normalizeError=()=>{
     const target=errorMessage||error;
     if(!target) return;
