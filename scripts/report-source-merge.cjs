@@ -1,48 +1,132 @@
 'use strict';
 
-// This function combines protected snapshots in memory. It never writes to the
-// shared register, and an existing recorded figure always wins a disagreement.
+// The only accepted archive format is v2: aggregate month documents, review metadata,
+// and no worksheet cells. Legacy snapshots containing workbookCells are rejected.
+const SCHEMA_VERSION=2;
 const copy=value=>JSON.parse(JSON.stringify(value));
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
-const safeKeys=x=>Object.keys(x).every(k=>!['__proto__','prototype','constructor'].includes(k));
+const safeKeys=x=>object(x)&&Object.keys(x).every(k=>!['__proto__','prototype','constructor'].includes(k));
+const monthKey=/^\d{4}-(0[1-9]|1[0-2])$/;
+const tabRef=/^(?:month:\d{4}-(?:0[1-9]|1[0-2])|sheet-\d{2})$/;
+const metricId=/^(?:[a-z][a-z0-9]{0,40}|auto:[a-z0-9-]{1,60})$/i;
+const fieldName=/^(?:pos|neg|a0|a1|a2|total|open|req|recv|used|expired|returned)$/;
+const groups=new Set(['A-','A+','AB-','AB+','B-','B+','O-','O+']);
+const number=x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0&&x<=1_000_000_000;
+const issueKinds=new Set(['unreadable-tab','empty-tab','unrecognized-tab','missing-schema','duplicate-tab','duplicate-month','mapping-failed','no-mapped-values']);
+const {ISSUE_MESSAGES}=require('./report-source-build.cjs');
+const topKeys=new Set(['schemaVersion','months','issues','tabs','fetchedAt','privacy','quality']);
+const monthMetaKeys=new Set(['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs','catchment']);
+const privacyKeys=new Set(['status','patientIdentifierFindings','ambiguousLabelFindings','rawCellsIncluded','findings']);
+const qualityKeys=new Set(['status','months','partialMonths','issueCount','warningCount','unmappedCount','unclearCount']);
+const issueKeys=new Set(['tab','kind','message','monthKey','missing']);
+const sectionHeadings=new Set([
+  'I. Laboratory','4. Urine','6. Blood','VIII. Blood Supply',
+  'the four block headings (I. Laboratory · 4. Urine · 6. Blood · VIII. Blood Supply) on one row',
+  'the results heading “Exams · Positive · Negative”',
+  'tab name with month and year','5. Year','6. Month'
+]);
+const exactKeys=(value,allowed)=>object(value)&&Object.keys(value).every(k=>allowed.has(k));
+function validMetricMap(value,{blood=false}={}){
+  if(!safeKeys(value))return false;
+  return Object.entries(value).every(([id,row])=>{
+    if(blood?!groups.has(id):!metricId.test(id))return false;
+    if(!safeKeys(row))return false;
+    return Object.entries(row).every(([field,n])=>fieldName.test(field)&&number(n));
+  });
+}
+function validReview(item){
+  if(!object(item)||typeof item.kind!=='string')return false;
+  if(item.kind==='source-conflict'){
+    const allowed=new Set(['kind','group','id','field','originalValue','incomingValue']);
+    const validId=item.group==='blood'?groups.has(item.id):metricId.test(item.id||'');
+    return Object.keys(item).every(k=>allowed.has(k))&&['values','blood'].includes(item.group)&&validId&&fieldName.test(item.field||'')&&number(item.originalValue)&&number(item.incomingValue);
+  }
+  if(!['total-mismatch','source-warning'].includes(item.kind))return false;
+  const allowed=new Set(['kind','lineId','pos','neg','sourceTotal','calculated','under5','over5','sourceRow']);
+  if(!Object.keys(item).every(k=>allowed.has(k)))return false;
+  if(item.lineId!==undefined&&item.lineId!==null&&!metricId.test(item.lineId))return false;
+  return Object.entries(item).every(([k,v])=>k==='kind'||(k==='lineId'&&(v===null||typeof v==='string'))||number(v));
+}
+function validMonth(key,m){
+  if(!monthKey.test(key)||!object(m)||m.month!==key||!exactKeys(m.meta,monthMetaKeys)||!validMetricMap(m.values)||!validMetricMap(m.blood,{blood:true}))return false;
+  const meta=m.meta;
+  if(meta.source!=='District monthly workbook'||meta.tab!=='month:'+key||!['ok','partial'].includes(meta.sourceStatus))return false;
+  if(!number(meta.rowCount)||!number(meta.sourceWarningCount)||!number(meta.unmappedCount)||!number(meta.unclearCount))return false;
+  if(meta.duplicateTabs!==undefined&&!number(meta.duplicateTabs))return false;
+  if(meta.catchment!==undefined&&!number(meta.catchment))return false;
+  const needsReview=meta.sourceWarningCount>0||meta.unmappedCount>0||meta.unclearCount>0||(meta.duplicateTabs||0)>0;
+  if(meta.sourceStatus!==(needsReview?'partial':'ok'))return false;
+  if(!Array.isArray(m.sourceReview)||!m.sourceReview.every(validReview))return false;
+  return Object.keys(m).every(k=>['month','meta','values','blood','sourceReview'].includes(k));
+}
+function validIssue(i){
+  if(!exactKeys(i,issueKeys)||!tabRef.test(i.tab||'')||!issueKinds.has(i.kind)||i.message!==ISSUE_MESSAGES[i.kind])return false;
+  if(i.monthKey!==undefined&&!monthKey.test(i.monthKey))return false;
+  if(i.missing!==undefined&&(!Array.isArray(i.missing)||!i.missing.every(x=>sectionHeadings.has(x))))return false;
+  return true;
+}
+function validFinding(f){
+  if(!object(f)||!['patient-identifier-label','ambiguous-identifier-label'].includes(f.kind))return false;
+  const keys=Object.keys(f);if(!keys.every(k=>['sheetIndex','row','column','kind'].includes(k)))return false;
+  if(!number(f.sheetIndex)||f.sheetIndex===0||!number(f.row))return false;
+  return f.column==='sheet-name'||/^[A-Z]{1,3}$/.test(f.column);
+}
+function validPrivacy(p){
+  if(!exactKeys(p,privacyKeys)||!['blocked','review-required','screened','approved'].includes(p.status)||
+      !number(p.patientIdentifierFindings)||!number(p.ambiguousLabelFindings)||p.rawCellsIncluded!==false||
+      !Array.isArray(p.findings)||!p.findings.every(validFinding))return false;
+  const patient=p.findings.filter(f=>f.kind==='patient-identifier-label').length;
+  const ambiguous=p.findings.filter(f=>f.kind==='ambiguous-identifier-label').length;
+  if(patient!==p.patientIdentifierFindings||ambiguous!==p.ambiguousLabelFindings)return false;
+  if(p.status==='blocked')return patient>0;
+  if(p.status==='review-required')return patient===0&&ambiguous>0;
+  if(p.status==='screened')return patient===0&&ambiguous===0;
+  return patient===0;
+}
+function validQuality(q){
+  return exactKeys(q,qualityKeys)&&['complete','review-required','approved'].includes(q.status)&&
+    ['months','partialMonths','issueCount','warningCount','unmappedCount','unclearCount'].every(k=>number(q[k]));
+}
 function validSnapshot(s){
-  if(!object(s)||!object(s.months)||!object(s.workbookCells)) return false;
-  return Object.entries(s.months).every(([key,m])=>/^\d{4}-(0[1-9]|1[0-2])$/.test(key)&&object(m)&&m.month===key&&object(m.values)&&object(m.blood)&&
-    safeKeys(m.values)&&safeKeys(m.blood)&&Object.values(m.values).every(x=>object(x)&&safeKeys(x))&&Object.values(m.blood).every(x=>object(x)&&safeKeys(x))&&
-    (m.sourceReview===undefined||Array.isArray(m.sourceReview))&&(m.unmatched===undefined||Array.isArray(m.unmatched)))&&
-    safeKeys(s.workbookCells)&&Object.values(s.workbookCells).every(Array.isArray)&&
-    (s.workbookCellVersions===undefined||(object(s.workbookCellVersions)&&safeKeys(s.workbookCellVersions)&&Object.values(s.workbookCellVersions).every(Array.isArray)));
+  if(!object(s)||Object.keys(s).some(k=>!topKeys.has(k))||s.schemaVersion!==SCHEMA_VERSION||!safeKeys(s.months)||!Object.keys(s.months).length)return false;
+  if(!Object.entries(s.months).every(([key,m])=>validMonth(key,m)))return false;
+  if(!Array.isArray(s.tabs)||!s.tabs.every(t=>typeof t==='string'&&tabRef.test(t)))return false;
+  if(!Array.isArray(s.issues)||!s.issues.every(validIssue)||!validPrivacy(s.privacy)||!validQuality(s.quality))return false;
+  if(typeof s.fetchedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(s.fetchedAt))return false;
+  return true;
 }
 function addDistinct(list,items){
   const seen=new Set(list.map(x=>JSON.stringify(x)));
   for(const item of items||[]){const key=JSON.stringify(item);if(!seen.has(key)){list.push(copy(item));seen.add(key);}}
 }
 function mergeSnapshots(previous,incoming){
-  if(!validSnapshot(previous)||!validSnapshot(incoming)) throw new Error('Invalid report snapshot');
+  if(!validSnapshot(previous)||!validSnapshot(incoming))throw new Error('Invalid aggregate-only report snapshot');
   const out=copy(previous);
   for(const [key,next] of Object.entries(incoming.months)){
     if(!out.months[key]){out.months[key]=copy(next);continue;}
     const original=out.months[key];
-    original.sourceReview=original.sourceReview||[]; original.unmatched=original.unmatched||[];
-    addDistinct(original.sourceReview,next.sourceReview); addDistinct(original.unmatched,next.unmatched);
-    for(const group of ['values','blood']) for(const [id,fields] of Object.entries(next[group])){
+    original.sourceReview=Array.isArray(original.sourceReview)?original.sourceReview:[];
+    addDistinct(original.sourceReview,next.sourceReview);
+    for(const group of ['values','blood'])for(const [id,fields] of Object.entries(next[group])){
       original[group][id]=original[group][id]||{};
       for(const [field,value] of Object.entries(fields)){
-        if(value===null||value===undefined) continue;
+        if(!number(value))continue;
         const prior=original[group][id][field];
-        if(prior===null||prior===undefined) original[group][id][field]=copy(value);
-        else if(JSON.stringify(prior)!==JSON.stringify(value)) addDistinct(original.sourceReview,[{kind:'source-conflict',group,id,field,originalValue:prior,incomingValue:value}]);
+        if(prior===undefined)original[group][id][field]=value;
+        else if(prior!==value)addDistinct(original.sourceReview,[{kind:'source-conflict',group,id,field,originalValue:prior,incomingValue:value}]);
       }
     }
+    /* A missing population on a later workbook read is not evidence that a previously
+       recorded January baseline should be erased. A newly reported value is still
+       accepted; an absent one leaves the prior aggregate intact. */
+    const priorCatchment=original.meta.catchment;
+    original.meta=copy(next.meta);
+    if(next.meta.catchment===undefined&&priorCatchment!==undefined) original.meta.catchment=priorCatchment;
   }
-  for(const [name,rows] of Object.entries(incoming.workbookCells)){
-    if(!Object.hasOwn(out.workbookCells,name)) out.workbookCells[name]=copy(rows);
-    else if(JSON.stringify(out.workbookCells[name])!==JSON.stringify(rows)){
-      out.workbookCellVersions=out.workbookCellVersions||{};
-      out.workbookCellVersions[name]=out.workbookCellVersions[name]||[];
-      addDistinct(out.workbookCellVersions[name],[rows]);
-    }
-  }
+  /* Read-level metadata describes the incoming workbook and therefore replaces the
+     previous values. It contains only enumerated codes, counts and safe coordinates. */
+  out.fetchedAt=incoming.fetchedAt;out.tabs=copy(incoming.tabs);out.issues=copy(incoming.issues);
+  out.privacy=copy(incoming.privacy);out.quality=copy(incoming.quality);
   return out;
 }
-module.exports={mergeSnapshots};
+module.exports={mergeSnapshots,validSnapshot,SCHEMA_VERSION};

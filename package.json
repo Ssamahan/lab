@@ -1,10 +1,10 @@
 {
   "name": "lab-systems",
-  "version": "6.9.212",
+  "version": "6.9.213",
   "description": "Lab Systems - Ruli District Hospital Laboratory",
   "main": "index.html",
   "scripts": {
-    "build": "node scripts/build-version.cjs",
+    "build": "node scripts/build-version.cjs && node scripts/build-worker-assets.cjs",
     "cap:init": "npx cap init RuliLab rw.gov.ruli.lab --web-dir=.",
     "cap:add:android": "npx cap add android",
     "cap:copy": "npx cap copy",

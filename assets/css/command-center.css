@@ -10,7 +10,7 @@
 .cc-sync{display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:0 11px;border:1px solid var(--lab-border);border-radius:999px;background:var(--lab-surface);color:var(--lab-muted);font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;white-space:nowrap}
 .cc-dot{width:8px;height:8px;border-radius:50%;background:var(--lab-muted)}
 .cc-sync[data-tone="synced"]{color:var(--lab-ok);border-color:color-mix(in srgb,var(--lab-ok) 35%,var(--lab-border))}.cc-sync[data-tone="synced"] .cc-dot{background:var(--lab-ok)}
-.cc-sync[data-tone="syncing"]{color:var(--lab-info)}.cc-sync[data-tone="syncing"] .cc-dot{background:var(--lab-info);animation:cc-pulse 1.2s ease-in-out infinite}
+.cc-sync[data-tone="syncing"]{color:var(--lab-info)}.cc-sync[data-tone="syncing"] .cc-dot{background:var(--lab-info)}
 .cc-sync[data-tone="pending"]{color:var(--lab-warn);border-color:color-mix(in srgb,var(--lab-warn) 35%,var(--lab-border))}.cc-sync[data-tone="pending"] .cc-dot{background:var(--lab-warn)}
 .cc-sync[data-tone="offline"]{color:var(--lab-danger);border-color:color-mix(in srgb,var(--lab-danger) 40%,var(--lab-border))}.cc-sync[data-tone="offline"] .cc-dot{background:var(--lab-danger)}
 .cc-sync[data-tone="failed"]{color:var(--lab-danger);border-color:color-mix(in srgb,var(--lab-danger) 40%,var(--lab-border))}.cc-sync[data-tone="failed"] .cc-dot{background:var(--lab-danger)}
@@ -18,7 +18,6 @@
 .cc-retry:hover{background:var(--lab-danger);color:#fff}
 .cc-sync-line{flex-basis:100%;margin:6px 0 0;padding:8px 11px;border:1px solid color-mix(in srgb,var(--lab-danger) 30%,var(--lab-border));border-radius:9px;background:color-mix(in srgb,var(--lab-danger) 6%,var(--lab-canvas));color:var(--lab-muted);font:400 12px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 .cc-sync-line[hidden]{display:none}
-@keyframes cc-pulse{50%{opacity:.35}}
 .cc-search{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 10px 0 11px;border:1px solid var(--lab-border);border-radius:8px;background:var(--lab-surface);color:var(--lab-muted);font:500 13px/1 system-ui,-apple-system,"Segoe UI",sans-serif;cursor:pointer}
 .cc-search kbd{padding:2px 6px;border:1px solid var(--lab-border);border-bottom-width:2px;border-radius:5px;background:var(--lab-canvas);color:var(--lab-muted);font:600 11px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif}
 .cc-search:hover{border-color:var(--lab-accent);color:var(--lab-accent)}
@@ -93,6 +92,22 @@
 .cc-kpi-action{align-self:start;color:var(--lab-accent);font:600 12px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
 .cc-kpi-open{position:absolute;right:12px;top:12px;color:var(--lab-muted);font-size:14px}
 
+/* Annual catchment population — observations come from January reports only. */
+.cc-pop-overview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:7px}
+.cc-pop-stat{min-width:0;display:grid;align-content:start;gap:3px;padding:10px 11px;border:1px solid var(--lab-border);border-radius:9px;background:var(--lab-canvas)}
+.cc-pop-stat>span{color:var(--lab-muted);font:600 11px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
+.cc-pop-stat>b,.cc-pop-change>b{color:var(--lab-ink);font:650 22px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.cc-pop-stat>small,.cc-pop-change>small{color:var(--lab-muted);font:400 11px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
+.cc-pop-change{border-left:3px solid var(--lab-accent)}
+.cc-pop-chart{min-width:0;margin:4px -4px 8px}
+.cc-pop-chart .chart-wrap{margin:0}
+.cc-pop-table{font-size:12px}
+.cc-pop-empty{display:flex;align-items:flex-start;gap:11px;padding:8px 0;color:var(--lab-muted)}
+.cc-pop-empty-icon{display:grid;place-items:center;flex:0 0 34px;height:34px;border-radius:9px;background:var(--lab-canvas);color:var(--lab-accent)}
+.cc-pop-empty b{display:block;color:var(--lab-ink);font-size:14px}
+.cc-pop-empty p{margin:4px 0 7px;font:var(--lab-caption)}
+.cc-pop-caption{margin:7px 0 0;color:var(--lab-muted);font:400 10.5px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+
 /* Today + referral network */
 .cc-two{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:16px}
 .cc-two .cc-block{margin:0 0 16px}
@@ -119,7 +134,8 @@
 .cc-badge[data-tone="danger"]{color:var(--lab-danger);border-color:color-mix(in srgb,var(--lab-danger) 35%,var(--lab-surface))}
 .cc-badge[data-tone="info"]{color:var(--lab-info);border-color:color-mix(in srgb,var(--lab-info) 35%,var(--lab-surface))}
 
-/* Quick actions — a row on a desktop, a bar above the tab bar on a phone */
+/* Quick actions stay in the document flow: easy to reach, but never fixed over
+   the page or stacked above the primary tab bar. */
 .cc-quick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:4px 0 18px}
 .cc-quick-btn{display:flex;align-items:center;justify-content:center;gap:9px;min-height:46px;padding:0 12px;border:1px solid var(--lab-border);border-radius:10px;background:var(--lab-surface);color:var(--lab-ink);text-decoration:none;font:600 14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif}
 .cc-quick-btn svg{color:var(--lab-accent)}
@@ -133,18 +149,24 @@
   .cc-header h1{font-size:24px}
   .cc-kpis{gap:10px}
   .cc-two{grid-template-columns:minmax(0,1fr)}
-  .cc-quick{position:fixed;left:0;right:0;bottom:0;z-index:59;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--lab-canvas) 90%,transparent);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-top:1px solid var(--lab-border);transition:bottom .2s ease}
-  .cc-quick.cc-quick-raised{bottom:calc(63px + env(safe-area-inset-bottom))}
-  .cc-quick-btn{min-height:44px;padding:0 6px;font-size:13px}
-  .cc-quick-btn span{white-space:nowrap}
-  .page{padding-bottom:132px!important}
+  .cc-quick{position:static;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0 18px;padding:0;background:none;border:0;backdrop-filter:none;-webkit-backdrop-filter:none}
+  .cc-quick-btn{min-height:46px;padding:6px 8px;font-size:13px;white-space:normal}
+  .cc-quick-btn span{white-space:normal;text-align:center}
   .cc-quick-readonly{position:static;padding:0;margin:4px 0 18px;background:none;border:0;backdrop-filter:none}
 }
 @media(min-width:1181px){.cc-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(min-width:981px){.cc-today{grid-template-columns:repeat(3,minmax(0,1fr))}.cc-today-wide{grid-column:auto}}
-@media(max-width:520px){.cc-kpi{min-height:140px;padding:12px 12px 10px}.cc-kpi-value{font-size:28px}.cc-head-actions{width:100%;justify-content:space-between}.cc-search{flex:1;justify-content:flex-start}}
+@media(max-width:520px){
+  .cc-kpi{min-height:140px;padding:12px 12px 10px}
+  .cc-kpi-value{font-size:28px}
+  .cc-head-actions{width:100%;justify-content:space-between}
+  .cc-search{flex:1;justify-content:flex-start}
+  .cc-quick{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cc-quick-btn{justify-content:flex-start;text-align:left}
+  .cc-quick-btn span{text-align:left}
+}
 .cc-header h1:focus-visible,.cc-chip:focus-visible,.cc-kpi:focus-visible,.cc-quick-btn:focus-visible,.cc-search:focus-visible,.cc-sched a:focus-visible,.cc-more:focus-visible{outline:3px solid var(--lab-accent);outline-offset:2px}
-@media(prefers-reduced-motion:reduce){.cc-skeleton span,.cc-sync[data-tone="syncing"] .cc-dot{animation:none}.cc-kpi,.cc-quick{transition:none}}
+@media(prefers-reduced-motion:reduce){.cc-skeleton span{animation:none}.cc-kpi,.cc-quick{transition:none}}
 
 /* Legacy cards on this page: the same semantic tokens, at AA contrast on their own
    backgrounds (the console-wide pills and captions predate the tokens). */

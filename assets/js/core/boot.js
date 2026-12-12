@@ -75,8 +75,12 @@ const timings=[];
 function mark(name,t0){ timings.push({name,ms:Math.round((performance.now()-t0)*10)/10}); }
 function stamp(name,fn){
   const t0=performance.now();
-  try{ return fn(); }
-  finally{ mark(name,t0); }
+  try{
+    const result=fn();
+    if(result&&typeof result.then==='function')return result.finally(()=>mark(name,t0));
+    mark(name,t0);
+    return result;
+  }catch(error){mark(name,t0);throw error;}
 }
 function reportTimings(){
   try{
@@ -88,13 +92,17 @@ function reportTimings(){
 /* The console surfaces are requested without blocking the first paint (css-late.js); a
    screen that needs them waits here. Resolves at once when the loader is not present. */
 function whenCss(fn){ const r=window.LS_cssReady; if(r&&typeof r.then==='function'&&!r.done){ r.then(fn); return; } fn(); }
-function init(){
+async function init(){
   const t0=performance.now();
   try{
     stamp('register loaded',()=>LS.store.init());
     stamp('language',()=>LS.i18n.init());
     try{ if(window.LS.sync) LS.sync.start(); }catch(e){ console.warn('sync start',e); }
     stamp('accounts',()=>LS.auth.init());
+    if(LS.authAdapter&&typeof LS.authAdapter.restore==='function'){
+      await stamp('server session restored',()=>LS.authAdapter.restore());
+      try{if(window.LS.sync&&LS.sync.restart)LS.sync.restart();}catch(e){console.warn('sync restart',e);}
+    }
     /* Read the session at the moment the splash ends, not when it starts: a
        sign-in that completes during the animation must not be overruled. */
     const sessionUser=()=>LS.auth.user;

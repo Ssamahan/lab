@@ -4,12 +4,16 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
  const {w,dom}=await boot('#/roster');
  try{
-  w.LS.sync.stopLive(); const doc=w.document,S=w.LS.store;
+  w.LS.sync.stopLive(); const doc=w.document,S=w.LS.store,current=w.LSU.monthKey();
+  /* The current month can be a month for which the seed has no plan. This test needs
+     a real editable grid, so create that prerequisite explicitly rather than relying
+     on whichever month happens to be current when the suite runs. */
+  if(!S.planForMonth(current)){S.createPlan(current);w.LS.modules.roster.render(doc.getElementById('page'),{});await wait(50);}
   doc.querySelector('[data-view="grid"]').click();await wait(50);
   const first=doc.querySelector('[data-cell]');assert(first,'shift grid exists');
   const si=+first.dataset.si, di=+first.dataset.di;
   // The visible month is the current selected plan; identify it from its first date.
-  const current=w.LSU.monthKey();const p=S.planForMonth(current);assert(p&&p.staff[si]);
+  const p=S.planForMonth(current);assert(p&&p.staff[si]);
   S.leaveCodeFor=()=>null;p.staff[si].codes.splice(di,3,'D','N','D');
   const open=async(i)=>{doc.querySelector('[data-cell="'+si+'-'+i+'"]').click();await wait(30);return doc.querySelector('.modal-scrim:last-child');};
   let modal=await open(di);assert(doc.documentElement.classList.contains('scroll-lock'));

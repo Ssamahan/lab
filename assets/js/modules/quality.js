@@ -1194,7 +1194,7 @@ function wireBody(){
     C.line(r.querySelector('#qTrend'),{id:'qTrend',height:250,min:0,max:100,zeroBase:true,series:[
       {name:'TAT compliance',color:'var(--pos)',values:tatSeries.map(x=>x.compliance)},
       {name:'PT score',color:'var(--gold)',values:tatSeries.map((x,i)=>{ const r=eqaRows[i]; return r?r.score:null; })}
-    ],labels:months,yFmt:v=>Math.round(v)+'%',tipFmt:v=>v+'%'});
+    ],labels:months,yFmt:v=>Math.round(v)+'%',tipFmt:v=>v+'%',smooth:false});
   }
   if(tab==='sops'){
     const registerSearch=r.querySelector('#registerSearch'), registerSection=r.querySelector('#registerSection'), registerBand=r.querySelector('#registerBand');

@@ -6,7 +6,9 @@
 const U=window.LSU, UI=LS.ui, C=LS.charts, S=LS.store;
 const M={}; LS.modules.dash=M;
 let timers=[];
-function clearTimers(){ timers.forEach(t=>{ if(t&&typeof t.clear==='function') t.clear(); else { clearInterval(t); clearTimeout(t); } }); timers=[]; if(navObserver){ navObserver.disconnect(); navObserver=null; } }
+let catchmentSourcePromise=null, catchmentSourceAttemptAt=0, catchmentSourceError='', catchmentRoot=null;
+const CATCHMENT_SOURCE_CHECK_MS=5*60*1000;
+function clearTimers(){ timers.forEach(t=>{ if(t&&typeof t.clear==='function') t.clear(); else { clearInterval(t); clearTimeout(t); } }); timers=[]; }
 
 function trend(values){
   /* A percentage over an empty denominator is a lie the register did not tell:
@@ -302,6 +304,143 @@ function referralNetwork(){
   return {html:table,empty:table?null:{icon:'truck',title:'No referred sample yet',body:'Samples appear here as they are registered with their health centre.',action:{href:'#/samples?new=1',label:'Register a sample'}}};
 }
 
+/* January is the annual baseline. Other months may bound the visible year range, but
+   their carried-forward population is never treated as an independent observation. */
+function populationValue(value){
+  if(value==null||String(value).trim()==='') return null;
+  if(typeof value==='number') return Number.isSafeInteger(value)&&value>=0&&value<=1000000000?value:null;
+  const raw=String(value).trim().replace(/\u00a0/g,' ');
+  const grouped=/^\d{1,3}(?:,\d{3})+$/.test(raw)||/^\d{1,3}(?: \d{3})+$/.test(raw);
+  const digits=/^\d+$/.test(raw)?raw:grouped?raw.replace(/[ ,]/g,''):'';
+  if(!digits) return null;
+  const n=Number(digits);
+  return Number.isSafeInteger(n)&&n>=0&&n<=1000000000?n:null;
+}
+function catchmentHistory(){
+  const byYear=Object.create(null), years=[];
+  S.reportMonths().forEach(key=>{
+    const match=/^(\d{4})-(0[1-9]|1[0-2])$/.exec(key);
+    if(!match) return;
+    const year=Number(match[1]); years.push(year);
+    if(match[2]!=='01') return;
+    const month=S.reportMonth(key);
+    byYear[year]={year,key,population:populationValue(month&&month.meta&&month.meta.catchment),hasJanuaryReport:true};
+  });
+  if(!years.length) return [];
+  const first=Math.min.apply(null,years),last=Math.max.apply(null,years);
+  const rows=Array.from({length:last-first+1},(_,i)=>{
+    const year=first+i;
+    return byYear[year]||{year,key:null,population:null,hasJanuaryReport:false};
+  });
+  const indexed=new Map(rows.filter(row=>row.population!==null).map(row=>[row.year,row]));
+  return rows.map(row=>{
+    const previous=indexed.get(row.year-1)||null;
+    const change=row.population!==null&&previous?row.population-previous.population:null;
+    const pct=previous&&previous.population>0&&change!==null?Math.round(change/previous.population*1000)/10:null;
+    return Object.assign({},row,{previousYear:previous?previous.year:null,change,pct});
+  });
+}
+function signed(value){ return (value>0?'+':value<0?'−':'')+U.fmtNum(Math.abs(value)); }
+function catchmentSourceNote(){
+  const P=LS.privateNames; let connected=false;
+  try{ connected=!!(P&&P.connected&&P.connected()); }catch(e){}
+  if(!connected) return 'Protected workbook not loaded · showing reports on this device.';
+  if(catchmentSourcePromise) return 'Checking the protected workbook · read only.';
+  if(catchmentSourceError) return 'Protected workbook unavailable · showing reports on this device.';
+  return S.hasReportSource&&S.hasReportSource()?'Protected workbook included · read only.':'Protected workbook history has not loaded yet.';
+}
+function catchmentBody(){
+  const rows=catchmentHistory();
+  if(!rows.length){
+    const detail=S.reportMonths().some(key=>/^\d{4}-\d{2}$/.test(key))
+      ?'Monthly reports are on file, but no January report is available yet. Other months are not used as annual baselines.'
+      :'No January report is on file yet. The history starts when a January report becomes available.';
+    return '<div class="cc-pop-empty"><span class="cc-pop-empty-icon">'+UI.ic('users',18)+'</span><div><b>No annual population history yet</b><p>'+esc(detail)+'</p><a class="cc-more" href="#/reports">Open monthly reports →</a></div></div>';
+  }
+  const current=rows[rows.length-1], previousYear=current.year-1;
+  let change;
+  if(current.change===null){
+    let reason;
+    if(current.population===null) reason=current.hasJanuaryReport
+      ?'No catchment population was recorded in Jan '+current.year+'.'
+      :'No January report is loaded for '+current.year+'.';
+    else{
+      const previous=rows.find(row=>row.year===previousYear);
+      reason=previous&&previous.hasJanuaryReport
+        ?'No catchment population is on file for Jan '+previousYear+'.'
+        :'No consecutive January population baseline is available for '+previousYear+'.';
+    }
+    change='<b>Not available</b><small>'+esc(reason)+'</small>';
+  }else{
+    change='<b>'+signed(current.change)+'</b><small>'+(current.pct===null?'Absolute change vs Jan ':signed(current.pct)+'% vs Jan ')+current.previousYear+'</small>';
+  }
+  const table=rows.map(row=>{
+    const population=row.population===null
+      ?(row.hasJanuaryReport?'Not recorded':'No January report loaded')
+      :U.fmtNum(row.population);
+    const delta=row.change===null?'Not available':signed(row.change)+(row.pct===null?'':' · '+signed(row.pct)+'%');
+    return '<tr><th scope="row">Jan '+row.year+'</th><td class="num">'+population+'</td><td class="num">'+delta+'</td></tr>';
+  }).join('');
+  const currentPopulation=current.population===null?'Not recorded':U.fmtNum(current.population);
+  const currentCaption=current.population===null?'January report · '+current.year:'people · '+current.year;
+  const chart=rows.some(row=>row.population!==null)
+    ?'<div class="cc-pop-chart" data-catchment-chart></div>'
+    :'<div class="chart-empty">No January population values are available to chart.</div>';
+  return '<div class="cc-pop-overview"><div class="cc-pop-stat"><span>Most recent January</span><b>'+currentPopulation+'</b><small>'+currentCaption+'</small></div>'
+    +'<div class="cc-pop-stat cc-pop-change"><span>Change from prior year</span>'+change+'</div></div>'
+    +chart
+    +'<div class="dt-scroll"><table class="cc-table cc-pop-table" aria-label="Annual January catchment population"><thead><tr><th scope="col">Report</th><th scope="col" class="num">Population</th><th scope="col" class="num">Change</th></tr></thead><tbody>'+table+'</tbody></table></div>'
+    +'<p class="cc-pop-caption">A change is shown only when consecutive January reports both contain a population. Missing years and values are not treated as zero.</p>';
+}
+function drawCatchmentChart(root){
+  const host=root&&root.querySelector('[data-catchment-chart]'); if(!host) return;
+  const rows=catchmentHistory();
+  const observations=rows.filter(row=>row.population!==null);
+  if(!observations.length){ host.innerHTML='<div class="chart-empty">No January population values are available to chart.</div>'; return; }
+  const first=rows[0].year,last=rows[rows.length-1].year;
+  const years=Array.from({length:last-first+1},(_,i)=>first+i);
+  const byYear=new Map(observations.map(row=>[row.year,row.population]));
+  const values=years.map(year=>byYear.has(year)?byYear.get(year):null);
+  const lo=Math.min.apply(null,observations.map(row=>row.population)), hi=Math.max.apply(null,observations.map(row=>row.population));
+  const padding=Math.max(1,Math.round((hi-lo)*0.18),Math.round(hi*0.01));
+  C.line(host,{id:'catchment-population',height:170,labels:years.map(String),min:Math.max(0,lo-padding),max:hi+padding,zeroBase:false,smooth:false,
+    aria:'Catchment population reported in January',yFmt:v=>U.fmtNum(Math.round(v)),tipFmt:v=>U.fmtNum(v)+' people',
+    series:[{name:'Catchment population',color:'var(--accent)',area:false,values}]});
+}
+function paintCatchment(root){
+  if(!root||!document.body.contains(root)) return;
+  const host=root.querySelector('[data-catchment-content]'); if(!host) return;
+  host.innerHTML=catchmentBody(); drawCatchmentChart(host);
+  const note=root.querySelector('[data-catchment-source-note]'); if(note) note.textContent=catchmentSourceNote();
+  layoutDash(root);
+}
+function catchmentCard(){
+  return UI.card({title:'Catchment population',sub:'Annual baseline from January reports',icon:'users',
+    tools:'<a class="more" href="#/reports">Monthly reports '+UI.ic('arrow-right',12)+'</a>',
+    body:'<div data-catchment-content>'+catchmentBody()+'</div>',
+    foot:'<span data-catchment-source-note>'+esc(catchmentSourceNote())+'</span><span>January reports only</span>'});
+}
+function maybeLoadCatchmentSource(root,force){
+  const P=LS.privateNames;
+  if(!P||!P.connected||!P.loadReportSource) return Promise.resolve(false);
+  let connected=false; try{ connected=!!P.connected(); }catch(e){}
+  if(!connected) return Promise.resolve(false);
+  if(catchmentSourcePromise) return catchmentSourcePromise;
+  const now=Date.now();
+  if(!force&&S.hasReportSource&&S.hasReportSource()&&!catchmentSourceAttemptAt){ catchmentSourceAttemptAt=now; return Promise.resolve(true); }
+  if(!force&&catchmentSourceAttemptAt&&now-catchmentSourceAttemptAt<CATCHMENT_SOURCE_CHECK_MS) return Promise.resolve(false);
+  catchmentSourceAttemptAt=now; catchmentSourceError='';
+  catchmentSourcePromise=Promise.resolve().then(()=>P.loadReportSource()).then(()=>true)
+    .catch(e=>{ catchmentSourceError=e&&e.message?e.message:'Protected workbook history could not be checked'; return false; })
+    .finally(()=>{
+      catchmentSourcePromise=null;
+      const target=document.body.contains(root)?root:(catchmentRoot&&document.body.contains(catchmentRoot)?catchmentRoot:null);
+      if(target) paintCatchment(target);
+    });
+  return catchmentSourcePromise;
+}
+M.catchmentHistory=catchmentHistory;
+
 /* ——— Quick actions ———————————————————————————————— */
 function quickActions(){
   if(!canEdit()) return '<div class="cc-quick cc-quick-readonly"><a class="btn" href="#/samples">Open the register</a><a class="btn" href="#/reports">Monthly report</a></div>';
@@ -550,11 +689,24 @@ function wireLive(root){
   timers.push({clear(){ window.removeEventListener('online',online); window.removeEventListener('offline',online); }});
   const SY=LS.sync;
   if(SY&&SY.onChange){ const off=SY.onChange(()=>{ if(document.body.contains(root)){ paintSync(root); paintStamps(root); } }); timers.push({clear(){ off(); }}); }
-  if(LS.store&&LS.store.subscribe){ const off=LS.store.subscribe(()=>{ if(document.body.contains(root)) paintStamps(root); }); timers.push({clear(){ off(); }}); }
+  if(LS.store&&LS.store.subscribe){ const off=LS.store.subscribe(reason=>{
+    if(!document.body.contains(root)) return;
+    paintStamps(root);
+    reason=String(reason||'');
+    if(/^report(?:\.|$)/.test(reason)||['import','reset','tab'].includes(reason)){
+      if(reason==='report.source'){ catchmentSourceAttemptAt=Date.now(); catchmentSourceError=''; }
+      paintCatchment(root);
+    }
+  }); timers.push({clear(){ off(); }}); }
+  const privateSession=()=>{ if(document.body.contains(root)){ catchmentSourceAttemptAt=0; catchmentSourceError=''; paintCatchment(root); maybeLoadCatchmentSource(root,true); } };
+  window.addEventListener('ls:private-session',privateSession);
+  timers.push({clear(){ window.removeEventListener('ls:private-session',privateSession); }});
+  timers.push(setInterval(()=>{ if(document.body.contains(root)) maybeLoadCatchmentSource(root); },60000));
 }
 /* "Updated … ago" captions follow the clock; they never move the layout. */
 function paintStamps(root){ root.querySelectorAll('[data-stamp]').forEach(el=>{ el.textContent='Updated '+ago(el.getAttribute('data-stamp')); }); }
 M.render=function(root,params){
+  catchmentRoot=root;
   clearTimers();
   if(dashOnResize){ window.removeEventListener('resize',dashOnResize); dashOnResize=null; }
   M._renderedAt=new Date().toISOString();
@@ -575,6 +727,7 @@ M.render=function(root,params){
      +'<div class="dash-card">'+tatCard()+'</div>'
      +'<div class="dash-card">'+eqaCard()+'</div>'
      +'<div class="dash-card">'+equipmentCard()+'</div>'
+     +'<div class="dash-card" data-span="half" data-population-card>'+catchmentCard()+'</div>'
      +'<div class="dash-card" data-span="half">'+worklistCard()+'</div>'
      +'<div class="dash-card" data-span="wide" id="feedCol">'+feedCard()+'</div>'
    +'</div>'
@@ -628,18 +781,11 @@ M.render=function(root,params){
   });
   const dis=root.querySelector('[data-ob-dismiss]'); if(dis) dis.onclick=()=>{ S.commit(d=>{ d.settings.onboarding.dismissed=true; },{action:'onboarding.dismiss',entity:'settings'}); LS.shell.refresh(); };
 
+  drawCatchmentChart(root);
   layoutDash(root);
   watchDashLayout(root);
   wireLive(root);
-  stickQuickBar(root);
+  maybeLoadCatchmentSource(root);
 };
-/* The quick-action row sits above the phone tab bar and steps aside with it. */
-function stickQuickBar(root){
-  const bar=root.querySelector('.cc-quick'); const nav=document.getElementById('bottomNav'); if(!bar) return;
-  const place=()=>{ bar.classList.toggle('cc-quick-raised',!!(nav&&!nav.classList.contains('is-hidden')&&getComputedStyle(nav).display!=='none')); };
-  place();
-  if(nav&&window.MutationObserver){ navObserver=new MutationObserver(place); navObserver.observe(nav,{attributes:true,attributeFilter:['class']}); }
-}
-let navObserver=null;
 M._clear=clearTimers;
 })();

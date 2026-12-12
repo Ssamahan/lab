@@ -3,8 +3,11 @@ const assert=require('node:assert/strict'),{boot}=require('./env');
 const {createFence}=require('../assets/js/core/legacy-sync-fence.js');
 const {install,ASYNC_ENTRIES,SYNC_ENTRIES}=require('../assets/js/core/legacy-sync-adapter.js');
 (async()=>{
- const {dom,w}=await boot('#/dash');try{
+ const {dom,w}=await boot('#/dash',{authProvider:'local'});try{
   const sy=w.LS.sync,S=w.LS.store;sy.stopLive();
+  /* This harness targets the retired legacy adapter; explicitly select it instead of
+     the production BFF provider set by index.html. */
+  w.LS.authAdapter.provider='local';
   let release,started;const called=new Promise(r=>{started=r;}),gate=new Promise(r=>{release=r;});let calls=0;
   w.fetch=async()=>{calls++;started();await gate;return {ok:true,status:200,json:async()=>[],text:async()=>''};};
   const fence=createFence(),adapter=install(sy,fence);

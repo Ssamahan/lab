@@ -1,0 +1,36 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {JSDOM}=require('jsdom');
+const html=fs.readFileSync(path.join(__dirname,'../reset.html'),'utf8');
+const scripts=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+assert.equal(scripts.length,1,'the repair utility runs as one self-contained inline script');
+assert(!scripts[0][1].includes('src='),'the repair page does not load external JavaScript');
+assert(!/supabase\.co|\/auth\/v1|access_token|refresh_token/i.test(scripts[0][2]),'the recovery page does not contact auth or process tokens');
+assert(/Content-Security-Policy/.test(html)&&/default-src 'none'/.test(html),'the standalone utility has a restrictive CSP');
+function openWith(raw){
+ const dom=new JSDOM(html,{url:'https://lab.smhnklvn.workers.dev/reset.html',runScripts:'outside-only'});
+ const w=dom.window;
+ w.localStorage.setItem('labSystems.v1',raw);
+ let writes=0;const setItem=w.Storage.prototype.setItem;
+ w.Storage.prototype.setItem=function(){writes++;return setItem.apply(this,arguments);};
+ w.eval(scripts[0][2]);
+ return {dom,w,writes:()=>writes};
+}
+const attack='<img src=x onerror="window.__resetXss=1">';
+const malformed=openWith('{"samples": [} '+attack);
+assert.equal(malformed.w.document.querySelector('#regBody img'),null,'malformed local register text is displayed as safe text');
+assert.equal(malformed.w.__resetXss,undefined,'corrupted local data cannot execute markup on the repair page');
+assert.match(malformed.w.document.querySelector('#regBody').textContent,/not readable/i);
+assert.equal(malformed.writes(),0,'opening the page does not rewrite local register data');
+malformed.dom.window.close();
+const wrongShape=openWith(JSON.stringify({samples:{length:attack},staff:[]}));
+assert.equal(wrongShape.w.document.querySelector('#regBody img'),null,'unexpected register shape cannot inject HTML');
+assert.equal(wrongShape.w.__resetXss,undefined);
+wrongShape.dom.window.close();
+const valid=openWith(JSON.stringify({samples:[{collectionDate:'2026-01-02'}],staff:[{}],audit:[]}));
+assert.match(valid.w.document.querySelector('#regBody').textContent,/1 orders across 1 month\(s\) · 1 staff/);
+assert.equal(valid.writes(),0,'a valid register is only inspected, not modified');
+valid.dom.window.close();
+console.log('reset-offline-safety: self-contained CSP, local-data XSS defense, zero register writes and read-only inspection passed');

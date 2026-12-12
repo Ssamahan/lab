@@ -5,6 +5,10 @@
 'use strict';
 const U=window.LSU; const C=window.LSC; const A={}; window.LS=window.LS||{}; LS.auth=A;
 const SESSION_KEY='labSystems.session.v2';
+function configuredAuthProvider(){
+  try{const flag=document.querySelector('meta[name="lab-auth-provider"]');return String((flag&&flag.content)||'local').trim().toLowerCase()||'local';}
+  catch(_){return 'local';}
+}
 /* Passwords are stored as salted PBKDF2-HMAC-SHA256 (310 000 iterations), derived in
    assets/js/core/crypto.js over WebCrypto. Earlier builds stored one unsalted SHA-256
    pass here in a public repository — equivalent to publishing the password with a
@@ -83,10 +87,18 @@ A.VISITOR={id:'u0', name:'Visitor', role:'Viewer', username:'visitor', email:'',
   title:'Public visitor · read only', twoFactor:false, visitor:true};
 A.isVisitor=function(){ return !!(A.user && A.user.visitor); };
 A.enterAsVisitor=function(){
+  let logoutResult=null;
+  if(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff'&&A.user&&!A.isVisitor())
+    logoutResult=A.logout();
+  else if(A.closeNames)A.closeNames();
   A.user=A.VISITOR;
   A.session={userId:'u0', visitor:true, started:Date.now(), last:Date.now(),
     expires:Date.now()+1000*60*60*8, persist:false, method:'visitor'};
   try{ sessionStorage.setItem(SESSION_KEY, JSON.stringify(A.session)); }catch(e){}
+  if(logoutResult&&typeof logoutResult.then==='function')logoutResult.then(result=>{
+    if(result&&result.ok===false&&LS.ui&&LS.ui.toast)
+      LS.ui.toast('Visitor view is open, but the server could not confirm staff sign-out. Reconnect and sign out before leaving this device.',{type:'warn',duration:10000});
+  }).catch(()=>{if(LS.ui&&LS.ui.toast)LS.ui.toast('Visitor view is open, but server sign-out could not be confirmed.',{type:'warn',duration:10000});});
   return A.user;
 };
 A.ROLES=['Admin','Manager','Technologist','Reviewer','Viewer'];
@@ -160,6 +172,12 @@ A.canAs=function(role,action){
   return (PERMS[role]||PERMS['Read-only']).indexOf(action)>=0;
 };
 A.init=function(){
+  const configured=configuredAuthProvider();
+  if(configured!=='local'&&(configured!=='supabase-bff'||!LS.authAdapter||LS.authAdapter.provider!=='supabase-bff')){
+    A.session=null;A.user=null;
+    try{localStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(SESSION_KEY);}catch(e){}
+    return null;
+  }
   A.applySavedRoles();
   let s=null;
   try{ s=JSON.parse(localStorage.getItem(SESSION_KEY)||sessionStorage.getItem(SESSION_KEY)||'null'); }catch(e){}
@@ -245,9 +263,13 @@ A.setNamesPasswordPolicy=function(on){
 };
 A.namesOpen=function(){
   if(!A.can('patient_names')) return false;
-  /* Kelvin requested names remain visible for his signed-in session. */
-  if(A.user&&A.user.id==='u1') return true;
-  if(!(namesUntil>Date.now())){ namesUntil=0; namesBy=null; return false; }
+  /* Only the device-local owner account has this legacy exception. A server identity
+     must never inherit it through a coincidentally matching local account ID. */
+  if((!LS.authAdapter||LS.authAdapter.provider==='local')&&A.user&&A.user.id==='u1') return true;
+  if(!(namesUntil>Date.now())||!A.user||!A.user.username||namesBy!==A.user.username){
+    if(namesUntil||namesBy){namesUntil=0;namesBy=null;persistNames();}
+    return false;
+  }
   return true;
 };
 A.namesUntil=function(){ return A.namesOpen()?namesUntil:0; };
@@ -290,6 +312,8 @@ function clearFailures(username){
 A.failWait=failWait;
 
 A.login=async function({username,password,code,remember}){
+  if(configuredAuthProvider()!=='local')
+    return {ok:false,reason:'This deployment requires its configured server sign-in. Device-local sign-in is disabled.'};
   const wait=failWait(username);
   if(wait>0) return {ok:false, reason:'Too many tries. Wait '+(wait>=60?Math.ceil(wait/60)+' minutes':wait+' seconds')+' before the next attempt.', throttled:true};
   const u=USERS.find(x=>x.username.toLowerCase()===String(username||'').trim().toLowerCase());
@@ -369,11 +393,22 @@ A.logAttempt=function(ok,u){
 };
 A.logout=function(){
   if(LS.privateNames) LS.privateNames.signOut();
+  let serverLogout=null;
+  try{
+    if(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff'){
+      if(typeof LS.authAdapter.clearServerSession==='function')LS.authAdapter.clearServerSession();
+      serverLogout=window.LSBff&&typeof window.LSBff.signOut==='function'
+        ?window.LSBff.signOut()
+        :Promise.resolve({ok:false,reason:'Server session revocation could not be confirmed.'});
+    }
+  }catch(_){serverLogout=Promise.resolve({ok:false,reason:'Server session revocation could not be confirmed.'});}
   const who=A.user&&A.user.name;
+  A.closeNames();
   A.user=null; A.session=null;
   try{ localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); }catch(e){}
   LS.store.audit({action:'auth.logout', entity:'security', detail:(who||'User')+' signed out'});
   LS.store.save();
+  return serverLogout||{ok:true};
 };
 A.setPassword=async function(userId,next,opts){
   const u=USERS.find(x=>x.id===userId); if(!u) return {ok:false, reason:'Unknown account.'};
@@ -425,6 +460,7 @@ A.toggle2FA=async function(userId,on){ return on?{ok:false, reason:'Use “Set u
 
 A.guard=function(action){
   if(A.can(action||'edit')) return true;
+  if(!A.user){ LS.ui.toast('Your sign-in is no longer active. Sign in again; your local records and queued changes remain on this device.',{type:'warn'}); return false; }
   LS.ui.toast('Your role ('+A.user.role+') is read-only for this action. Ask the Lab Manager for access.',{type:'warn'});
   return false;
 };
@@ -436,6 +472,12 @@ A.mount=function(onSuccess){
   screen.hidden=false;
   const tabs=U.$$('[data-auth-tab]',screen);
   const panels={pass:screen.querySelector('#authPassPanel'), otp:screen.querySelector('#authOtpPanel'), rotate:screen.querySelector('#authRotatePanel')};
+  /* The old one-time-code panel verified only a device-local secret. It is not a
+     Supabase MFA challenge and must not appear as if it protected BFF sessions. */
+  if(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff'){
+    const otpTab=screen.querySelector('#authOtpTab'); if(otpTab) otpTab.hidden=true;
+    if(panels.otp) panels.otp.hidden=true;
+  }
   let mode='pass';
   const setMode=m=>{ mode=m; tabs.forEach(t=>t.classList.toggle('on',t.dataset.authTab===m)); Object.keys(panels).forEach(k=>{ if(panels[k]) panels[k].hidden=k!==m; }); };
   tabs.forEach(t=>t.onclick=()=>setMode(t.dataset.authTab));

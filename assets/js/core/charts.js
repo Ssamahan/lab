@@ -20,6 +20,12 @@ function smoothPath(pts){
   }
   return d;
 }
+function linearPath(pts){
+  if(!pts.length) return '';
+  let d='M'+pts[0][0].toFixed(2)+' '+pts[0][1].toFixed(2);
+  for(let i=1;i<pts.length;i++) d+=' L'+pts[i][0].toFixed(2)+' '+pts[i][1].toFixed(2);
+  return d;
+}
 function niceMax(v){ if(v<=5) return 5; const p=Math.pow(10,Math.floor(Math.log10(v))); return Math.ceil(v/p*2)/2*p; }
 function gradId(seed){ return 'g'+Math.abs(U.hash(String(seed))).toString(36); }
 
@@ -90,7 +96,9 @@ C.line=function(el,cfg){
         paths+='<circle cx="'+pts[0][0].toFixed(1)+'" cy="'+pts[0][1].toFixed(1)+'" r="3.4" fill="'+s.color+'" opacity=".9"/>';
         return;
       }
-      const d=smoothPath(pts);
+      /* Use straight segments where chart data is a series of observations; cubic
+         interpolation can imply values between measurements that were never made. */
+      const d=cfg.smooth===false?linearPath(pts):smoothPath(pts);
       if(s.area!==false && segs.length===1) paths+='<path d="'+d+' L'+pts[pts.length-1][0].toFixed(1)+' '+(H-pad.b)+' L'+pts[0][0].toFixed(1)+' '+(H-pad.b)+' Z" fill="url(#'+gid+')" class="area"/>';
       if(s.dashed) paths+='<path d="'+d+'" fill="none" stroke="'+s.color+'" stroke-width="1.4" stroke-dasharray="4 4" opacity=".7"/>';
       else paths+='<path class="path-line" d="'+d+'" stroke="'+s.color+'" pathLength="1" style="stroke-dasharray:1;stroke-dashoffset:1;animation:drawIn '+(cfg.drawMs||1500)+'ms var(--ease) forwards'+(pi?'':'')+'"/>';

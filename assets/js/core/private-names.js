@@ -6,16 +6,22 @@ const P=LS.privateNames={}, S=LS.store;
 const URL='https://xakoyknvkktpcmyecoxx.supabase.co';
 const KEY='sb_publishable_LP464vGRnwj3g-i6FtgxcA_WOU1R3k7'; // public key, NOT a secret
 const META='labSystems.privateNames.baseline.v1';
-let token=null, expires=0, busy=null, timer=null, ticker=null, resolving=false, rerun=false, conflicts=[], message='Private name sync: not signed in';
+let token=null, expires=0, busy=null, timer=null, ticker=null, resolving=false, rerun=false, conflicts=[], message='Private name sync: not signed in', reportMeta=null;
+/* What the last read of the workbook copy saw — when Drive was read, which tabs,
+   which tabs could not be read — for the Reports screen to say where its months
+   come from. Never the workbook's contents. */
+P.reportMeta=()=>reportMeta?Object.assign({},reportMeta):null;
+const isoDate=v=>{ if(!v) return null; const s=String(v).trim().replace(' ','T').replace(/([+-]\d{2})$/,'$1:00'); const d=new Date(s); return isNaN(d)?null:d.toISOString(); };
 function showStatus(){document.querySelectorAll('[data-private-status]').forEach(el=>{el.textContent=message;});}
 /* Only unmistakable display placeholders are treated as missing, never arbitrary names. */
 function missingName(value){
   return value==null || (typeof value==='string' && (!value.trim() || /^[-–—]$/.test(value.trim()) || value.trim()===window.LSU.CONFIDENTIAL));
 }
-function allowed(){ return !!(LS.auth.user && LS.auth.user.id==='u1' && !(LS.auth.isVisitor&&LS.auth.isVisitor())); }
+function bffMode(){ return !!(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff'); }
+function allowed(){ return !!(LS.auth.user && LS.auth.user.id==='u1' && !(LS.auth.isVisitor&&LS.auth.isVisitor()) && !bffMode()); }
 function baselines(){ try{const m=JSON.parse(localStorage.getItem(META)||'{}'); return m&&typeof m==='object'?m:{};}catch(e){return {};}}
 function saveBase(m){ try{localStorage.setItem(META,JSON.stringify(m));return true;}catch(e){return false;} }
-function guard(){ if(!allowed()||!token||Date.now()>=expires) throw Error('Sign in to private names again.'); }
+function guard(){ if(bffMode()) throw Error('Private-name sync is deferred until a server-backed route is available.'); if(!allowed()||!token||Date.now()>=expires) throw Error('Sign in to private names again.'); }
 function headers(){ guard(); return {'apikey':KEY,'Authorization':'Bearer '+token,'Content-Type':'application/json'}; }
 async function request(path,opts){
   const ac=new AbortController(), timeout=setTimeout(()=>ac.abort(),25000);
@@ -46,6 +52,7 @@ async function append(id,name,parent){
   return data;
 }
 P.signIn=async function(email,password){
+  if(bffMode()) throw Error('Private-name sign-in is deferred until a server-backed route is available.');
   if(!allowed()) throw Error('Sign in as Kelvin in the app first.');
   P.signOut();
   const j=await request('/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify({email:String(email).trim(),password:String(password)})});
@@ -58,22 +65,38 @@ P.signIn=async function(email,password){
   ticker=setInterval(()=>{ if(!P.connected()){if(token){message='Private names session expired; sign in again';showStatus();}return;} if(document.visibilityState!=='hidden') P.schedule(); },60000);
   return P.sync();
 };
-P.signOut=function(){token=null;expires=0;if(S.clearReportSource) S.clearReportSource();conflicts=[];message='Private name sync: not signed in';if(timer) clearTimeout(timer);timer=null;if(ticker)clearInterval(ticker);ticker=null;rerun=false;showStatus();};
-P.connected=()=>{const ok=allowed()&&!!token&&Date.now()<expires; if(!ok&&S.hasReportSource&&S.hasReportSource()) S.clearReportSource(); return ok;};
+P.signOut=function(){token=null;expires=0;reportMeta=null;if(S.clearReportSource) S.clearReportSource();conflicts=[];message='Private name sync: not signed in';if(timer) clearTimeout(timer);timer=null;if(ticker)clearInterval(ticker);ticker=null;rerun=false;showStatus();};
+P.connected=()=>{const ok=!bffMode()&&allowed()&&!!token&&Date.now()<expires; if(!ok&&S.hasReportSource&&S.hasReportSource()) S.clearReportSource(); return ok;};
 P.loadReportSource=async function(){
   guard();
   if(typeof DecompressionStream!=='function') throw Error('This browser cannot open the protected history; use a current browser.');
   const session=token, data=await request('/rest/v1/rpc/private_report_workbook',{method:'POST',headers:headers(),body:'{}'});
   guard(); if(session!==token) throw Error('The private session changed.');
-  if(!data||typeof data.gzip_base64!=='string'||!data.sha256) throw Error('No protected workbook history is available.');
+  if(!data||typeof data.gzip_base64!=='string'||!/^[a-f0-9]{64}$/.test(data.sha256||'')) throw Error('No protected workbook history is available.');
+  if(data.gzip_base64.length>16*1024*1024) throw Error('Protected history exceeds the size limit.');
   const binary=atob(data.gzip_base64), bytes=new Uint8Array(binary.length);
   for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
   if(hash!==data.sha256) throw Error('Protected history failed its integrity check.');
   const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-  const payload=JSON.parse(await new Response(stream).text());
+  const reader=stream.getReader(),decoder=new TextDecoder();let text='',decodedBytes=0;
+  for(;;){
+    const part=await reader.read();if(part.done)break;
+    decodedBytes+=part.value.byteLength;
+    if(decodedBytes>40*1024*1024){try{await reader.cancel();}catch(_){}throw Error('Protected history exceeds the size limit.');}
+    text+=decoder.decode(part.value,{stream:true});
+  }
+  text+=decoder.decode();
+  const payload=JSON.parse(text);
   guard(); if(session!==token) throw Error('The private session changed.');
-  if(!S.setReportSource(payload.months,payload.workbookCells)) throw Error('Protected history has an invalid format.');
+  /* Refuse the legacy full-cell snapshot. Only a reviewed, aggregate-only v2 payload
+     may enter the browser; raw sheets and their formulas are never loaded. */
+  if(!payload||payload.schemaVersion!==2||!payload.privacy||payload.privacy.status!=='approved'||payload.privacy.rawCellsIncluded!==false
+      ||!payload.quality||payload.quality.status!=='approved'||Object.hasOwn(payload,'workbookCells')||Object.hasOwn(payload,'workbookCellVersions'))
+    throw Error('Protected history has not passed the aggregate-only privacy review.');
+  if(!S.setReportSource(payload.months,{})) throw Error('Protected history has an invalid format.');
+  reportMeta={fetchedAt:payload.fetchedAt||null,created_at:isoDate(data.created_at),tabs:Array.isArray(payload.tabs)?payload.tabs.slice():[],issues:Array.isArray(payload.issues)?payload.issues.map(i=>String(i&&i.message||'Tab needs review')):[]};
+  S.emit('report.meta');
   return Object.keys(payload.months).length;
 };
 /* Results remain in memory only; they never enter the shared register or its exports. */

@@ -7,6 +7,9 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
 (async()=>{
   const {w,go}=await boot('#/samples');
   const doc=w.document, db=()=>w.LS.store.db();
+  /* Test an Admin account other than Kelvin, whose names intentionally stay open for
+     his signed-in session. */
+  w.eval("LS.auth.user={id:'u2',username:'test-admin',name:'Test Admin',role:'Admin'}; LS.auth.closeNames();");
 
   /* ── one name with a value, one record that never had one, and enough orders that
         a paged list would have hidden most of them ─────────────────────── */
@@ -69,7 +72,7 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   await go('#/samples');
   ok(/Confidential/.test(doc.querySelector('#smpBody').textContent),'a visitor reads Confidential');
   ok(!/Uwase Aline/.test(doc.querySelector('#smpBody').textContent),'and never a name');
-  w.eval("LS.auth.user={id:'u1',username:'kelvin',name:'Kelvin SAMAHANI',role:'Admin'};");
+  w.eval("LS.auth.user={id:'u2',username:'test-admin',name:'Test Admin',role:'Admin'}; LS.auth.closeNames();");
 
   /* ── the freshness chip ────────────────────────────────────────────── */
   await go('#/samples');
@@ -91,18 +94,14 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
 
   /* ── a pull lands on the screen without a reload ───────────────────── */
   const before=rows();
-  w.eval(`
-    (function(){
-      var copy=JSON.parse(JSON.stringify(LS.store.db()));
-      copy.samples.push({id:'smFresh',sampleId:'RBC10269999',patientName:'Mukamana Alice',patientId:'999111',
-        sex:'Female',test:'Blood Culture',testCode:'BC',hospital:'CHUK',healthFacility:'Ruli DH',
-        district:'Gakenke',collectionDate:'2026-10-27',collectionAt:'2026-10-27T09:00:00',status:'Registered',
-        priority:'Routine',tatTargetDays:4,collector:'Kelvin SAMAHANI',source:'register',manifestId:null,
-        tests:['Cytology','Gram Stain','Blood Culture']});
-      LS.sync.applyRemote({data:copy, revision:99, updated_at:new Date().toISOString(), updated_by:'the PC'});
-    })();
-  `);
-  await tick(500);
+  const copy=JSON.parse(JSON.stringify(w.LS.store.db()));
+  copy.samples.push({id:'smFresh',sampleId:'RBC10269999',patientName:'Mukamana Alice',patientId:'999111',
+    sex:'Female',test:'Blood Culture',testCode:'BC',hospital:'CHUK',healthFacility:'Ruli DH',
+    district:'Gakenke',collectionDate:'2026-10-27',collectionAt:'2026-10-27T09:00:00',status:'Registered',
+    priority:'Routine',tatTargetDays:4,collector:'Kelvin SAMAHANI',source:'register',manifestId:null,
+    tests:['Cytology','Gram Stain','Blood Culture']});
+  await w.LS.sync.applyRemote({data:copy, revision:99, updated_at:new Date().toISOString(), updated_by:'the PC'});
+  await tick(100);
   ok(rows()===before+1,'a pulled order appears on the screen by itself ('+before+'→'+rows()+')');
   ok(/RBC10269999/.test(doc.querySelector('#smpBody').textContent),'and it is the order the PC sent');
   ok(!/Mukamana Alice/.test(doc.querySelector('#smpBody').textContent),'with its name masked, because the names are closed on this device');

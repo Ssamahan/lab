@@ -1506,62 +1506,12 @@ function normalize(db){
       && String(t.start)==='2026-07-24'
       && (t.attendees||[]).slice().sort().join(',')==='s3,s4'));
   }
-  /* v6.9.83 — the monthly HMIS report opens on October 2026, transcribed line by
-     line from the signed sheet the laboratory sent the district (section IX and the
-     blood-supply table in section VIII). Nothing is estimated: a line that carried
-     no figure is left empty, and every total on the screen is computed from what is
-     stored here rather than typed in twice. */
+  /* v6.9.213 — the monthly HMIS report no longer ships a transcribed copy of one
+     month. Past months come from the district workbook copy (private session) or
+     from what was recorded on this device; a month stored before is never removed. */
   if(!db.meta.reportingV691){
     db.meta.reportingV691=1;
     db.reporting=db.reporting||{lines:[],months:{}};
-    if(!db.reporting.months['2026-10']){
-      const V=(pos,neg,a0,a1,a2,total)=>({pos:pos||0,neg:neg||0,a0:a0||0,a1:a1||0,a2:a2||0,total:total||0});
-      db.reporting.months['2026-10']={
-        month:'2026-10',
-        meta:{service:'Laboratory',catchment:115897,year:'2026/2027',monthName:'October',
-          sector:'Ruli',district:'Gakenke',charge:'Kelvin SAMAHANI',qualification:'A0',
-          sentDate:'2026-11-01',received:'',enteredInDhis:'',
-          source:'Transcribed from the signed October 2026 HMIS sheet'},
-        values:{
-          m1:V(2,86,51,37), m11:V(2,0,0,2), m12:V(0), m13:V(0), m14:V(0), m15:V(0),
-          r1:V(0),
-          s1:V(0,0,0,0,0,268),
-          s31:V(0), s32:V(0), s33:V(0), s34:V(0), s35:V(0), s36:V(58), s37:V(4),
-          s38:V(0), s39:V(0), s310:V(6), s311:V(43),
-          u41:V(11,24), u42:V(41,78), u43:V(31,49),
-          b51a:V(8,59), b51b:V(8,59), b51c:V(0,0,0,0,0,0),
-          b52a:V(0,0), b52b:V(0,0), b52c:V(0,0,0,0,0,0),
-          b53a:V(6,529), b53b:V(6,529), b53c:V(0,0,0,0,0,0),
-          x61:V(0,0), x62:V(0,0), x63:V(0,0,0,0,0,0), x64:V(0,0,0,0,0,1364),
-          x65:V(0,0,0,0,0,917), x66:V(0,0,0,0,0,938), x67:V(0,0,0,0,0,1022),
-          x68:V(0,0,0,0,0,41), x69:V(0,0,0,0,0,0),
-          x610:V(0,0), x611:V(0,1), x612:V(5,431), x613:V(0,0),
-          c7:V(0,0,0,0,0,1),
-          oUrea:V(0,929), oAsat:V(0,913), oNa:V(0,251), oK:V(0,249), oCl:V(0,241),
-          oCa:V(0,82), oDB:V(0,132), oTB:V(0,138), oRF:V(8,92), oCRP:V(0,0),
-          oASLO:V(20,88), oGGT:V(0,0), oCHO:V(0,76), oTrig:V(0,73), oTP:V(0,69),
-          oEID:V(0,0), oRecency:V(0,4), oHBVVL:V(4,1), oHCVVL:V(0,0),
-          oCompat:V(0,19), oBGRh:V(0,406), oTransfusion:V(0,51), oTBGXP:V(4,59),
-          oTBLAM:V(0,0), oTBSmear:V(0,1), oSperm:V(0,3), oHPylori:V(69,204),
-          oBleeding:V(0,34), oKetone:V(0,0), oClotting:V(0,37), oIAT:V(0,13),
-          oEffusion:V(0,0), oCovid:V(0,0), oNitrites:V(0,0), oUrinalysis:V(0,0),
-          oCapSugar:V(0,71), oSerumAlb:V(0,0),
-          xMpox:V(0,0), xMeasles:V(0,1)
-        },
-        blood:{
-          'A-':{open:0,req:0,recv:0,used:0,expired:0,returned:0},
-          'A+':{open:2,req:2,recv:2,used:2,expired:0,returned:0},
-          'AB-':{open:0,req:0,recv:0,used:0,expired:0,returned:0},
-          'AB+':{open:0,req:3,recv:3,used:3,expired:0,returned:0},
-          'B+':{open:2,req:25,recv:25,used:24,expired:0,returned:0},
-          'B-':{open:0,req:0,recv:0,used:0,expired:0,returned:0},
-          'O+':{open:2,req:22,recv:22,used:20,expired:0,returned:0},
-          'O-':{open:0,req:2,recv:2,used:2,expired:0,returned:0}
-        },
-        notes:'',
-        touchedAt:'2026-11-01T00:00:00.000Z'
-      };
-    }
   }
   /* v6.9.67 — December goes easiest on Bernadette. Her record carries December
      2026 as a month she is not put on the nights for, so the December draft gives
@@ -1988,7 +1938,8 @@ S._persist=function(prepared){
     dirty=false;
     try{ window.dispatchEvent(new CustomEvent('ls:saved',{detail:{bytes:json.length}})); }catch(e){}
     try{ const ch=new BroadcastChannel('lab-systems'); ch.postMessage({type:'saved',at:Date.now()}); ch.close(); }catch(e){}
-  }catch(e){ console.warn('save failed',e.message); try{ window.dispatchEvent(new CustomEvent('ls:saveerror',{detail:e})); }catch(_){} }
+    return true;
+  }catch(e){ console.warn('save failed',e.message); try{ window.dispatchEvent(new CustomEvent('ls:saveerror',{detail:e})); }catch(_){} return false; }
 };
 /* The storage key, and a way to adopt what another tab wrote. Without this two windows
    of the same browser quietly diverge until one is closed. */
@@ -2409,7 +2360,7 @@ S.reportLines=function(){
     // actually contains recorded figures against its stable auto-generated ID.
     if(retiredHep(t)){
       const id='auto:'+key.toLowerCase().replace(/[^a-z0-9]+/g,'-');
-      const months=Object.values((db.reporting&&db.reporting.months)||{}).concat(Object.values(reportSource));
+      const months=Object.values((db.reporting&&db.reporting.months)||{}).concat(Object.values(reportSource),Object.values(reportVaultSource));
       if(!months.some(m=>m&&m.values&&m.values[id]&&Object.values(m.values[id]).some(v=>v!=null))) return;
     }
     rows.push({id:'auto:'+key.toLowerCase().replace(/[^a-z0-9]+/g,'-'),no:'',label:key,
@@ -2418,31 +2369,102 @@ S.reportLines=function(){
   });
   return rows;
 };
-// Read-only historical source, held only while the private session is active.
-// It is never inserted into, or published with, the shared register.
+// The protected workbook snapshot is held only during the private session; raw
+// workbook cells are never retained by this store.
 let reportSource={}, reportRaw={};
+// Conflicting shared-vault workbook rows stay in memory as a read-only preview; they
+// are never inserted into, or published with, the device's reporting register.
+let reportVaultSource={};
+const sourceMonthKey=/^\d{4}-(0[1-9]|1[0-2])$/;
+const sourceMetricId=/^(?:[a-z][a-z0-9]{0,40}|auto:[a-z0-9-]{1,60})$/i;
+const sourceMetricField=/^(?:pos|neg|a0|a1|a2|total|open|req|recv|used|expired|returned)$/;
+const sourceBloodGroups=new Set(['A-','A+','AB-','AB+','B-','B+','O-','O+']);
+const sourceCount=n=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
+function sourceMetricMap(value,blood){
+  if(!value||typeof value!=='object'||Array.isArray(value))return false;
+  return Object.entries(value).every(([id,row])=>{
+    if(blood?!sourceBloodGroups.has(id):!sourceMetricId.test(id))return false;
+    if(!row||typeof row!=='object'||Array.isArray(row))return false;
+    return Object.entries(row).every(([field,n])=>sourceMetricField.test(field)&&sourceCount(n));
+  });
+}
+function sourceReviewIsSafe(item){
+  if(!item||typeof item!=='object'||Array.isArray(item))return false;
+  if(item.kind==='source-conflict')return ['values','blood'].includes(item.group)&&(item.group==='blood'?sourceBloodGroups.has(item.id):sourceMetricId.test(item.id||''))&&sourceMetricField.test(item.field||'')&&sourceCount(item.originalValue)&&sourceCount(item.incomingValue)&&Object.keys(item).every(k=>['kind','group','id','field','originalValue','incomingValue'].includes(k));
+  if(!['total-mismatch','source-warning'].includes(item.kind))return false;
+  const allowed=new Set(['kind','lineId','pos','neg','sourceTotal','calculated','under5','over5','sourceRow']);
+  return Object.keys(item).every(k=>allowed.has(k))&&Object.entries(item).every(([k,v])=>k==='kind'||(k==='lineId'&&(v===null||typeof v==='string'&&sourceMetricId.test(v)))||sourceCount(v));
+}
+function safeSourceMonth(key,m){
+  if(!sourceMonthKey.test(key)||!m||typeof m!=='object'||Array.isArray(m)||m.month!==key)return false;
+  const allowed=new Set(['month','meta','values','blood','sourceReview','unmatched']);
+  if(!Object.keys(m).every(k=>allowed.has(k))||!sourceMetricMap(m.values,false)||!sourceMetricMap(m.blood,true))return false;
+  if(m.unmatched!==undefined&&(!Array.isArray(m.unmatched)||m.unmatched.length))return false;
+  const meta=m.meta||{};
+  const metaKeys=new Set(['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs','catchment']);
+  if(typeof meta!=='object'||Array.isArray(meta)||Object.keys(meta).some(k=>!metaKeys.has(k)))return false;
+  if(meta.catchment!==undefined&&!sourceCount(meta.catchment))return false;
+  if(meta.source!==undefined&&meta.source!=='District monthly workbook')return false;
+  if(meta.tab!==undefined&&meta.tab!=='month:'+key)return false;
+  if(meta.sourceStatus!==undefined&&!['ok','partial'].includes(meta.sourceStatus))return false;
+  for(const k of ['rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs'])if(meta[k]!==undefined&&!sourceCount(meta[k]))return false;
+  if(meta.source==='District monthly workbook'){
+    if(meta.tab!=='month:'+key||!['ok','partial'].includes(meta.sourceStatus)||
+        !['rowCount','sourceWarningCount','unmappedCount','unclearCount'].every(k=>sourceCount(meta[k])))return false;
+    const needsReview=meta.sourceWarningCount>0||meta.unmappedCount>0||meta.unclearCount>0||(meta.duplicateTabs||0)>0;
+    if(meta.sourceStatus!==(needsReview?'partial':'ok'))return false;
+  }
+  return m.sourceReview===undefined||Array.isArray(m.sourceReview)&&m.sourceReview.every(sourceReviewIsSafe);
+}
 S.setReportSource=function(months,raw){
-  if(!months||typeof months!=='object'||Array.isArray(months)) return false;
+  if(!months||typeof months!=='object'||Array.isArray(months)||!Object.keys(months).length)return false;
+  /* Raw worksheet cells, formulas and unmatched labels are never retained in the UI. */
+  if(raw!==undefined&&raw!==null&&(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).length))return false;
   const clean={};
   for(const [key,m] of Object.entries(months)){
-    if(!/^\d{4}-\d{2}$/.test(key)||!m||m.month!==key||!m.values||!m.blood) return false;
+    if(!safeSourceMonth(key,m))return false;
     clean[key]=JSON.parse(JSON.stringify(m));
   }
-  reportSource=clean; reportRaw=(raw&&typeof raw==='object'&&!Array.isArray(raw))?raw:{}; S.emit('report.source'); return true;
+  reportSource=clean; reportRaw={}; S.emit('report.source'); return true;
 };
 S.clearReportSource=function(){reportSource={};reportRaw={};S.emit('report.source');};
+/* Rows read from the online report vault are an in-memory view only. Keep them apart
+   from the device's register so a conflicting or zero-only local month is never
+   overwritten merely because the online copy has figures. */
+S.setReportVaultSource=function(months){
+  if(!months||typeof months!=='object'||Array.isArray(months))return false;
+  const clean={};
+  for(const [key,m] of Object.entries(months)){
+    if(m&&m.meta&&m.meta.source==='District monthly workbook'&&safeSourceMonth(key,m))
+      clean[key]=JSON.parse(JSON.stringify(m));
+  }
+  reportVaultSource=clean; S.emit('report.vault.source'); return true;
+};
+S.clearReportVaultSource=function(){reportVaultSource={};S.emit('report.vault.source');};
+S.reportVaultSourceMonths=()=>Object.keys(reportVaultSource);
+S.reportVaultSourceMonth=key=>reportVaultSource[key]?JSON.parse(JSON.stringify(reportVaultSource[key])):null;
 S.reportSourceSheets=()=>Object.keys(reportRaw);
 S.reportSourceCells=name=>Array.isArray(reportRaw[name])?reportRaw[name]:[];
 S.hasReportSource=()=>Object.keys(reportSource).length>0;
-S.hasReportSourceMonth=key=>!!reportSource[key];
+S.hasProtectedReportMonth=key=>!!reportSource[key];
+S.hasReportVaultSourceMonth=key=>!!reportVaultSource[key];
+S.hasReportSourceMonth=key=>S.hasProtectedReportMonth(key)||S.hasReportVaultSourceMonth(key);
+S.reportLocalMonths=function(){
+  const r=S.db().reporting||{};
+  return Object.keys(r.months||{}).sort().reverse();
+};
+S.reportLocalMonth=function(key){
+  const local=((S.db().reporting||{}).months||{})[key];
+  return local||reportBlank(key);
+};
 const reportReviewKey=x=>JSON.stringify([x.kind,x.lineId,x.sourceRow,x.field,x.pos,x.neg,x.sourceTotal,x.under5,x.over5,x.sourceValue,x.deviceValue]);
 S.reportMonths=function(){
   const r=S.db().reporting||{};
-  return Array.from(new Set(Object.keys(r.months||{}).concat(Object.keys(reportSource)))).sort().reverse();
+  return Array.from(new Set(Object.keys(r.months||{}).concat(Object.keys(reportSource),Object.keys(reportVaultSource)))).sort().reverse();
 };
 S.reportMonth=function(key){
   const local=((S.db().reporting||{}).months||{})[key];
-  const src=reportSource[key];
+  const src=reportSource[key]||reportVaultSource[key];
   if(!src){
     if(local&&Array.isArray(local.sourceReview)&&local.sourceReview.some(x=>x.kind==='malaria-negative-meaning'))
       return Object.assign({},local,{sourceReview:local.sourceReview.filter(x=>x.kind!=='malaria-negative-meaning')});
@@ -2454,20 +2476,48 @@ S.reportMonth=function(key){
   // Age splits and positivity are parallel HMIS dimensions; preserve the source
   // warning in the immutable snapshot but do not flag it as an error.
   const flags=(out.sourceReview||[]).filter(x=>x.kind!=='malaria-negative-meaning');
+  // Compare the device copy against the source without changing either one. A
+  // device month containing only zeros is not a useful substitute for the workbook:
+  // show the source copy in the report view, while keeping every saved zero intact.
+  const rowHasValues=row=>Object.values(row||{}).some(v=>v!=null&&v!==''&&Number.isFinite(+v));
+  const rowHasNonZero=row=>Object.values(row||{}).some(v=>v!=null&&v!==''&&Number.isFinite(+v)&&Number(v)!==0);
+  const mapHasValues=map=>Object.values(map||{}).some(rowHasValues);
+  const mapHasNonZeroValues=map=>Object.values(map||{}).some(rowHasNonZero);
+  const localHasValues=mapHasValues(local&&local.values)||mapHasValues(local&&local.blood);
+  const localHasNonZeroValues=mapHasNonZeroValues(local&&local.values)||mapHasNonZeroValues(local&&local.blood);
+  let deviceConflictCount=0;
   const merge=(kind,base,over)=>{
     base=base||{};
     Object.keys(over||{}).forEach(id=>{
       const before=base[id]||{}, incoming=over[id]||{};
       Object.keys(incoming).forEach(field=>{
-        if(incoming[field]!=null&&before[field]!=null&&Number(incoming[field])!==Number(before[field]))
+        if(incoming[field]!=null&&before[field]!=null&&Number(incoming[field])!==Number(before[field])){
+          deviceConflictCount++;
           flags.push({kind:'device-conflict',lineId:kind==='examination'?id:null, label:kind==='blood'?'Blood group '+id:id,
             field,sourceValue:before[field],deviceValue:incoming[field]});
+        }
       });
       base[id]=Object.assign({},before,incoming);
     });
     return base;
   };
-  out.values=merge('examination',out.values,own.values); out.blood=merge('blood',out.blood,own.blood);
+  const mergedValues=merge('examination',out.values,own.values);
+  const mergedBlood=merge('blood',out.blood,own.blood);
+  const sourceViewGroups=[];
+  const sourceHasValues=mapHasValues(src.values)||mapHasValues(src.blood);
+  const useWorkbookView=!localHasNonZeroValues&&sourceHasValues;
+  if(useWorkbookView){
+    out.values=JSON.parse(JSON.stringify(src.values||{}));
+    out.blood=JSON.parse(JSON.stringify(src.blood||{}));
+    if(mapHasValues(src.values))sourceViewGroups.push('examination figures');
+    if(mapHasValues(src.blood))sourceViewGroups.push('blood supply figures');
+    out._sourceView='workbook-copy';
+    out._sourceViewLocalState=localHasValues?'zero-only':'blank';
+    out._sourceViewGroups=sourceViewGroups;
+  }else{
+    out.values=mergedValues; out.blood=mergedBlood;
+  }
+  if(deviceConflictCount)out._deviceConflictCount=deviceConflictCount;
   const reviewed=own.reviewedSource||{};
   out.sourceReview=flags.concat((own.sourceReview||[]).filter(x=>x.kind!=='malaria-negative-meaning')).map(x=>{
     const v=Object.assign({},x); if(reviewed[reportReviewKey(x)]) v.reviewedAt=reviewed[reportReviewKey(x)]; return v;
@@ -2481,7 +2531,7 @@ S.reportEnsure=function(key){
   return db.reporting.months[key];
 };
 S.reportSet=function(key,lineId,field,value){
-  if(reportSource[key]) return false; // Source edits need a private, conflict-safe sync path.
+  if(S.hasReportSourceMonth(key)) return false; // Source edits need a private, conflict-safe sync path.
   S.commit(db=>{
     db.reporting=db.reporting||{lines:[],months:{}};
     const m=db.reporting.months[key]||(db.reporting.months[key]=reportBlank(key));
@@ -2501,7 +2551,7 @@ S.reportSet=function(key,lineId,field,value){
   return true;
 };
 S.reportMeta=function(key,field,value){
-  if(reportSource[key]) return false;
+  if(S.hasReportSourceMonth(key)) return false;
   S.commit(db=>{
     db.reporting=db.reporting||{lines:[],months:{}};
     const m=db.reporting.months[key]||(db.reporting.months[key]=reportBlank(key));
@@ -2509,7 +2559,7 @@ S.reportMeta=function(key,field,value){
   },{action:'report.meta',entity:'reporting',entityId:key,detail:'Report identification · '+field});
 };
 S.reportBlood=function(key,group,field,value){
-  if(reportSource[key]) return false;
+  if(S.hasReportSourceMonth(key)) return false;
   S.commit(db=>{
     db.reporting=db.reporting||{lines:[],months:{}};
     const m=db.reporting.months[key]||(db.reporting.months[key]=reportBlank(key));
@@ -2820,7 +2870,7 @@ S.reportAcrossYears=function(key){
    a month of figures in hand. */
 S.reportImportConflicts=function(key,values,extra){
   const hasLocal=((S.db().reporting||{}).months||{})[key];
-  if(!hasLocal&&!reportSource[key]) return [];
+  if(!hasLocal&&!S.hasReportSourceMonth(key)) return [];
   const existing=S.reportMonth(key);
   const vals=(values&&values.values)?values.values:(values||{}), ex=extra||{};
   const conflicts=[];
@@ -2837,7 +2887,7 @@ S.reportImportConflicts=function(key,values,extra){
   return conflicts;
 };
 S.reportImportMonth=function(key, values, extra){
-  if(reportSource[key]) return false;
+  if(S.hasReportSourceMonth(key)) return false;
   if(!/^\d{4}-\d{2}$/.test(String(key))) return false;
   const vals=(values&&values.values)?values.values:(values||{});
   const ex=extra||{};
@@ -2877,7 +2927,7 @@ S.reportImportMonth=function(key, values, extra){
   return true;
 };
 S.reportMarkReviewed=function(key,index){
-  if(reportSource[key]) return false;
+  if(S.hasReportSourceMonth(key)) return false;
   const item=(S.reportMonth(key).sourceReview||[])[index];
   if(!item||item.reviewedAt) return false;
   if(LS.auth&&LS.auth.user&&!LS.auth.can('edit')) return false;
@@ -2886,7 +2936,7 @@ S.reportMarkReviewed=function(key,index){
     db.reporting=db.reporting||{lines:[],months:{}};
     const month=db.reporting.months[key]||(db.reporting.months[key]=reportBlank(key));
     month.reviewedSource=month.reviewedSource||{}; month.reviewedSource[fingerprint]=U.nowISO();
-    if(!reportSource[key]&&month.sourceReview&&month.sourceReview[index]) month.sourceReview[index].reviewedAt=U.nowISO();
+    if(!S.hasReportSourceMonth(key)&&month.sourceReview&&month.sourceReview[index]) month.sourceReview[index].reviewedAt=U.nowISO();
   },{action:'report.source.review',entity:'reporting',entityId:key,detail:'Source discrepancy reviewed; original figures retained'});
   return true;
 };
@@ -2914,7 +2964,7 @@ S.reportStashUnmatched=function(key,rows){
 /* Place rows by hand: the figures go into the month, and the wording is remembered as
    an alias of that line for every month that follows. */
 S.reportPlaceRows=function(key,places){
-  if(reportSource[key]) return 0;
+  if(S.hasReportSourceMonth(key)) return 0;
   const list=(places||[]).filter(p=>p&&p.lineId&&p.label);
   if(!list.length) return 0;
   const lines=S.reportLines(), prepared=[], targets={};
@@ -2972,7 +3022,7 @@ S.reportMonthStats=function(key){
 S.reportDeleteMonth=function(key){
   const months=S.reportMonths();
   if(months.indexOf(key)<0) return {ok:false, reason:'That month is not on file.'};
-  if(reportSource[key]) return {ok:false, reason:'This month belongs to the protected workbook source and cannot be deleted here.'};
+  if(S.hasReportSourceMonth(key)) return {ok:false, reason:'This month comes from a workbook source and cannot be deleted here.'};
   const stats=S.reportMonthStats(key);
   if(stats.empty&&months.length===1)
     return {ok:false, reason:'This is the only month on file and it holds nothing — there would be nothing left to show.'};
@@ -3878,22 +3928,139 @@ S.feed=function(){
 };
 
 /* ——— Backup / restore ——————————————————————— */
+const RESTORE_PREFIX='labSystems.restore.', RESTORE_DB='labSystems.restore.points.v1', RESTORE_STORE='points';
+let restoreSeq=0;
+function restoreKey(){ return RESTORE_PREFIX+Date.now()+'.'+(++restoreSeq)+'-'+Math.random().toString(36).slice(2,8); }
+function restoreKeys(){
+  const out=[];
+  for(let i=0;i<localStorage.length;i++){
+    const key=localStorage.key(i);
+    if(key&&key.indexOf(RESTORE_PREFIX)===0) out.push(key);
+  }
+  return out;
+}
+function openRestoreDB(){
+  if(!window.indexedDB) return Promise.reject(new Error('IndexedDB is not available'));
+  return new Promise((resolve,reject)=>{
+    let req;
+    try{ req=window.indexedDB.open(RESTORE_DB,1); }
+    catch(e){ reject(e); return; }
+    req.onupgradeneeded=()=>{
+      const db=req.result;
+      if(!db.objectStoreNames.contains(RESTORE_STORE)) db.createObjectStore(RESTORE_STORE,{keyPath:'key'});
+    };
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error||new Error('Could not open the local backup store'));
+    req.onblocked=()=>reject(new Error('The local backup store is busy in another tab'));
+  });
+}
+function restoreDBRequest(mode,action){
+  return openRestoreDB().then(db=>new Promise((resolve,reject)=>{
+    let tx, req, result, settled=false;
+    const finishError=e=>{
+      if(settled) return;
+      settled=true; try{db.close();}catch(_){}
+      reject(e instanceof Error?e:new Error((e&&e.message)||'Local backup storage failed'));
+    };
+    try{ tx=db.transaction(RESTORE_STORE,mode); req=action(tx.objectStore(RESTORE_STORE)); }
+    catch(e){ finishError(e); return; }
+    if(req){
+      req.onsuccess=()=>{ result=req.result; };
+      req.onerror=()=>finishError(req.error||new Error('Local backup request failed'));
+    }
+    tx.oncomplete=()=>{
+      if(settled) return;
+      settled=true; try{db.close();}catch(_){} resolve(result);
+    };
+    tx.onerror=()=>finishError(tx.error||new Error('Local backup transaction failed'));
+    tx.onabort=()=>finishError(tx.error||new Error('Local backup transaction was aborted'));
+  }));
+}
+function restoreAt(raw){
+  try{ const obj=JSON.parse(raw); return obj&&obj.at||''; }catch(e){ return ''; }
+}
+function backupListItem(key,raw,storage,at){
+  return {key,at:at||restoreAt(raw),bytes:String(raw||'').length,storage};
+}
+S.restorePoints=async function(){
+  const byKey={};
+  try{
+    const rows=await restoreDBRequest('readonly',store=>store.getAll());
+    (rows||[]).forEach(row=>{ if(row&&typeof row.key==='string'&&typeof row.raw==='string')
+      byKey[row.key]=backupListItem(row.key,row.raw,'backup database',row.at); });
+  }catch(e){}
+  try{
+    restoreKeys().forEach(key=>{
+      const raw=localStorage.getItem(key);
+      if(raw!==null) byKey[key]=backupListItem(key,raw,'local storage');
+    });
+  }catch(e){}
+  return Object.values(byKey).sort((a,b)=>String(b.at).localeCompare(String(a.at))||b.key.localeCompare(a.key));
+};
+S.restorePointData=async function(key){
+  if(typeof key!=='string'||key.indexOf(RESTORE_PREFIX)!==0) throw new Error('Invalid restore point');
+  let raw=null;
+  try{ raw=localStorage.getItem(key); }catch(e){}
+  if(raw===null){
+    const row=await restoreDBRequest('readonly',store=>store.get(key));
+    raw=row&&typeof row.raw==='string'?row.raw:null;
+  }
+  if(raw===null) throw new Error('Restore point not found');
+  return JSON.parse(raw);
+};
+/* Move legacy localStorage restore points into IndexedDB without deleting the source
+   until every copied value has been read back and verified byte-for-byte. This frees
+   the small localStorage quota used by the live register while retaining every old
+   snapshot in the browser's larger structured store. */
+async function archiveLocalRestorePoints(){
+  const keys=restoreKeys();
+  for(const key of keys){
+    const raw=localStorage.getItem(key);
+    if(raw===null) continue;
+    let row=await restoreDBRequest('readonly',store=>store.get(key));
+    if(!row||row.raw!==raw){
+      await restoreDBRequest('readwrite',store=>store.put({key,at:restoreAt(raw),raw}));
+      row=await restoreDBRequest('readonly',store=>store.get(key));
+    }
+    if(!row||row.raw!==raw) throw new Error('A previous restore point could not be verified');
+    localStorage.removeItem(key);
+    if(localStorage.getItem(key)!==null) throw new Error('A verified restore point could not be moved out of local storage');
+  }
+}
+S.createRestorePoint=async function(){
+  if(!window.indexedDB) return S.restorePoint();
+  try{
+    await archiveLocalRestorePoints();
+    S.save(true); // A failed local write does not affect the in-memory copy archived below.
+    const key=restoreKey(), raw=JSON.stringify({at:U.nowISO(),db:S.db()});
+    await restoreDBRequest('readwrite',store=>store.put({key,at:restoreAt(raw),raw}));
+    const row=await restoreDBRequest('readonly',store=>store.get(key));
+    if(!row||row.raw!==raw) throw new Error('Snapshot verification failed');
+    return key;
+  }catch(e){
+    throw new Error('Could not save a verified local restore point. No data was replaced. '+((e&&e.message)||'Check browser storage and try again.'));
+  }
+};
 S.exportJSON=function(){
   return JSON.stringify(Object.assign({},S.db(),{meta:Object.assign({},S.db().meta,{exportedAt:U.nowISO(),appVersion:'6.5.0'})}),null,1);
 };
 S.importJSON=function(obj){
   if(!obj || !obj.staff || !obj.meta) throw new Error('Not a Lab Systems backup');
+  const previous=DB, wasDirty=dirty;
   DB=normalize(obj);
   /* A copy pulled from the cloud — or read back from a backup file — may still carry
      the names an older build put on the samples. They are moved to the name store
      before the copy is written, so the document that travels stays clean. */
   try{ S.harvestNames(DB); }catch(e){}
-  S.save(true); S.emit('import');
+  const saved=S.save(true)!==false;
+  if(!saved){ DB=previous; dirty=wasDirty; redactedCache=null; return false; }
+  S.emit('import');
+  return true;
 };
 S.reset=function(){ const s=JSON.parse(JSON.stringify(window.LS_SEED)); DB=normalize(s); S.save(true); S.emit('reset'); };
 S.restorePoint=function(){
   S.save(true);
-  const key='labSystems.restore.'+Date.now(), snapshot=JSON.stringify({at:U.nowISO(),db:S.db()});
+  const key=restoreKey(), snapshot=JSON.stringify({at:U.nowISO(),db:S.db()});
   try{ localStorage.setItem(key,snapshot); if(localStorage.getItem(key)!==snapshot) throw new Error('Snapshot verification failed'); }
   catch(e){ throw new Error('Could not save a local restore point. Free storage or export the register before replacing data.'); }
   return key;

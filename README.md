@@ -161,11 +161,13 @@ it from that manifest, writes an audit entry, and the toast offers **Undo**.
 
 ## Repairing a browser that will not open the console
 
-`reset.html` is a single file with no stylesheet, no script and no font of its own. Open it by
-address — `https://ssamahan.github.io/lab/reset.html` — when the console will not start. It
-unregisters the service worker, empties the caches for this site, checks that `index.html`
-answers, and reads the register out of local storage to say whether it parses and to save it as
-a file. It never writes to the register and never deletes it.
+`reset.html` is a self-contained repair page with inline styles and script but no external
+code or font dependencies. The service worker keeps a separate offline copy so the repair page
+is not replaced by the full app when the app shell is broken. Open it by address —
+`https://ssamahan.github.io/lab/reset.html` — when the console will not start. It unregisters
+the service worker, empties the caches for this site, checks that `index.html` answers, and
+reads the register out of local storage to say whether it parses and to save it as a file. It
+never writes to the register and never deletes it.
 
 ## Patient identity
 

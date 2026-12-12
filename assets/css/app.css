@@ -555,19 +555,17 @@ html.scroll-lock, body.scroll-lock{overflow:hidden!important; overscroll-behavio
     border-top:1px solid var(--border);
     transition:transform var(--dur-2) var(--spring);
   }
-  /* rides down with the page and comes back on the way up — the content gets the
-     whole screen while it is being read, and one small flick returns the bar */
+  /* The tab bar can still tuck away while scrolling, but each destination stays
+     visibly named so the icon is never the only cue. */
   .bottomnav.is-hidden{transform:translateY(calc(100% + 10px))}
   .bottomnav::before{content:""; position:absolute; top:-1px; left:0; right:0; height:1px; background:var(--gold-thread); opacity:.28}
-  /* icons only — no labels under them */
-  .bnav-item{flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:0; padding:11px 2px 10px; border-radius:10px; color:var(--text-faint); position:relative; transition:color var(--dur-1), transform var(--dur-1), background var(--dur-1); min-width:0}
-  .bnav-item svg{width:22px; height:22px}
-  .bnav-item .lbl{display:none}
+  .bnav-item{flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; padding:7px 2px 6px; border-radius:10px; color:var(--text-faint); position:relative; transition:color var(--dur-1), transform var(--dur-1), background var(--dur-1); min-width:0}
+  .bnav-item svg{width:20px; height:20px; flex:none}
+  .bnav-item .lbl{display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:9px; line-height:1.15; font-weight:600; letter-spacing:0}
   .bnav-item[data-more] svg{stroke-width:1.7}
   .bnav-item.active{color:var(--gold-bright)}
   .bnav-item.active::before{content:""; position:absolute; top:0; width:16px; height:2px; border-radius:2px; background:var(--gold-gradient); box-shadow:0 0 8px rgba(201,168,76,.6)}
   .bnav-item:active{transform:scale(.94); background:var(--surface-hover)}
-  .bnav-item .lbl{max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .page-head h1{font-size:1.5rem}
   .page-head{margin-bottom:14px; align-items:flex-start}
   .drawer{width:100vw; border-left:none}

@@ -16,7 +16,11 @@ async function boot(hash, opts){
   const errors=[]; const vc=new VirtualConsole();
   vc.on('jsdomError',e=>{ if(!/Not implemented: (navigation|window.scrollTo|window.scroll|window.open)/.test(e.message)) errors.push('jsdom: '+e.message); });
   vc.on('error',(...a)=>errors.push('console.error: '+a.join(' ')));
-  const dom=new JSDOM(fs.readFileSync(path.join(ROOT,'index.html'),'utf8'),{
+  let html=fs.readFileSync(path.join(ROOT,'index.html'),'utf8');
+  const provider=opts.authProvider||'local';
+  html=html.replace(/(<meta name="lab-auth-provider" content=")[^"]+("\s*>)/,
+    (_,before,after)=>before+String(provider).replace(/[&"<>]/g,'')+after);
+  const dom=new JSDOM(html,{
     url:'http://localhost/'+(hash||''), runScripts:'dangerously', resources:new Loader(),
     pretendToBeVisual:true, virtualConsole:vc,
     beforeParse(window){ if(opts.seed) opts.seed(window); } });

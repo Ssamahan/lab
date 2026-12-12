@@ -13,6 +13,8 @@
    ========================================================================== */
 window.LS_SHARED = {
   endpoint: 'https://lkjwztvhmzhasclmlocx.supabase.co',
+  /* Same-origin login and register proxy. The browser never receives Auth email or tokens. */
+  authEndpoint: 'https://lab.smhnklvn.workers.dev/api/lab-auth',
   /* Read this key from the project, never re-typed from a screenshot: a publishable
      key is base62 and two characters that look alike (O and 0, p and P, Z and z) are
      enough for Supabase to answer 401 "Invalid API key" to every read and every write.

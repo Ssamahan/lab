@@ -1,10 +1,13 @@
-/* Regression: synthetic history and the bundled October example; no live data. */
+/* Regression: synthetic source history and a synthetic local month; no live data. */
 const {boot,ok,done}=require('./env');
 (async()=>{
  const {w,go,errors}=await boot('#/reports',{seed(w){w.IntersectionObserver=class{observe(){} unobserve(){} disconnect(){}};}});
  const S=w.LS.store,d=w.document;S.clearPending();
+ ok(!S.db().reporting.months['2026-10'],'October test data is not bundled into the register');
+ S.commit(db=>{db.reporting=db.reporting||{lines:[],months:{}};db.reporting.months['2026-10']={month:'2026-10',meta:{},values:{x64:{total:10621},u41:{pos:11,neg:24},u42:{pos:41,neg:78},u43:{pos:31,neg:49}},blood:{'O+':{open:2,req:22,recv:22,used:20,expired:0,returned:0}},notes:''};},{action:'test.seed',entity:'reporting'});
+ S.clearPending();
  const oct=JSON.stringify(S.reportMonth('2026-10'));
- ok(S.reportSummary('2026-10').totals.tests===10855,'October example has recorded examination totals');
+ ok(S.reportSummary('2026-10').totals.tests===10855,'synthetic October month has the expected examination total');
  ok(!S.tests().some(t=>t.name==='Hepatitis (HEP)'),'obsolete Hepatitis referral choice is retired');
  ok(!S.reportLines().some(l=>l.label==='Hepatitis (HEP)'),'unused obsolete automatic row is absent from return');
  ok(S.reportLines().some(l=>l.id==='x612')&&S.reportLines().some(l=>l.id==='x613'),'HBV and HCV form lines remain');
@@ -18,7 +21,7 @@ const {boot,ok,done}=require('./env');
  d.querySelector('[data-tab="analysis"]').click();
  ok(d.querySelector('#repTop .reveal.in')&&d.querySelector('#repTop').textContent.includes('Full Blood Count'),'analysis rankings are visible after switching tabs');
  d.querySelector('[data-tab="return"]').click();
- const field=d.querySelector('[data-line="u41"][data-field="pos"]');field.value='21';field.dispatchEvent(new w.Event('change',{bubbles:true}));
+ const field=d.querySelector('[data-line="u41"][data-field="pos"]');field.focus();field.value='21';field.dispatchEvent(new w.Event('change',{bubbles:true}));
  ok(d.querySelector('#repKpis [data-count]').textContent==='10,865','editing immediately refreshes tests conducted');
  ok(d.querySelector('[data-strip-tests]').textContent.includes('10,865')&&d.querySelector('[data-page-tests]').textContent.includes('10,865'),'report header and footer immediately refresh');
  ok(d.querySelector('#repTop .reveal.in')&&d.querySelector('#repSections .reveal.in'),'edited charts stay visible');
