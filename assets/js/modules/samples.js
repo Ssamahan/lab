@@ -114,6 +114,13 @@ function namesButton(){
 function privateNamesModal(){
   const P=LS.privateNames;
   if(!P||!LS.auth.user||LS.auth.user.id!=='u1') return;
+  if(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff'){
+    UI.modal({title:'Private patient names',width:'min(560px,100%)',
+      sub:'Separate private-name sync is deferred from Phase 1.',
+      body:'<div class="hint">Private-name sign-in is not available in this build. No private-project email, password, or Auth token will be sent from this browser. Names already saved on this device are left untouched.</div>',
+      foot:'<button class="btn" data-close>Close</button>'});
+    return;
+  }
   const list=P.conflicts();
   const rows=list.map(c=>'<div style="border-top:1px solid var(--border);padding:10px 0">'
     +'<b>Sample '+U.esc(c.sampleId)+'</b>'
@@ -988,7 +995,7 @@ function newWizard(){
   const stepHTML=()=>{
     if(state.step===1) return '<div class="wizard-step">'
       +'<div class="form-grid">'
-      +'<div class="field span2"><label>Patient name</label><input class="input" id="wName" value="'+U.esc(state.patient.name===U.CONFIDENTIAL?'':state.patient.name)+'" placeholder="MUKAMANA Alice" autocomplete="off"><div class="xs faint" style="margin-top:4px">Saved on this device and printed on the referral manifest. Kelvin can sync names using Private names. Kelvin sees it while signed in; other permitted staff can use Show names.</div></div>'
+      +'<div class="field span2"><label>Patient name</label><input class="input" id="wName" value="'+U.esc(state.patient.name===U.CONFIDENTIAL?'':state.patient.name)+'" placeholder="MUKAMANA Alice" autocomplete="off"><div class="xs faint" style="margin-top:4px">Saved on this device and printed on the referral manifest. Private-name server sync is deferred in this build. Kelvin sees it while signed in; other permitted staff can use Show names.</div></div>'
       +'<div class="field"><label>Patient / insurance ID</label><input class="input mono" id="wPid" value="'+U.esc(state.patient.pid)+'" placeholder="430129"></div>'
       +'<div class="field"><label>Sex</label><select class="select" id="wSex">'+['Female','Male'].map(x=>'<option '+(state.patient.sex===x?'selected':'')+'>'+x+'</option>').join('')+'</select></div>'
       +'<div class="field"><label>Date of birth</label><input class="input mono" type="date" id="wDob" value="'+U.esc(state.patient.dob)+'" max="'+U.todayISO()+'"><div class="xs faint" style="margin-top:4px">The age below is calculated from it.</div></div>'

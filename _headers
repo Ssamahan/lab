@@ -6,3 +6,33 @@
   Cache-Control: no-cache, no-store, must-revalidate
 /version.json
   Cache-Control: no-cache, no-store, must-revalidate
+/reset.html
+  Cache-Control: no-cache, no-store, must-revalidate
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; img-src 'none'
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+/email-login.html
+  Cache-Control: no-cache, no-store, must-revalidate
+/sysadmin-preview.html
+  Cache-Control: no-cache, no-store, must-revalidate
+/staff-access.html
+  Cache-Control: no-cache, no-store, must-revalidate
+/staff-catalog.html
+  Cache-Control: no-cache, no-store, must-revalidate
+/staff-password-reset.html
+  Cache-Control: no-cache, no-store, must-revalidate
+/invite.html
+  Cache-Control: no-cache, no-store, must-revalidate
+/assets/js/core/email-login.js
+  Cache-Control: no-cache, no-store, must-revalidate
+/assets/js/core/sysadmin-preview.js
+  Cache-Control: no-cache, no-store, must-revalidate
+/assets/js/core/staff-access.js
+  Cache-Control: no-cache, no-store, must-revalidate
+/assets/js/core/staff-catalog.js
+  Cache-Control: no-cache, no-store, must-revalidate
+/assets/js/core/staff-password-reset.js
+  Cache-Control: no-cache, no-store, must-revalidate
+/assets/js/core/invite-accept.js
+  Cache-Control: no-cache, no-store, must-revalidate

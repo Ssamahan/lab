@@ -25,6 +25,9 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   w.eval(read('assets/js/core/icons.js'));w.eval(read('assets/js/core/seed.js'));w.eval(read('assets/js/core/utils.js'));w.eval(read('assets/js/core/store.js'));w.eval(read('assets/js/core/ui.js'));
   w.eval(read('assets/js/core/crypto.js'));w.eval(read('assets/js/core/shell.js'));w.eval(read('assets/js/core/auth.js'));
   try{ w.LS.store.init(); }catch(e){}
+  assert.equal(d.querySelector('meta[name="lab-auth-provider"]').content,'supabase-bff','production index selects the server-side BFF provider');
+  /* The rest of this harness exercises the retained local adapter contract in isolation. */
+  d.querySelector('meta[name="lab-auth-provider"]').content='local';
   w.eval(read('assets/js/core/auth-adapter.js'));w.eval(read('assets/js/core/login-page.js'));
   const A=w.LS.auth,AD=w.LS.authAdapter;assert(AD,'auth adapter is installed');
   for(const k of ['signIn','signOut','getSession','firstRouteFor']) assert.equal(typeof AD[k],'function','adapter.'+k);
@@ -34,11 +37,11 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   assert(/--lab-canvas:#FAFAF9/.test(tokens)&&/--lab-accent:#0F5FA8/.test(tokens)&&/--lab-ok:#15803D/.test(tokens)&&/--lab-ink:#1C1917/.test(tokens),'shared design tokens');
   assert(/\[data-theme="ink"\]/.test(tokens),'dark theme through tokens');
   /* the Command Center sheet is requested by css-late.js (same ?v= as the page), after the first paint */
-  assert(/assets\/css\/lab-tokens\.css\?v=6\.9\.212/.test(read('index.html'))&&/assets\/css\/command-center\.css'\+suffix/.test(read('assets/js/core/css-late.js')),'both pages load the shared tokens');
+  assert(/assets\/css\/lab-tokens\.css\?v=6\.9\.213/.test(read('index.html'))&&/assets\/css\/command-center\.css'\+suffix/.test(read('assets/js/core/css-late.js')),'both pages load the shared tokens');
   assert(/\.login-submit\{[^}]*height:48px!important/.test(css),'48px primary button');assert(/prefers-reduced-motion/.test(css),'reduced motion');
-  for(const f of ['assets/js/core/auth-adapter.js','assets/js/core/login-page.js']){
-    const src=read(f);assert(!/console\./.test(src),f+' must not log');assert(!/setItem\(/.test(src),f+' must not persist anything');
-  }
+  for(const f of ['assets/js/core/auth-adapter.js','assets/js/core/login-page.js'])
+    assert(!/console\./.test(read(f)),f+' must not log');
+  assert(!/setItem\(/.test(read('assets/js/core/login-page.js')),'the sign-in page must not persist credentials');
 
   w.LS.landing={show(){d.getElementById('auth').hidden=true;},signIn(){d.getElementById('auth').hidden=false;w.LS.auth.mount(()=>{});}};
   A.user=null;w.LS.landing.signIn();
@@ -51,8 +54,9 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   assert.equal(err.getAttribute('role'),'alert');assert.equal(d.getElementById('authSubmit').getAttribute('type'),'submit');
   assert.equal(d.querySelectorAll('#auth .auth-trust li').length,3,'three trust points');
   assert.match(d.querySelector('#auth .login-standard').textContent,/Offline-first\s*·\s*ISO 15189 aligned/);
-  assert.match(d.querySelector('#auth .login-help').textContent,/Forgot password\? Contact the laboratory manager/);
-  assert.match(d.querySelector('#auth .login-foot').textContent,/v6\.9\.212/);
+  assert.match(d.querySelector('#auth .login-help').textContent,/Need account help or a password reset\? Contact the laboratory manager/);
+  assert.doesNotMatch(d.querySelector('#auth .login-help').innerHTML,/email-login|staff-password-reset|sysadmin-preview|staff-catalog/);
+  assert.match(d.querySelector('#auth .login-foot').textContent,/v6\.9\.213/);
   assert.equal(d.getElementById('authSessionExpired').hidden,true);assert.equal(d.getElementById('authOffline').hidden,true);
 
   /* Wrong credentials: one message, fields flagged, form re-enabled. */

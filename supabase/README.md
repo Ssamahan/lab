@@ -1,110 +1,105 @@
-# Sync backend (Supabase)
+# Supabase register sync and server-side sign-in
 
-The console stores the register in the browser. This folder holds the small server
-side that lets a phone and a PC share it.
+The console keeps the working register on the device first. Phase 1 adds a server-side
+Worker BFF for staff sign-in and the shared `lab_registers` row. The browser sends a
+username and password to the Worker; it never receives the Supabase account email,
+access token, or refresh token. Do **not** put a Supabase account email or password into
+Settings → Data & sync.
 
-**Read this instead if you want it explained slowly:** [`docs/supabase-setup.html`](../docs/supabase-setup.html)
-— a step-by-step guide written so that anyone in the department can follow it.
+## Phase 1 deployment order
 
-## What you have to do once (about fifteen minutes)
+The application-side client is configured for
+`https://lab.smhnklvn.workers.dev/api/lab-auth`. Deploy the backend in this order before
+enabling the `supabase-bff` provider in the app:
 
-1. Create a project at <https://supabase.com> — the free tier is enough for one
-   laboratory; pick the region closest to Rwanda (`eu-central-1` or `af-south-1` if
-   offered).
-2. Open **SQL Editor → New query**, paste `supabase/schema.sql`, run it. It creates
-   one table, `lab_registers`, with row-level security on.
-3. Open **Authentication → Users → Add user** and create the account the console
-   will sign in with (email + password, **Auto confirm** on). Turn off public
-   sign-ups in **Authentication → Providers → Email** if you want an invite-only
-   console.
-4. Copy **Project URL** and the **Publishable key** (`sb_publishable_…`, or the legacy
-   `anon` JWT if your project still shows one) from **Settings → API Keys**.
-5. In Lab Systems open **Staff & settings → Data → Cloud sync** and paste four
-   values: project URL, anon key, the login email and the login password. Press
-   **Test connection**, then **Save**. The first device that syncs creates the row.
+1. **Check the preconditions.** Apply or verify `supabase/schema.sql`,
+   `profiles-foundation.sql`, `staff-access-foundation.sql`, and `admin-register.sql`.
+   The BFF calls the existing `lab_admin_read_register` and
+   `lab_admin_write_register(bigint,jsonb,text)` RPCs; `lab-auth-bff.sql` does not
+   redefine them. Keep the existing `lab_registers` row with `id = 'ruli-dh'` and its
+   history, revision, and timestamp triggers intact. Inspect the active access members
+   and confirm exactly one non-anonymous Admin exists. The migration preflight checks
+   the required tables, columns, RPC grants, active triggers, and row, and aborts before
+   creating the BFF objects if any prerequisite is missing.
+2. **Review, then apply `lab-auth-bff.sql`** to the existing project. It creates a
+   service-role-only session table, the service-only `lab_resolve_login` RPC, and a
+   revision-read RPC. Its guarded seed maps only the user-approved `kelvin` alias to the
+   existing active Admin; it does not copy an email into `profiles`. The migration is
+   not a substitute for the deferred Phase 3 RLS review.
+3. **Deploy the Edge Function** from `supabase/functions/lab-auth/`. The function uses
+   the standard Supabase `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
+   `SUPABASE_SERVICE_ROLE_KEY` secrets. `supabase/config.toml` disables gateway JWT
+   verification for this function because the first login has no Supabase JWT yet; the
+   function validates the username/password itself and protects later calls with its
+   opaque session cookie. Deploy with the repository's Supabase project selected.
+4. **Deploy the Cloudflare Worker** using `wrangler.jsonc` (`wrangler deploy`). It serves
+   the static app and forwards `/api/lab-auth/*` to the Edge Function. `run_worker_first`
+   routes static requests through the Worker gate before the asset binding; retired auth,
+   invitation, catalog, and admin-preview paths return 404. The standalone `reset.html`
+   repair page remains available. The Worker forwards only
+   the publishable API key, content type, the opaque `lab_session` cookie, and `If-Match`;
+   it never forwards a browser `Authorization` header. The configured browser origins
+   are `https://lab.smhnklvn.workers.dev` and `https://ssamahan.github.io`.
+5. **Publish the app build** only after the Edge Function and Worker routes are live.
+   The app's client uses `/api/lab-auth` when served by the Worker and the Worker origin
+   from GitHub Pages. Recheck sign-in, session restore, sign-out, register pull, and
+   revision-guarded push after deployment.
 
-## How the deployment is wired now
+The browser receives only `{username, name, role}` as identity data, plus a session
+expiry timestamp. The Edge Function resolves the account email server-side from
+`auth.users`; it stores Supabase tokens encrypted in `lab_auth_sessions` and returns only
+a random, `HttpOnly; Secure` session cookie. The browser receives no Supabase JWT, and
+neither the account email nor Supabase access/refresh tokens are returned in a browser
+response, stored in browser storage, or included in the opaque session cookie. On every
+session or register request it checks the current active role from
+`lab_access_members.role`; `profiles.role` is never an authorization source. Register
+writes use compare-and-swap revisions and return a conflict instead of overwriting a
+newer copy. The live write-test button is intentionally disabled because a real test
+would advance the shared register and its history.
 
-The laboratory's project (`lkjwztvhmzhasclmlocx`) is already carrying the register, and the
-console is built with its coordinates in `assets/js/core/shared.js`:
+## Scope and existing data
 
-- **Every device is connected by a fresh install.** A phone that has never seen this
-  console still knows the project, pulls the shared register the moment the console opens,
-  publishes every change, and checks for other devices every 2.5 s. Nothing has to be typed
-  into Settings on each device — that screen now only exists to point one device somewhere
-  else.
-- **The publishable key reads; only a project user writes.** Row-level security grants
-  `anon` (the publishable key) SELECT on `lab_registers` and nothing else — that is what
-  puts the live register in front of a visitor with no account. Every write — register,
-  month vault, history — requires a signed-in project user (Authentication → Users), and
-  public sign-ups are switched off in the dashboard, so the `authenticated` role cannot
-  be self-reached.
-- **What changed and why, said plainly:** earlier builds granted `anon` INSERT, UPDATE
-  and even DELETE on these tables. The publishable key ships in a public repository, so
-  anyone who found it could have read AND overwritten the register (the month vault
-  could have been deleted). That door is closed. The cost is one: a device must hold a
-  project user's email and password (Settings → Cloud sync) before it can push. A device
-  without one still reads the shared register and still works offline; its pushes are
-  refused with a message that says exactly what to fill in. Every overwritten copy stays
-  recoverable in `lab_register_history` (last fifty).
-- **The months are separate.** `lab_report_months` holds one row per monthly return, so
-  the history does not depend on the register document surviving: a cleared browser, a new
-  phone or a register started again cannot take it away.
+- Phase 1 covers the login/session boundary and the shared `lab_registers` row only.
+- The old browser-direct email sign-in, administrator preview, staff catalog, staff
+  invitation, invitation-acceptance, and password-recovery routes are retired in the
+  BFF build. Use the main username sign-in; account lifecycle tools must not be
+  re-enabled until equivalent server-side BFF routes are implemented and reviewed.
+- The separate private-name sign-in UI is disabled in this build. Local names are not
+  cleared or moved; Phase 2 must provide a server-backed integration before online
+  private-name sync is enabled again.
+- Phase 2 private-workbook integration and Phase 3 broader RLS/report access are
+  deferred. Do not route `lab_report_months` or private workbook data through this BFF.
+- The BFF currently checks current membership and role but does not complete a
+  server-verified Supabase AAL2/TOTP challenge. The device-local TOTP setting and the
+  retired administrator preview are not MFA for this server session. If policy requires
+  MFA for this login, do not enable the provider until a BFF MFA challenge flow is added.
+- Visitor access and the existing public snapshot/read policies are unchanged here; the
+  broader access-policy cutover needs its own review.
+- The BFF migration does not delete or overwrite the local register. Local edits remain
+  queued when the service is unavailable or a revision conflicts.
 
-### The tables
+## Existing storage and sync boundaries
 
-| Table | What it holds |
+| Object | Phase 1 use |
 | --- | --- |
-| `lab_registers` | the whole register as one document, one row (`id = 'ruli-dh'`), with `revision` |
-| `lab_report_months` | one row per monthly HMIS return, keyed by `ym` (`2024-10`) |
-| `lab_register_history` | the copy each write replaced, last fifty, written by a trigger |
+| `lab_registers` | The existing whole-register row `id = 'ruli-dh'`; Admin reads and revision-guarded writes go through the BFF RPCs. The migration does not create or replace it. |
+| `lab_register_history` | Existing trigger-written recovery history. The BFF preflight requires the history table and its active trigger; normal revisioned writes keep history behavior intact. |
+| `lab_report_months` | Separate monthly-return storage; it is **not** exposed through the Phase 1 BFF. |
+| `lab_auth_sessions` | Opaque BFF sessions; encrypted Supabase tokens are server-side only and direct browser roles have no table access. |
 
-The policies in `schema.sql` grant writes to the `authenticated` role only, so the API
-key on its own is not enough to write: the console signs in with the account from step 3
-and sends that access token, refreshing it when it expires. The key alone is enough to
-READ — the visitor view depends on it.
+Edits continue to save on the device before networking. If the BFF is unavailable or a
+compare-and-swap revision conflicts, pending local changes stay queued; the client does not
+replace them with a stale shared copy. The Worker and Edge Function are not backups for the
+local register, and the database is not end-to-end encrypted. Keep device backups and test
+recovery using the separate approved process. A successful response confirms only the
+request's scoped operation, not that a broader RLS cutover or private workbook integration
+has been completed.
 
-Key shapes matter. A publishable key (`sb_publishable_…`) is **not a JWT** and must go
-in the `apikey` header only — Supabase rejects it as a Bearer token with *Invalid JWT*.
-The client therefore sends `Authorization` only when it holds a real signed-in session
-JWT (or a legacy `eyJ…` anon key). `sb_secret_…` keys bypass row-level security: they
-are refused by the app's settings form and by the connection test. If you would rather use
-a single shared passphrase instead of Auth users, enable **Allow anonymous
-sign-ins** and swap `authenticated` for `anon` in the three policies — but then
-anyone holding the anon key can read the register.
+Visitor register reads remain key-only and read-only. The visitor path does not receive a
+staff session or write capability. Do not interpret successful visitor reads or the Phase 1
+BFF's Admin route as approval to expose reports, private names, or other tables.
 
-Every device should take the same route: if one runs on an anonymous session and another on a
-project user, give the second device a user of its own — or let the app switch it to anonymous
-where the project allows that. The login is kept in the browser's `localStorage` on each device. That is the same
-trust boundary as the register itself; do not email it around, and create one
-account per person if you want the audit trail to name them.
-
-## How the sync behaves
-
-- **Offline first.** Every edit still lands in `localStorage` immediately. Sync is
-  a background copy, never a prerequisite for saving.
-- **Live by default.** A save pushes 0.7 s later; a background tick asks for the
-  revision number every 2.5 s and pulls the document the moment it moves. The header
-  pill shows *Live · Synced just now*. Both intervals are in `settings.cloud`
-  (`pushMs`, `pollMs`) and the loop can be switched off with `settings.cloud.live`.
-- **Nothing is redrawn under your fingers.** An incoming change is applied to the
-  register at once, but a screen holding a focused field is redrawn only when that
-  field is released, and an open dialog is never fought with.
-- **Pulls do not echo.** Adopting a remote register clears the pending-edit counter, so
-  the import cannot schedule a push straight back at the cloud.
-- **Conflicts during a live tick** never open a dialog: the device with the visible edit
-  publishes, the replaced copy is kept as a restore point, and the card records what
-  happened. Pressing **Sync now** still asks which copy to keep.
-- **Conflicts are visible, never silent.** If the other device wrote while this one
-  had unsaved changes, the console asks which copy to keep and takes a local
-  snapshot first, so the losing version can always be restored from
-  **Settings → Data & backup → restore points**.
-- **No merge.** Records are not merged field by field; the register is one
-  document. With two people editing the same roster at the same minute, one of them
-  will be asked to choose. That is honest, and it is what the free tier supports.
-
-## Limit worth knowing
-
-Supabase's free tier allows a 500 MB database. A whole register for this laboratory
-is a few hundred kilobytes, so history is not a concern; the table keeps only the
-current document plus your restore points in the browser.
+The main application setup guide at `docs/supabase-setup.html` describes the older
+browser-direct email/password flow. It is **not** the procedure for this BFF deployment;
+follow the deployment order above instead. Never paste a Supabase service-role or secret
+key into the browser, Worker source, or Git.

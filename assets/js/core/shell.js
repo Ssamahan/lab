@@ -444,14 +444,17 @@ SH.route=async function(opts){
   try{ paintSyncChip(); }catch(e){}
   // permission gate
   if(r.permission && !LS.auth.can(r.permission)){
-    const visitor=!!(LS.auth.isVisitor&&LS.auth.isVisitor());
-    page.innerHTML='<div class="page"><div class="card pad" style="max-width:560px;margin:6vh auto">'+UI.empty({art:'lock',title:'Restricted module',
-      body:visitor?'This area is not open to the visitor view. Sign in with your own account to open '+r.title+'.'
-        :'Your role ('+LS.auth.user.role+') does not have access to '+r.title+'. The Lab Manager can grant access in Security Center.',
-      action:visitor?'<button class="btn" data-go="dash">'+U.ic('arrow-left',15)+' Back to Command Center</button><button class="btn primary" data-visitor-signin>'+U.ic('key-round',15)+' Sign in</button>'
-        :'<button class="btn" data-go="dash">'+U.ic('arrow-left',15)+' Back to Command Center</button>'})+'</div></div>';
+    const visitor=!!(LS.auth.isVisitor&&LS.auth.isVisitor()), user=LS.auth.user;
+    const body=visitor?'This area is not open to the visitor view. Sign in with your own account to open '+r.title+'.'
+      :user?'Your role ('+user.role+') does not have access to '+r.title+'. The Lab Manager can grant access in Security Center.'
+      :'Your server-backed sign-in is no longer active. Sign in again to continue; local records and queued changes remain on this device.';
+    const action=visitor?'<button class="btn" data-go="dash">'+U.ic('arrow-left',15)+' Back to Command Center</button><button class="btn primary" data-visitor-signin>'+U.ic('key-round',15)+' Sign in</button>'
+      :user?'<button class="btn" data-go="dash">'+U.ic('arrow-left',15)+' Back to Command Center</button>'
+      :'<button class="btn primary" data-session-signin>'+U.ic('key-round',15)+' Sign in again</button>';
+    page.innerHTML='<div class="page"><div class="card pad" style="max-width:560px;margin:6vh auto">'+UI.empty({art:'lock',title:user||visitor?'Restricted module':'Sign-in required',body,action})+'</div></div>';
     const g=page.querySelector('[data-go]'); if(g) g.onclick=()=>SH.go('dash');
     const vs=page.querySelector('[data-visitor-signin]'); if(vs) vs.onclick=()=>{ if(LS.landing) LS.landing.signIn(); };
+    const ss=page.querySelector('[data-session-signin]'); if(ss) ss.onclick=()=>{ if(LS.landing) LS.landing.signIn(); };
     return;
   }
   // A navigation always closes any open drawer or modal. Leaving a layer open
@@ -832,21 +835,28 @@ SH.forceRefresh=async function(){
     catch(e){ location.reload(); }
   },700);
 };
+function watchLogoutResult(result){
+  Promise.resolve(result).then(out=>{
+    if(out&&out.ok===false)UI.toast('Signed out on this device, but the server could not confirm session revocation. Stay with this device and retry sign-out when the service is reachable.',{type:'warn',duration:10000});
+  }).catch(()=>UI.toast('Signed out on this device, but server session revocation could not be confirmed.',{type:'warn',duration:10000}));
+}
 SH.logout=async function(){
   if(LS.auth.isVisitor&&LS.auth.isVisitor()){
-    LS.auth.logout();
+    const result=LS.auth.logout();
     document.getElementById('app').hidden=true;
     if(LS.landing) LS.landing.show();
+    watchLogoutResult(result);
     return;
   }
   const ok=await UI.confirm({title:'Sign out of Lab Systems?',body:'Your local register stays on this device. Unsaved screen state is cleared.',confirm:'Sign out',danger:true});
   if(!ok) return;
-  LS.auth.logout();
+  const result=LS.auth.logout();
   document.getElementById('app').hidden=true;
   /* Signed out, the device returns to the sign-in page; the public overview is one
      tap away from it. (A visitor, above, returns to the overview instead.) */
   if(LS.landing) LS.landing.signIn();
   else { document.getElementById('auth').hidden=false; LS.auth.mount(afterAuth); }
+  watchLogoutResult(result);
 };
 
 /* ——— Status bar ————————————————————— */
@@ -1139,11 +1149,12 @@ function idleLockConsole(){
   if(idleLocked) return;
   idleLocked=true;
   const u=LS.auth&&LS.auth.user; if(!u) return;
+  const serverAuth=!!(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff');
   const wrap=U.el('<div class="palette-scrim" id="idleLock" role="dialog" aria-modal="true" aria-label="Console locked"><div class="card pad" style="width:min(360px,92vw);text-align:center">'
     +'<div style="display:flex;justify-content:center;margin-bottom:10px;color:var(--gold)">'+U.ic('security',30)+'</div>'
     +'<h2 style="margin:0 0 4px">Console locked</h2>'
     +'<p class="xs muted" style="margin:0 0 14px">'+U.esc(u.name)+' · idle too long on a shared screen</p>'
-    +'<div class="field"><input class="input mono" id="idlePass" type="password" placeholder="Account password" autocomplete="current-password"></div>'
+    +'<div class="field"><input class="input mono" id="idlePass" type="password" placeholder="'+(serverAuth?'Server account password':'Account password')+'" autocomplete="current-password"></div>'
     +'<div class="xs rose" id="idleErr" hidden style="margin-top:8px"></div>'
     +'<div class="row" style="gap:8px;margin-top:14px;justify-content:center">'
     +'<button class="btn primary" id="idleUnlock" type="button">Unlock</button>'
@@ -1152,16 +1163,24 @@ function idleLockConsole(){
   const pass=wrap.querySelector('#idlePass'), err=wrap.querySelector('#idleErr');
   const unlock=async()=>{
     err.hidden=true;
-    const res=await LS.auth.verifyCredentials(u.username, pass.value);
+    const remember=!!(LS.auth.session&&LS.auth.session.persist);
+    const res=serverAuth&&LS.authAdapter
+      ?await LS.authAdapter.signIn(u.username,pass.value,{remember})
+      :await LS.auth.verifyCredentials(u.username,pass.value);
     if(!res.ok){ err.textContent=res.reason||'Incorrect password.'; err.hidden=false; pass.value=''; pass.focus(); return; }
     idleLocked=false; idleLast=Date.now(); wrap.remove();
+    if(serverAuth){ try{LS.auth.renderUserChip();SH.refresh();}catch(e){} }
     try{ LS.ui.toast('Console unlocked',{type:'ok'}); }catch(e){}
   };
   wrap.querySelector('#idleUnlock').onclick=unlock;
   pass.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); unlock(); } });
   wrap.querySelector('#idleOut').onclick=()=>{
     idleLocked=false; wrap.remove();
-    LS.auth.logout(); location.reload();
+    const result=LS.auth.logout();
+    const app=document.getElementById('app'); if(app)app.hidden=true;
+    if(LS.landing)LS.landing.signIn();
+    else{const screen=document.getElementById('auth');if(screen)screen.hidden=false;LS.auth.mount(afterAuth);}
+    watchLogoutResult(result);
   };
   setTimeout(()=>pass.focus(),120);
 }
@@ -1180,6 +1199,7 @@ function startIdleWatch(){
   },15000);
 }
 SH.idleLockMinutes=idleLockMinutes;
+SH.lock=idleLockConsole;
 SH.setIdleLock=function(min){
   if(!LS.auth.can('security')&&!LS.auth.can('settings')) return {ok:false, reason:'Only an Admin can change this.'};
   const value=Math.max(0,Math.min(120,Number(min)||0));

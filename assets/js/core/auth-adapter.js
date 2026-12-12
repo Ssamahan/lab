@@ -1,37 +1,25 @@
-/* Lab Systems sign-in boundary.
-   Every screen signs in, signs out and reads the session through window.LS.authAdapter:
-     signIn(username, password, options) → {ok, user} | {ok:false, reason, throttled?}
-     signOut()                                  → {ok}
-     getSession()                               → {user, role, expired}
-     role                                       → the signed-in role, or null
-     firstRouteFor(user)                        → the screen a fresh sign-in opens
-   The cloud Auth users/profiles are not live in this deployment, so the existing
-   device-local provider remains selected. Switch the <meta name="lab-auth-provider">
-   flag to "supabase" only once a cloud provider and a trusted role lookup have been
-   installed and verified; the adapter never silently falls back from cloud to local.
-   Passwords pass through this file in memory only: never logged, never persisted,
-   never echoed in a result. */
+/* Adapter between the existing role-oriented console and the server-backed BFF auth.
+   Supabase identity tokens and email stay on the server; local data is never cleared. */
 (function(){
 'use strict';
 const LS=window.LS||{},auth=LS.auth;
-if(!auth) return;
+if(!auth)return;
 const flag=document.querySelector('meta[name="lab-auth-provider"]');
-const provider=String((flag&&flag.content)||'local').toLowerCase()==='supabase'?'supabase':'local';
+const requestedProvider=String((flag&&flag.content)||'local').trim().toLowerCase()||'local';
+const provider=requestedProvider==='local'||requestedProvider==='supabase-bff'?requestedProvider:'unavailable';
 const localSignIn=auth.login.bind(auth);
+const SESSION_KEY='labSystems.session.v2';
+let serverSession=false;
 
-/* Tells the sign-in page a credential check has finished. Only ok / not ok travels —
-   never the credentials, a code, or a reason that might echo them. */
 function announce(result){
-  try{ document.dispatchEvent(new CustomEvent('lab:auth-result',{detail:{ok:!!(result&&result.ok)}})); }catch(e){}
+  try{document.dispatchEvent(new CustomEvent('lab:auth-result',{detail:{ok:!!(result&&result.ok)}}));}catch(_){}
   return result;
 }
-/* The laboratory's wording for the two refusals a user can act on. The internal
-   auth.login reasons stay as they are; the adapter presents these. */
 function presentable(result){
-  if(!result||result.ok!==false||result.needRotate||result.needEnroll) return result;
+  if(!result||result.ok!==false||result.needRotate||result.needEnroll)return result;
   const reason=String(result.reason||'');
   const out={...result};
-  if(/no account matches|incorrect password/i.test(reason)) out.reason='Username or password is incorrect.';
+  if(/no account matches|incorrect password|invalid credentials/i.test(reason))out.reason='Username or password is incorrect.';
   const wait=reason.match(/wait\s+(\d+)\s+(minute|second)/i);
   if(result.throttled||/too many tries/i.test(reason)){
     const n=wait?Number(wait[1]):1;
@@ -41,48 +29,153 @@ function presentable(result){
   }
   return out;
 }
+function mapServerUser(remote){
+  if(!remote||typeof remote.username!=='string'||typeof remote.role!=='string')return null;
+  const username=remote.username.trim().toLowerCase();
+  const role=String(remote.role);
+  if(!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(username)||auth.ROLES.indexOf(role)<0)return null;
+  /* Never inherit device-local account IDs or fields. In particular, the local seed
+     ID `u1` carries local-only name visibility and administrator affordances. */
+  return {
+    id:'server-'+username,
+    username,
+    name:String(remote.name||username),
+    role,
+    email:'',
+    title:'Server-managed account'
+  };
+}
+function writeLocalMarker(user,expiresAt,persist){
+  const now=Date.now();
+  auth.user=user;
+  auth.session={userId:user.id,started:now,last:now,expires:expiresAt||now+12*60*60*1000,
+    persist:!!persist,method:'supabase-bff'};
+  try{
+    localStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(SESSION_KEY);
+    (persist?localStorage:sessionStorage).setItem(SESSION_KEY,JSON.stringify(auth.session));
+  }catch(_){}
+}
+function applyServerSession(result){
+  const user=mapServerUser(result&&result.user);
+  if(!user)return false;
+  const expiry=Date.parse(result.expires_at||'');
+  if(!Number.isFinite(expiry)||expiry<=Date.now())return false;
+  try{if(auth.closeNames)auth.closeNames();}catch(_){}
+  writeLocalMarker(user,expiry,expiry-Date.now()>24*60*60*1000);
+  serverSession=true;
+  return true;
+}
+function clearLocalMarker(){
+  try{localStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(SESSION_KEY);}catch(_){}
+}
+function clearInMemoryUser(){
+  serverSession=false;
+  auth.user=null;
+  auth.session=null;
+  try{if(auth.closeNames)auth.closeNames();}catch(_){}
+  clearLocalMarker();
+}
+function expireServerSession(){
+  if(provider!=='supabase-bff'||!serverSession)return false;
+  clearInMemoryUser();
+  try{document.dispatchEvent(new CustomEvent('lab:auth-expired'));}catch(_){}
+  try{if(LS.ui&&LS.ui.toast)LS.ui.toast('Server sign-in expired. Your local records and queued changes are still here; sign in again before syncing.',{type:'warn',duration:9000});}catch(_){}
+  let routed=false;
+  try{if(LS.landing&&LS.landing.signIn){LS.landing.signIn();routed=true;}}catch(_){}
+  if(!routed)try{if(LS.shell&&LS.shell.refresh)LS.shell.refresh();}catch(_){}
+  return true;
+}
 
 const adapter={
   provider,
   async signIn(username,password,options){
-    if(provider==='supabase'){
-      // Cloud sign-in maps the username to username@lab.local once accounts exist.
-      return announce({ok:false,reason:'Cloud sign-in is not enabled for this workspace yet.'});
+    if(provider==='local')return announce(presentable(await localSignIn({...(options||{}),username,password})));
+    if(provider!=='supabase-bff')return announce({ok:false,reason:'This build requests an unsupported sign-in provider. Local sign-in is disabled.'});
+    try{
+      if(!window.LSBff)throw new Error('Sign-in service is not available in this build.');
+      const result=await window.LSBff.signIn({username,password,remember:!!(options&&options.remember)});
+      if(!applyServerSession(result))throw new Error('Sign-in service returned an invalid session.');
+      try{
+        if(auth.logAttempt)auth.logAttempt(true,auth.user);
+        if(LS.store){
+          LS.store.audit({action:'auth.login',entity:'security',entityId:auth.user.id,detail:auth.user.name+' signed in · '+auth.user.role});
+          LS.store.save();
+        }
+      }catch(_){}
+      return announce({ok:true,user:auth.user});
+    }catch(error){
+      clearInMemoryUser();
+      return announce({ok:false,reason:(error&&error.message)||'Sign-in failed. Try again.'});
     }
-    const result=await localSignIn({...(options||{}),username,password});
-    return announce(presentable(result));
+  },
+  async restore(){
+    if(provider==='local')return {ok:true,user:auth.user||null,local:true};
+    if(provider!=='supabase-bff'){clearInMemoryUser();return {ok:false,code:'provider_unavailable'};}
+    if(!window.LSBff){
+      const offline=typeof navigator!=='undefined'&&navigator.onLine===false;
+      clearInMemoryUser();
+      return {ok:false,code:offline?'network':'service_unavailable',offline};
+    }
+    const result=await window.LSBff.restore();
+    if(result&&result.ok&&applyServerSession(result))return {ok:true,user:auth.user,server:true};
+    if((result&&result.code==='network')||typeof navigator!=='undefined'&&navigator.onLine===false){
+      // No local cached role is authoritative in BFF mode. Keep the register and queue,
+      // but clear the unverified identity so no stale local Admin session grants UI access.
+      clearInMemoryUser();
+      return {ok:false,offline:true,localUser:null};
+    }
+    clearInMemoryUser();
+    return {ok:false,code:result&&result.code||'signed_out'};
+  },
+  hasServerSession(){return provider==='supabase-bff'&&serverSession;},
+  clearServerSession(){serverSession=false;},
+  expireServerSession,
+  async signOut(){
+    serverSession=false;
+    return (await auth.logout())||{ok:true};
   },
   getSession(){
     let expired=false;
     try{
-      const raw=localStorage.getItem('labSystems.session.v2')||sessionStorage.getItem('labSystems.session.v2');
+      const raw=localStorage.getItem(SESSION_KEY)||sessionStorage.getItem(SESSION_KEY);
       const saved=raw?JSON.parse(raw):null;
       expired=!!(saved&&saved.expires&&saved.expires<=Date.now()&&!saved.visitor);
-    }catch(e){}
-    return {user:auth.user||null,role:auth.user&&auth.user.role||null,expired};
+    }catch(_){}
+    return {user:auth.user||null,role:auth.user&&auth.user.role||null,expired,server:serverSession};
   },
-  async signOut(){auth.logout();return {ok:true};},
   get role(){return auth.user&&auth.user.role||null;},
-  /* Where a fresh sign-in lands: the administrator's Command Center, otherwise the
-     first screen in navigation order the role may open (or the console route already
-     in the address bar, when that role may open it). */
   firstRouteFor(user){
     const routes=(LS.shell&&LS.shell.ROUTES)||{};const ids=Object.keys(routes);
     const permitted=id=>auth.canAs(user&&user.role,routes[id].permission);
-    if(/^(admin|sysadmin)$/i.test(String(user&&user.role||''))) return 'dash';
+    if(/^(admin|sysadmin)$/i.test(String(user&&user.role||'')))return 'dash';
     const hash=String(location.hash||'').replace(/^#\/?/,'').split('?')[0];
-    if(routes[hash]&&permitted(hash)) return hash;
+    if(routes[hash]&&permitted(hash))return hash;
     return ids.find(id=>id!=='dash'&&permitted(id))||'dash';
   }
 };
 window.LS.authAdapter=adapter;
-/* The existing MFA and password-rotation steps still run through auth.login /
-   confirmEnrollment / completeRotation; each now announces that it has finished so the
-   sign-in page can re-enable the form. Their reasons are unchanged for other callers. */
-auth.login=async function(options){ return announce(await localSignIn(options)); };
+auth.login=async function(options){
+  options=options||{};
+  return adapter.signIn(options.username,options.password,options);
+};
 ['confirmEnrollment','completeRotation'].forEach(name=>{
   const step=auth[name];
-  if(typeof step!=='function') return;
-  auth[name]=async function(o){ return announce(await step.call(auth,o)); };
+  if(typeof step!=='function')return;
+  auth[name]=async function(options){return announce(await step.call(auth,options));};
 });
+if(provider==='supabase-bff'){
+  const unavailable=()=>({ok:false,reason:'This device-local account control is disabled in the server-backed sign-in build.'});
+  auth.verifyCredentials=async()=>unavailable();
+  auth.setPassword=async()=>unavailable();
+  auth.setRole=()=>unavailable();
+  auth.setTwoFactor=()=>false;
+  auth.enrollTwoFactor=()=>null;
+  auth.confirmTwoFactor=async()=>unavailable();
+  auth.disableTwoFactor=()=>unavailable();
+  auth.toggle2FA=async()=>unavailable();
+  auth.confirmEnrollment=async()=>unavailable();
+  auth.completeRotation=async()=>unavailable();
+  auth.askNamesPassword=()=>false;
+  auth.setNamesPasswordPolicy=()=>({ok:false,reason:'Password re-entry is unavailable in the server-backed sign-in build.'});
+}
 })();

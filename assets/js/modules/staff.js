@@ -81,11 +81,12 @@ function paintWorkforceCharts(){
 function kpis(){
   const a=active(); const leave=onLeaveNow();
   const exp=A.users.filter(u=>!u.twoFactor).length;
+  const bffMode=!!(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff');
   return '<div class="grid-12 stagger" style="margin-bottom:16px">'
    +'<div class="c3">'+UI.stat({label:'Active staff',value:a.length,icon:'users',formatted:'0',note:staff().length-a.length+' archived · '+S.db().staff.filter(s=>s.weekendOnly).length+' weekend-only',spark:C.spark([7,7,8,8,9,9,9,a.length],{color:'var(--gold)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'On authorised leave',value:leave.length,icon:'plane-takeoff',formatted:'0',note:leave.length?leave.map(s=>U.givenName(s.name)).join(', '):'Everyone on the plan today',spark:C.spark([0,1,0,1,1,0,1,leave.length],{color:'var(--info)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Contract mix',value:a.filter(x=>S.contractOf(x)==='statute').length,icon:'file-signature',formatted:'0',note:a.filter(x=>S.contractOf(x)==='statute').length+' under statute · '+a.filter(x=>S.contractOf(x)==='contractual').length+' contractual',spark:C.spark(a.map(x=>S.contractOf(x)==='statute'?1:0),{color:'var(--pos)'})})+'</div>'
-   +(A.can('staff')?'<div class="c3">'+UI.stat({label:'2FA not enrolled',value:exp,icon:'shield-alert',formatted:'0',note:exp?A.users.filter(u=>!u.twoFactor).map(u=>U.givenName(u.name)).join(', '):'Every account enrolled',spark:C.spark([4,4,3,3,2,2,1,exp],{color:'var(--amber)'})})+'</div>':'')+'</div>';
+   +(A.can('staff')?'<div class="c3">'+UI.stat({label:'Device-local 2FA flags',value:exp,icon:'shield-alert',formatted:'0',note:bffMode?'Not enforced by the server-backed sign-in':(exp?A.users.filter(u=>!u.twoFactor).map(u=>U.givenName(u.name)).join(', '):'Every local account enrolled'),spark:C.spark([4,4,3,3,2,2,1,exp],{color:'var(--amber)'})})+'</div>':'')+'</div>';
 }
 function people(){
   return '<div class="grid-12 stagger">'+staff().map(s=>{
@@ -348,9 +349,38 @@ function cloudLinks(){
 function linkify(plain){
   return U.esc(plain).replace(/(https:\/\/[^\s<)]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>');
 }
+function bffCloudPanel(cl){
+  const adapter=LS.authAdapter, session=adapter&&adapter.getSession?adapter.getSession():{};
+  const signed=!!(adapter&&adapter.hasServerSession&&adapter.hasServerSession());
+  const user=session&&session.user||null;
+  const role=signed?String(session.role||'role unavailable'):'Signed out';
+  const status=SY.state();
+  const line=(label,value)=>'<div class="row between" style="padding:4px 0"><span class="xs faint">'+label+'</span><span class="mono xs">'+value+'</span></div>';
+  return '<div class="hint" style="margin-bottom:12px">'+UI.ic('shield-check',13)+' '
+    +'<b>Server-managed sign-in and register sync.</b> This browser sends a username and password to the Lab Systems Worker; the project email and Supabase tokens stay server-side. Older Cloud sync email/password settings are ignored by this build.</div>'
+    +'<div class="hint" style="margin-bottom:12px">Access: <b>'+U.esc(role)+'</b>'
+      +(signed&&user?' · '+U.esc(user.name||user.username||'Staff'):'')
+      +(!signed?' · Sign in to enable cloud sync. Local edits remain saved on this device.':'')+'</div>'
+    +'<div class="field" style="margin-top:10px"><label>Live register sync</label>'
+      +'<label class="choice '+(cl.live!==false?'on':'')+'" style="width:auto"><input type="checkbox" id="cloudLive" '+(cl.live!==false?'checked':'')+' style="margin-right:8px"><span class="ct">Push local changes and check for updates</span></label>'
+      +'<div class="xs faint" style="margin-top:5px">Saves happen locally first. Sync is available only through the authenticated server route.</div></div>'
+    +'<div class="row gap-sm wrap" style="margin-top:12px">'
+      +'<button class="btn sm" data-cloud-test>'+UI.ic('plug',13)+'Test connection</button>'
+      +'<button class="btn sm primary" data-cloud-save>Save preference</button>'
+      +'<button class="btn sm" data-cloud-check>'+UI.ic('shield-question',13)+'Check setup</button>'
+      +'<button class="btn sm" data-cloud-sync>'+UI.ic('refresh-cw',13)+'Sync now</button>'
+      +'</div>'
+    +line('Pending local changes',String((S.pendingChanges&&S.pendingChanges())||0))
+    +line('Last push',status.lastPushAt?U.relTime(status.lastPushAt):'never')
+    +line('Last pull',status.lastPullAt?U.relTime(status.lastPullAt):'never')
+    +line('Last check',status.lastCheckAt?U.relTime(status.lastCheckAt):'never')
+    +line('Live loop',SY.liveState().on?'running':'off')
+    +(status.lastError?'<div class="hint" style="margin-top:8px;color:var(--crit)">'+U.esc(String(status.lastError).slice(0,120))+'</div>':'');
+}
 function dataView(){
   const db=S.db();
   const cl=S.settings().cloud||{};
+  const bffMode=!!(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff');
   let bytes=0; try{ bytes=(localStorage.getItem('labSystems.v1')||'').length; }catch(e){}
   const quota=5*1024*1024;
   return '<div class="grid-12">'
@@ -361,9 +391,9 @@ function dataView(){
      +'<div class="thread" style="margin:14px 0"></div>'
      +'<div class="row gap-sm wrap">'+(A.user&&A.user.id==='u1'?'<button class="btn sm primary" data-encrypted-backup>'+UI.ic('lock',14)+'Encrypted device backup</button><button class="btn sm" data-verify-backup>'+UI.ic('shield-check',14)+'Verify backup file</button>':'')+'<button class="btn sm" data-export-json>'+UI.ic('download',14)+'Export register</button><button class="btn sm" data-import-json>'+UI.ic('upload',14)+'Import</button><button class="btn sm" data-snapshot>'+UI.ic('database',14)+'Snapshot</button><button class="btn sm danger" data-reset>'+UI.ic('rotate-ccw',14)+'Reset to seed</button></div>'
      +'<div class="hint" style="margin-top:12px">Plain register exports are unencrypted and omit private names and separate device records. The encrypted device backup includes private names and local travel records but has no automatic restore yet. Keep every device and its unsynced work until recovery has been verified.</div>'})+'</div>'
-   +'<div class="c5">'+UI.card({title:'Cloud sync',sub:'Supabase · one register for every device · publishable key',icon:'cloud',
+   +'<div class="c5">'+UI.card({title:'Cloud sync',sub:bffMode?'Worker-backed · one authenticated register for every device':'Supabase · one register for every device · publishable key',icon:'cloud',
      tools:'<span class="pill '+(SY.configured()?'teal':'slate')+'">'+U.esc(SY.statusText())+'</span>',
-     body:
+     body:bffMode?bffCloudPanel(cl):
      /* A device that has never been set up is connected anyway: the deployment carries
         the project coordinates. Saying so is the difference between "sync is broken"
         and "sync is on, and here is what this device is doing with it". */
@@ -456,6 +486,18 @@ function pendingLine(){
     +'</div>';
 }
 function sharedCopyCard(){
+  if(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff'){
+    return UI.card({title:'Two browsers, one register',sub:'Local work and the authenticated shared copy',icon:'monitor-smartphone',
+      body:tallies()+pendingLine()
+        +'<div id="scStatus" class="hint" style="margin-top:10px">Sign in to compare this device with the shared register. Local work remains on this device.</div>'
+        +'<div class="row gap-sm wrap" style="margin-top:12px">'
+          +'<button class="btn sm primary" data-cloud-pushall>'+UI.ic('upload',13)+' Push pending changes</button>'
+          +'<button class="btn sm" data-cloud-counts>'+UI.ic('refresh-cw',13)+' Compare</button>'
+          +'<button class="btn sm" data-cloud-pull>'+UI.ic('download',13)+' Download shared copy</button>'
+          +'<button class="btn sm" data-cloud-pbf>'+UI.ic('clipboard-list',13)+' Bring back PBF marks</button>'
+        +'</div>'
+        +'<div class="hint" style="margin-top:12px">Register reads and writes use the server-side authenticated route. Each edit is stored locally first; a failed or conflicting sync leaves it queued for review.</div>'});
+  }
   return UI.card({title:'Two browsers, one register',sub:'What this browser holds, and what the cloud holds',icon:'monitor-smartphone',
     body:tallies()
     +pendingLine()
@@ -743,8 +785,8 @@ function wire(){
   };
   const ex=r.querySelector('[data-export-json]'); if(ex) ex.onclick=()=>{ U.download('lab-systems-register-'+U.todayISO()+'.json',JSON.stringify(S.db(),null,2)); UI.toast('Register exported',{type:'ok'}); };
   const im=r.querySelector('[data-import-json]'); if(im) im.onclick=()=>{ const inp=document.createElement('input'); inp.type='file'; inp.accept='application/json,.json';
-    inp.onchange=()=>{ const f=inp.files&&inp.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=async()=>{ try{ const obj=JSON.parse(rd.result); const ok=await UI.confirm({title:'Import register?',body:'Replaces the current local register after creating a restore point.',confirm:'Import',danger:true}); if(!ok) return; S.restorePoint(); S.importJSON(obj.db||obj); LS.shell.build(); paint(); UI.toast('Register imported',{type:'ok'}); }catch(e){ UI.toast(e.message||'Could not import the register',{type:'err',duration:9000}); } }; rd.readAsText(f); }; inp.click(); };
-  const sn=r.querySelector('[data-snapshot]'); if(sn) sn.onclick=()=>{ try{ S.restorePoint(); UI.toast('Restore point created',{type:'ok'}); }catch(e){ UI.toast(e.message,{type:'err',duration:9000}); } };
+    inp.onchange=()=>{ const f=inp.files&&inp.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=async()=>{ try{ const obj=JSON.parse(rd.result); const ok=await UI.confirm({title:'Import register?',body:'Replaces the current local register after creating a verified restore point.',confirm:'Import',danger:true}); if(!ok) return; await S.createRestorePoint(); if(S.importJSON(obj.db||obj)===false) throw new Error('The imported register could not be saved on this device.'); LS.shell.build(); paint(); UI.toast('Register imported',{type:'ok'}); }catch(e){ UI.toast(e.message||'Could not import the register',{type:'err',duration:9000}); } }; rd.readAsText(f); }; inp.click(); };
+  const sn=r.querySelector('[data-snapshot]'); if(sn) sn.onclick=async()=>{ try{ await S.createRestorePoint(); UI.toast('Restore point created',{type:'ok'}); }catch(e){ UI.toast(e.message,{type:'err',duration:9000}); } };
   const rs=r.querySelector('[data-reset]'); if(rs) rs.onclick=async()=>{ const ok=await UI.confirm({title:'Reset to factory seed?',body:'All local changes on this device will be replaced by the seed register. Export first if you need the current data.',confirm:'Reset register',danger:true}); if(!ok) return; S.reset(); LS.shell.build(); paint(); UI.toast('Register reset to seed',{type:'warn'}); };
   r.querySelectorAll('[data-cloud-test]').forEach(b=>b.onclick=async()=>{
     const u=r.querySelector('#cloudUrl'), k=r.querySelector('#cloudKey'), m=r.querySelector('#cloudMode');
@@ -769,6 +811,19 @@ function wire(){
   });
   r.querySelectorAll('[data-cloud-save]').forEach(b=>b.onclick=()=>{ const u=r.querySelector('#cloudUrl'), k=r.querySelector('#cloudKey'), m=r.querySelector('#cloudMode');
     const em=r.querySelector('#cloudEmail'), pw=r.querySelector('#cloudPass'), an=r.querySelector('#cloudAnon');
+    if(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff'){
+      const live=!!(r.querySelector('#cloudLive')&&r.querySelector('#cloudLive').checked);
+      S.commit(d=>{ d.settings.cloud=d.settings.cloud||{}; d.settings.cloud.live=live; d.settings.cloud.mode='push-pull'; d.settings.cloud.enabled=true; },
+        {action:'settings.cloud',entity:'settings',detail:'Server-backed register sync preference saved'});
+      if(live){
+        SY.sync().then(res=>{
+          if(res.ok){SY.startLive();UI.toast('Cloud sync: '+(res.action==='noop'?'already up to date':res.action),{type:'ok',duration:4000});}
+          else showSyncFailure(res);
+          paint();
+        });
+      }else{SY.stopLive();UI.toast('Live sync paused · local edits remain saved',{type:'ok'});paint();}
+      return;
+    }
     if(k && LS.sync.keyKind(k.value.trim())==='secret'){ UI.toast('Not saved: that is the secret key. Use the publishable key (sb_publishable_…) — the secret one bypasses row-level security.',{type:'err',duration:9000}); return; }
     S.commit(d=>{ d.settings.cloud.endpoint=u?LS.sync.baseUrl(u.value):''; d.settings.cloud.anonKey=(k?k.value:'').trim();
       d.settings.cloud.email=(em?em.value:'').trim(); d.settings.cloud.password=(pw?pw.value:'');

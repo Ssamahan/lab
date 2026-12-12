@@ -1,0 +1,75 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {JSDOM}=require('jsdom');
+const source=fs.readFileSync(path.join(__dirname,'../assets/js/core/bff-client.js'),'utf8');
+async function clientAt(origin){
+ const dom=new JSDOM('',{url:origin,runScripts:'outside-only'}),w=dom.window,calls=[];
+ w.LS_SHARED={authEndpoint:'https://lab.smhnklvn.workers.dev/api/lab-auth',key:'public-test-key'};
+ w.fetch=async(url,options)=>{
+  calls.push({url:String(url),options,body:options&&options.body});
+  return new Response(JSON.stringify({ok:true,user:{username:'kelvin',name:'Kelvin SAMAHANI',role:'Admin'}}),{
+   status:200,headers:{'content-type':'application/json'}
+  });
+ };
+ w.eval(source);
+ return {dom,w,calls};
+}
+(async()=>{
+ const {dom,w,calls}=await clientAt('https://lab.smhnklvn.workers.dev/');
+ const login=await w.LSBff.signIn({username:'Kelvin',password:'test-only-password',remember:true});
+ assert.equal(login.ok,true);
+ assert.equal(calls[0].url,'/api/lab-auth/login');
+ assert.equal(calls[0].options.credentials,'include');
+ assert.deepEqual(Object.keys(JSON.parse(calls[0].body)).sort(),['password','remember','username']);
+ assert.equal(JSON.parse(calls[0].body).username,'Kelvin');
+ assert(!JSON.stringify(login).includes('@'));
+ assert(!JSON.stringify(login).includes('access_token'));
+ assert(!JSON.stringify(login).includes('refresh_token'));
+ const response=await w.LSBff.rest('lab_registers?id=eq.ruli-dh&select=id,data,revision',{
+  method:'POST',extra:{'If-Match':'12','Prefer':'resolution=merge-duplicates,return=representation','Authorization':'Bearer browser-token'},body:'[]'
+ });
+ assert.equal(response.status,200);
+ assert.equal(calls[1].url,'/api/lab-auth/rest/v1/lab_registers?id=eq.ruli-dh&select=id,data,revision');
+ assert.equal(calls[1].options.headers['If-Match'],'12');
+ assert.equal(calls[1].options.headers.Prefer,undefined,'the legacy REST preference is not sent to the RPC adapter');
+ assert.equal(calls[1].options.headers.Authorization,undefined,'browser bearer credentials cannot bypass the opaque session cookie');
+ assert.equal(calls[1].options.headers.apikey,'public-test-key');
+ assert.equal(calls[1].options.credentials,'include');
+ const logout=await w.LSBff.signOut();
+ assert.equal(logout.ok,true,'successful BFF logout is distinguishable from a network failure');
+ assert.equal(calls[2].url,'/api/lab-auth/logout');
+ await assert.rejects(()=>w.LSBff.rest('lab_report_months?select=ym,data'),/refused/);
+ await assert.rejects(()=>w.LSBff.rest('rpc/lab_admin_write_register'),/refused/);
+ dom.window.close();
+ const cross=await clientAt('https://ssamahan.github.io/lab/');
+ await cross.w.LSBff.restore();
+ assert.equal(cross.calls[0].url,'https://lab.smhnklvn.workers.dev/api/lab-auth/session');
+ assert.equal(cross.calls[0].options.credentials,'include');
+ cross.dom.window.close();
+ const stalled=await clientAt('https://lab.smhnklvn.workers.dev/');
+ stalled.w.fetch=async()=>({ok:true,status:200,json:()=>new Promise(()=>{})});
+ const realSetTimeout=stalled.w.setTimeout.bind(stalled.w);
+ stalled.w.setTimeout=(fn,ms,...args)=>realSetTimeout(fn,ms===3000?10:ms,...args);
+ const started=Date.now(),restore=await stalled.w.LSBff.restore();
+ assert.equal(restore.ok,false);
+ assert.equal(restore.code,'network','a stalled response body is bounded by the startup session timeout');
+ assert(Date.now()-started<500,'a stalled body does not hold the offline-first shell');
+ stalled.dom.window.close();
+ const logoutFailed=await clientAt('https://lab.smhnklvn.workers.dev/');
+ logoutFailed.w.fetch=async()=>new Response(JSON.stringify({ok:false,error:'logout_unconfirmed'}),{status:503,headers:{'content-type':'application/json'}});
+ const failedStatus=await logoutFailed.w.LSBff.signOut();
+ assert.equal(failedStatus.ok,false,'a failed server revocation is never reported as a successful logout');
+ assert.equal(failedStatus.status,503);
+ logoutFailed.dom.window.close();
+ const outage=await clientAt('https://lab.smhnklvn.workers.dev/');
+ outage.w.fetch=async()=>new Response(JSON.stringify({ok:false,error:'auth_service_unavailable'}),{status:503,headers:{'content-type':'application/json'}});
+ await assert.rejects(()=>outage.w.LSBff.signIn({username:'kelvin',password:'wrong'}),/temporarily unavailable/,'dependency failures are not shown as incorrect passwords');
+ outage.dom.window.close();
+ const throttled=await clientAt('https://lab.smhnklvn.workers.dev/');
+ throttled.w.fetch=async()=>new Response(JSON.stringify({ok:false,error:'try_later'}),{status:429,headers:{'content-type':'application/json'}});
+ await assert.rejects(()=>throttled.w.LSBff.signIn({username:'kelvin',password:'wrong'}),/Too many attempts/);
+ throttled.dom.window.close();
+ console.log('lab-auth-bff-client: username-only browser contract, opaque credential handling, guarded register route, cross-origin endpoint, bounded body timeout, outage classification and logout status passed');
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1938,7 +1938,8 @@ S._persist=function(prepared){
     dirty=false;
     try{ window.dispatchEvent(new CustomEvent('ls:saved',{detail:{bytes:json.length}})); }catch(e){}
     try{ const ch=new BroadcastChannel('lab-systems'); ch.postMessage({type:'saved',at:Date.now()}); ch.close(); }catch(e){}
-  }catch(e){ console.warn('save failed',e.message); try{ window.dispatchEvent(new CustomEvent('ls:saveerror',{detail:e})); }catch(_){} }
+    return true;
+  }catch(e){ console.warn('save failed',e.message); try{ window.dispatchEvent(new CustomEvent('ls:saveerror',{detail:e})); }catch(_){} return false; }
 };
 /* The storage key, and a way to adopt what another tab wrote. Without this two windows
    of the same browser quietly diverge until one is closed. */
@@ -2459,7 +2460,7 @@ S.reportLocalMonth=function(key){
 const reportReviewKey=x=>JSON.stringify([x.kind,x.lineId,x.sourceRow,x.field,x.pos,x.neg,x.sourceTotal,x.under5,x.over5,x.sourceValue,x.deviceValue]);
 S.reportMonths=function(){
   const r=S.db().reporting||{};
-  return Array.from(new Set(Object.keys(r.months||{}).concat(Object.keys(reportSource)))).sort().reverse();
+  return Array.from(new Set(Object.keys(r.months||{}).concat(Object.keys(reportSource),Object.keys(reportVaultSource)))).sort().reverse();
 };
 S.reportMonth=function(key){
   const local=((S.db().reporting||{}).months||{})[key];
@@ -3927,22 +3928,139 @@ S.feed=function(){
 };
 
 /* ——— Backup / restore ——————————————————————— */
+const RESTORE_PREFIX='labSystems.restore.', RESTORE_DB='labSystems.restore.points.v1', RESTORE_STORE='points';
+let restoreSeq=0;
+function restoreKey(){ return RESTORE_PREFIX+Date.now()+'.'+(++restoreSeq)+'-'+Math.random().toString(36).slice(2,8); }
+function restoreKeys(){
+  const out=[];
+  for(let i=0;i<localStorage.length;i++){
+    const key=localStorage.key(i);
+    if(key&&key.indexOf(RESTORE_PREFIX)===0) out.push(key);
+  }
+  return out;
+}
+function openRestoreDB(){
+  if(!window.indexedDB) return Promise.reject(new Error('IndexedDB is not available'));
+  return new Promise((resolve,reject)=>{
+    let req;
+    try{ req=window.indexedDB.open(RESTORE_DB,1); }
+    catch(e){ reject(e); return; }
+    req.onupgradeneeded=()=>{
+      const db=req.result;
+      if(!db.objectStoreNames.contains(RESTORE_STORE)) db.createObjectStore(RESTORE_STORE,{keyPath:'key'});
+    };
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error||new Error('Could not open the local backup store'));
+    req.onblocked=()=>reject(new Error('The local backup store is busy in another tab'));
+  });
+}
+function restoreDBRequest(mode,action){
+  return openRestoreDB().then(db=>new Promise((resolve,reject)=>{
+    let tx, req, result, settled=false;
+    const finishError=e=>{
+      if(settled) return;
+      settled=true; try{db.close();}catch(_){}
+      reject(e instanceof Error?e:new Error((e&&e.message)||'Local backup storage failed'));
+    };
+    try{ tx=db.transaction(RESTORE_STORE,mode); req=action(tx.objectStore(RESTORE_STORE)); }
+    catch(e){ finishError(e); return; }
+    if(req){
+      req.onsuccess=()=>{ result=req.result; };
+      req.onerror=()=>finishError(req.error||new Error('Local backup request failed'));
+    }
+    tx.oncomplete=()=>{
+      if(settled) return;
+      settled=true; try{db.close();}catch(_){} resolve(result);
+    };
+    tx.onerror=()=>finishError(tx.error||new Error('Local backup transaction failed'));
+    tx.onabort=()=>finishError(tx.error||new Error('Local backup transaction was aborted'));
+  }));
+}
+function restoreAt(raw){
+  try{ const obj=JSON.parse(raw); return obj&&obj.at||''; }catch(e){ return ''; }
+}
+function backupListItem(key,raw,storage,at){
+  return {key,at:at||restoreAt(raw),bytes:String(raw||'').length,storage};
+}
+S.restorePoints=async function(){
+  const byKey={};
+  try{
+    const rows=await restoreDBRequest('readonly',store=>store.getAll());
+    (rows||[]).forEach(row=>{ if(row&&typeof row.key==='string'&&typeof row.raw==='string')
+      byKey[row.key]=backupListItem(row.key,row.raw,'backup database',row.at); });
+  }catch(e){}
+  try{
+    restoreKeys().forEach(key=>{
+      const raw=localStorage.getItem(key);
+      if(raw!==null) byKey[key]=backupListItem(key,raw,'local storage');
+    });
+  }catch(e){}
+  return Object.values(byKey).sort((a,b)=>String(b.at).localeCompare(String(a.at))||b.key.localeCompare(a.key));
+};
+S.restorePointData=async function(key){
+  if(typeof key!=='string'||key.indexOf(RESTORE_PREFIX)!==0) throw new Error('Invalid restore point');
+  let raw=null;
+  try{ raw=localStorage.getItem(key); }catch(e){}
+  if(raw===null){
+    const row=await restoreDBRequest('readonly',store=>store.get(key));
+    raw=row&&typeof row.raw==='string'?row.raw:null;
+  }
+  if(raw===null) throw new Error('Restore point not found');
+  return JSON.parse(raw);
+};
+/* Move legacy localStorage restore points into IndexedDB without deleting the source
+   until every copied value has been read back and verified byte-for-byte. This frees
+   the small localStorage quota used by the live register while retaining every old
+   snapshot in the browser's larger structured store. */
+async function archiveLocalRestorePoints(){
+  const keys=restoreKeys();
+  for(const key of keys){
+    const raw=localStorage.getItem(key);
+    if(raw===null) continue;
+    let row=await restoreDBRequest('readonly',store=>store.get(key));
+    if(!row||row.raw!==raw){
+      await restoreDBRequest('readwrite',store=>store.put({key,at:restoreAt(raw),raw}));
+      row=await restoreDBRequest('readonly',store=>store.get(key));
+    }
+    if(!row||row.raw!==raw) throw new Error('A previous restore point could not be verified');
+    localStorage.removeItem(key);
+    if(localStorage.getItem(key)!==null) throw new Error('A verified restore point could not be moved out of local storage');
+  }
+}
+S.createRestorePoint=async function(){
+  if(!window.indexedDB) return S.restorePoint();
+  try{
+    await archiveLocalRestorePoints();
+    S.save(true); // A failed local write does not affect the in-memory copy archived below.
+    const key=restoreKey(), raw=JSON.stringify({at:U.nowISO(),db:S.db()});
+    await restoreDBRequest('readwrite',store=>store.put({key,at:restoreAt(raw),raw}));
+    const row=await restoreDBRequest('readonly',store=>store.get(key));
+    if(!row||row.raw!==raw) throw new Error('Snapshot verification failed');
+    return key;
+  }catch(e){
+    throw new Error('Could not save a verified local restore point. No data was replaced. '+((e&&e.message)||'Check browser storage and try again.'));
+  }
+};
 S.exportJSON=function(){
   return JSON.stringify(Object.assign({},S.db(),{meta:Object.assign({},S.db().meta,{exportedAt:U.nowISO(),appVersion:'6.5.0'})}),null,1);
 };
 S.importJSON=function(obj){
   if(!obj || !obj.staff || !obj.meta) throw new Error('Not a Lab Systems backup');
+  const previous=DB, wasDirty=dirty;
   DB=normalize(obj);
   /* A copy pulled from the cloud — or read back from a backup file — may still carry
      the names an older build put on the samples. They are moved to the name store
      before the copy is written, so the document that travels stays clean. */
   try{ S.harvestNames(DB); }catch(e){}
-  S.save(true); S.emit('import');
+  const saved=S.save(true)!==false;
+  if(!saved){ DB=previous; dirty=wasDirty; redactedCache=null; return false; }
+  S.emit('import');
+  return true;
 };
 S.reset=function(){ const s=JSON.parse(JSON.stringify(window.LS_SEED)); DB=normalize(s); S.save(true); S.emit('reset'); };
 S.restorePoint=function(){
   S.save(true);
-  const key='labSystems.restore.'+Date.now(), snapshot=JSON.stringify({at:U.nowISO(),db:S.db()});
+  const key=restoreKey(), snapshot=JSON.stringify({at:U.nowISO(),db:S.db()});
   try{ localStorage.setItem(key,snapshot); if(localStorage.getItem(key)!==snapshot) throw new Error('Snapshot verification failed'); }
   catch(e){ throw new Error('Could not save a local restore point. Free storage or export the register before replacing data.'); }
   return key;

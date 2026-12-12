@@ -1,0 +1,5 @@
+# The BFF accepts an initial username/password sign-in before a Supabase JWT exists.
+# Every later request is authorized by the opaque server-side session cookie and
+# current lab_access_members.role inside the function.
+[functions.lab-auth]
+verify_jwt = false

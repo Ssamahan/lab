@@ -4,44 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>Administrator email sign-in</title>
-  <link rel="stylesheet" href="assets/css/tokens.css">
-  <link rel="stylesheet" href="assets/css/app.css">
-  <style>body{padding:24px}main{max-width:620px;margin:auto}button{margin:12px 0}p{line-height:1.5}</style>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Email sign-in retired · Lab Systems</title>
+  <style>body{margin:0;padding:24px;background:#14120E;color:#EFE7D6;font:15px/1.6 system-ui,sans-serif}main{max-width:620px;margin:8vh auto;padding:24px;border:1px solid #35301F;border-radius:12px;background:#1B1812}h1{font-size:1.5rem;font-weight:500}p{color:#B9AE99}a{display:inline-block;margin-top:10px;padding:10px 14px;border-radius:8px;background:#C9A84C;color:#241A06;text-decoration:none;font-weight:600}</style>
 </head>
-<body>
-<main>
-  <h1>Administrator sign-in and password recovery</h1>
-  <form id="request-section" novalidate>
-    <p>Forgot Kelvin’s password? Request a secure email link, then open it in this same browser to set a new password.</p>
-    <p>This recovery is for the registered administrator only. It changes the local Kelvin password on this browser, not your email or cloud account.</p>
-    <label for="admin-email">Registered administrator email</label>
-    <input class="input" id="admin-email" type="email" autocomplete="email" value="smhnklvn@gmail.com">
-    <button id="send" type="submit" class="btn primary">Send sign-in and reset link</button>
-    <p id="status" role="status" aria-live="polite"></p>
-  </form>
-  <section id="verified-section" hidden>
-    <h2>Set a new Kelvin password</h2>
-    <p>Your administrator email was verified. Set a new password below, or return to the app without changing it. This password works only in this browser; your existing offline work and two-factor settings stay unchanged.</p>
-    <form id="reset-form" hidden novalidate>
-      <label for="new-password">New password (at least 12 characters)</label>
-      <input class="input" id="new-password" type="password" autocomplete="new-password" aria-describedby="reset-status">
-      <label for="confirm-password">Repeat new password</label>
-      <input class="input" id="confirm-password" type="password" autocomplete="new-password" aria-describedby="reset-status">
-      <label><input id="show-password" type="checkbox"> Show passwords</label><br>
-      <button class="btn primary" type="submit">Reset local password</button>
-      <p id="reset-status" role="status" aria-live="polite" tabindex="-1"></p>
-    </form>
-    <div id="reset-success" hidden role="status" tabindex="-1">
-      <h2>Password reset successfully</h2>
-      <p>Kelvin’s password was reset on this browser. Next time you sign in with a password, use username <strong>kelvin</strong> and your new password.</p>
-    </div>
-  </section>
-  <p><a class="btn" href="./">Return to the laboratory site</a></p>
-</main>
-<script src="assets/js/core/shared.js"></script>
-<script src="assets/js/core/crypto.js"></script>
-<script src="assets/js/core/auth.js"></script>
-<script src="assets/js/core/email-login.js?v=recovery2"></script>
-</body>
+<body><main>
+  <h1>Email sign-in is retired</h1>
+  <p>This legacy browser email flow is disabled. Use the username sign-in inside Lab Systems. If you need account help or a password reset, contact the laboratory manager.</p>
+  <p>This page does not request, send, or store account credentials.</p>
+  <a href="./#/login">Open Lab Systems sign-in</a>
+</main><script defer src="assets/js/core/email-login.js"></script></body>
 </html>

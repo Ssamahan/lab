@@ -1715,7 +1715,7 @@ function deleteMonthModal(key){
   if(!canEdit()) return UI.toast('Sign in to change the record',{type:'warn'});
   if(!key||S.reportMonths().indexOf(key)<0) return UI.toast('That month is not on file',{type:'warn'});
   const st=S.reportMonthStats(key);
-  const online=(window.LS&&LS.sync&&LS.sync.configured&&LS.sync.configured());
+  const online=!!(window.LS&&LS.sync&&((LS.sync.vaultConfigured&&LS.sync.vaultConfigured())||(!LS.sync.vaultConfigured&&LS.sync.configured&&LS.sync.configured())));
   const only=S.reportMonths().length===1;
   const guard=st.empty&&only;
   UI.modal({title:'Delete '+monthLabel(key)+'?',

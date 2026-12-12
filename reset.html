@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Repair this device · Lab Systems</title>
 <meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; img-src 'none'">
 <style>
   :root{color-scheme:dark}
   *{box-sizing:border-box}
@@ -40,8 +42,8 @@
 <body>
 <div class="wrap">
   <h1>Repair this device</h1>
-  <p class="lede">For when Lab Systems will not open. This page uses nothing from the console — no
-  scripts, no stylesheets, no service worker — so it works even when the console itself is stuck.
+  <p class="lede">For when Lab Systems will not open. This page is self-contained and loads no
+  external scripts, stylesheets, or fonts; it does not depend on the console or its service worker.
   <b style="color:#EFE7D6">Your register is not touched.</b></p>
 
   <div class="card">
@@ -91,19 +93,20 @@ function readRegister(){
   var out={key:null,bytes:0,ok:false,error:null,orders:null,staff:null,samples:null};
   for(var i=0;i<REGISTER_KEYS.length;i++){
     var raw=null;
-    try{ raw=localStorage.getItem(REGISTER_KEYS[i]); }catch(e){ out.error='local storage is not available: '+e.message; return out; }
+    try{ raw=localStorage.getItem(REGISTER_KEYS[i]); }catch(e){ out.error='local storage is not available in this browser'; return out; }
     if(raw){ out.key=REGISTER_KEYS[i]; out.bytes=raw.length; break; }
   }
   if(!out.key) return out;
   try{
     var db=JSON.parse(localStorage.getItem(out.key));
+    if(!db||typeof db!=='object'||Array.isArray(db)||!Array.isArray(db.samples)||!Array.isArray(db.staff)) throw new Error('invalid_register');
     out.ok=true;
-    if(db&&db.samples){ out.samples=db.samples.length; }
-    if(db&&db.staff){ out.staff=db.staff.length; }
-    if(db&&db.meta&&db.meta.version) out.version=db.meta.version;
-    if(db&&db.audit){ out.audit=db.audit.length; }
-    out.months=(db&&db.samples)?Object.keys(db.samples.reduce(function(a,s){ if(s.collectionDate) a[String(s.collectionDate).slice(0,7)]=1; return a; },{})).length:0;
-  }catch(e){ out.ok=false; out.error=e.message; }
+    out.samples=db.samples.length;
+    out.staff=db.staff.length;
+    if(db.meta&&db.meta.version) out.version=db.meta.version;
+    if(Array.isArray(db.audit)) out.audit=db.audit.length;
+    out.months=Object.keys(db.samples.reduce(function(a,s){ if(s&&s.collectionDate) a[String(s.collectionDate).slice(0,7)]=1; return a; },{})).length;
+  }catch(e){ out.ok=false; out.error='stored data is not valid JSON or has an unexpected shape'; }
   return out;
 }
 
@@ -185,18 +188,18 @@ function renderRegister(reg){
   var body=document.getElementById('regBody');
   var actions=document.getElementById('regActions');
   if(!reg.key){
-    body.innerHTML='Nothing is stored under <code>'+REGISTER_KEYS[0]+'</code>, so there is no register on this device to read. Opening the console will seed a fresh one.';
+    body.textContent='Nothing is stored under '+REGISTER_KEYS[0]+', so there is no register on this device to read. Opening the console will seed a fresh one.';
     actions.classList.add('hide');
     return;
   }
   if(reg.ok){
-    body.innerHTML='<b>'+reg.samples+' orders</b> across '+reg.months+' month(s) · <b>'+reg.staff+' staff</b>'
+    body.textContent=reg.samples+' orders across '+reg.months+' month(s) · '+reg.staff+' staff'
       + (reg.audit!=null?' · '+reg.audit+' audit entries':'')
-      + '<br><span style="color:#4FA98A">Reads correctly.</span> '+Math.round(reg.bytes/1024)+' KB in this browser. '
+      + ' · Reads correctly. '+Math.round(reg.bytes/1024)+' KB in this browser. '
       + 'It is independent of the copy of the app that was cached, so replacing the app does not lose it.';
   } else {
-    body.innerHTML='<b style="color:#E26D6D">Stored but not readable:</b> '+reg.error
-      + '<br>'+reg.bytes+' bytes sit under <code>'+reg.key+'</code>. Save a copy as a file — the bytes are still '
+    body.textContent='Stored but not readable: '+reg.error
+      + ' · '+reg.bytes+' bytes sit under '+reg.key+'. Save a copy as a file — the bytes are still '
       + 'there and can be handed to the administrator even if the console cannot open them.';
     actions.classList.remove('hide');
   }

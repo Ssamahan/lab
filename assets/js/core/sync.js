@@ -18,6 +18,15 @@ const U=window.LSU, UI=LS.ui, S=LS.store;
 const SY=window.LS.sync={};
 const TABLE='lab_registers';
 const ROW_ID='ruli-dh';
+function authProviderMode(){
+  if(LS.authAdapter&&typeof LS.authAdapter.provider==='string') return LS.authAdapter.provider.toLowerCase();
+  try{
+    const flag=document.querySelector('meta[name="lab-auth-provider"]');
+    return String((flag&&flag.content)||'local').trim().toLowerCase()||'local';
+  }catch(_){return 'local';}
+}
+const serverAuthMode=()=>authProviderMode()!=='local';
+const bffAuthMode=()=>authProviderMode()==='supabase-bff';
 const DEVICE_KEY='labSystems.deviceId.v1';
 const STATE_KEY='labSystems.syncState.v1';
 let busy=false, timer=null, listeners=[], syncSeq=0;
@@ -129,13 +138,16 @@ function cfg(){
        slow the first read for nothing. Read-only is the whole mode. */
     mode:'pull', enabled:true, visitor:true, source:'visitor'};
   const c=S.settings().cloud||{};
-  const own=!!(c.endpoint&&c.anonKey);
+  const bff=serverAuthMode();
+  const own=!bff&&!!(c.endpoint&&c.anonKey);
   const dep=own?null:deployment();
   const endpoint=own?c.endpoint:(dep?dep.endpoint:'');
   const key=own?c.anonKey:(dep?dep.key:'');
   const base=own?c:(dep?Object.assign({},dep.extra):{});
   return {url:baseUrl(endpoint), raw:endpoint, key:String(key||'').trim(),
-    email:(c.email||'').trim(), password:c.password||'', anonAuth:!!c.anonAuth,
+    /* Legacy project credentials may remain on a device after upgrading, but the
+       BFF provider must never read or send them. */
+    email:bff?'':(c.email||'').trim(), password:bff?'':(c.password||''), anonAuth:bff?false:!!c.anonAuth,
     live:(own?c.live!==false:(base.live!==false)),
     pollMs:Math.max(800,Number(own?c.pollMs:base.pollMs)||2500),
     pushMs:Math.max(150,Number(own?c.pushMs:base.pushMs)||700),
@@ -179,7 +191,11 @@ function saveSession(){
 }
 function forgetSession(){ session={token:null,exp:0,who:null,refresh:null,anonymous:false}; try{ localStorage.removeItem(SESSION_KEY); }catch(e){} }
 SY.forgetSession=forgetSession;
-loadSession();
+if(serverAuthMode()){
+  /* The old browser-sync tokens are no longer valid credentials for this build.
+     Remove only that legacy session record; keep the register, settings and pending queue. */
+  forgetSession();
+}else loadSession();
 
 function adopt(j, fallbackWho){
   session.token=j.access_token||null;
@@ -237,6 +253,7 @@ function authErr(msg){ const e=new Error(msg); e.auth=true; return e; }
    link, and it costs one request that is cached for a minute. */
 let settingsCache={at:0, val:null};
 SY.authSettings=async function(force){
+  if(serverAuthMode()) return null;
   const c=cfg();
   if(!c.url||!c.key) return null;
   if(!force && settingsCache.val && Date.now()-settingsCache.at<60000) return settingsCache.val;
@@ -383,6 +400,16 @@ function dropDeviceKey(){
 }
 async function request(path, opts){
   opts=opts||{};
+  const visitor=!!(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor());
+  if(!visitor&&serverAuthMode()){
+    if(!bffAuthMode()) throw new Error('The configured server sign-in provider is unavailable. Direct Supabase access is disabled.');
+    if(!window.LSBff||!LS.authAdapter||!LS.authAdapter.hasServerSession||!LS.authAdapter.hasServerSession())
+      throw new Error('Sign in to the shared sync service first. Local changes remain queued on this device.');
+    const response=await window.LSBff.rest(path,opts);
+    if(response&&response.status===401&&LS.authAdapter.expireServerSession)
+      LS.authAdapter.expireServerSession();
+    return response;
+  }
   const send=async()=>syncFetch(endpoint(path), Object.assign({},opts,{headers:await headers(opts.extra)}));
   let r=await send();
   if((r.status===401||r.status===403) && ((cfg().email&&cfg().password)||cfg().anonAuth)){
@@ -419,7 +446,22 @@ function endpoint(path){ return cfg().url+'/rest/v1/'+path; }
 /* ——— Low level ————————————————————————————————————— */
 SY.ping=async function(){
   const c=cfg();
-  if(!c.url||!c.key) return {ok:false, reason:'Add the project URL and the API key first.'};
+  const bffMode=serverAuthMode();
+  if(!c.url||!c.key) return {ok:false, reason:bffMode?'The shared sync service is not configured in this build.':'Add the project URL and the API key first.'};
+  if(bffMode&&!bffAuthMode()) return {ok:false,reason:'The configured server sign-in provider is unavailable; direct Supabase access is disabled.'};
+  if(bffMode){
+    if(!LS.authAdapter||!LS.authAdapter.hasServerSession||!LS.authAdapter.hasServerSession())
+      return {ok:false,reason:'Sign in first. The register service will not use project email or password values saved on this device.'};
+    try{
+      const path=TABLE+'?id=eq.'+encodeURIComponent(ROW_ID)+'&select=id,revision,updated_at&limit=1';
+      const response=await request(path);
+      if(response.status===401)return {ok:false,reason:'Your sign-in has expired. Sign in again to check the shared register.'};
+      if(response.status===403)return {ok:false,reason:'This account is not authorized to sync the shared register.'};
+      if(!response.ok)return {ok:false,reason:'The server-backed sync check returned '+response.status+'.'};
+      const rows=await response.json();
+      return {ok:true,remote:rows[0]||null};
+    }catch(error){return {ok:false,reason:(error&&error.message)||'Could not reach the server-backed sync service.'};}
+  }
   if(keyKind(c.key)==='secret') return {ok:false, reason:'That is the secret key (sb_secret_…). It bypasses every access rule, so it must never be in a browser. Copy the publishable key instead.'};
   try{
     /* Test connection must prove the login, not reuse a token from an hour ago. */
@@ -478,6 +520,8 @@ SY.pull=async function(){
    instead of the sample copy: the key goes where Supabase says it goes and nothing is
    invented if the answer is still a refusal. */
 SY.pullBare=async function(){
+  if(serverAuthMode()&&!(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()))
+    throw new Error('Direct Supabase reads are disabled in the server-backed sign-in build.');
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
   const q=s=>TABLE+'?id=eq.'+encodeURIComponent(ROW_ID)+'&select='+s;
   const send=s=>syncFetch(c.url+'/rest/v1/'+q(s),{headers:{'apikey':c.key,'Content-Type':'application/json'}});
@@ -502,6 +546,9 @@ SY.pullBare=async function(){
 SY.push=async function(opts){
   opts=opts||{};
   if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()) throw new Error('This is a read-only visitor view — nothing is published from here.');
+  if(serverAuthMode()&&(!bffAuthMode()||!LS.authAdapter||
+     !(LS.authAdapter.hasServerSession&&LS.authAdapter.hasServerSession())))
+    throw new Error(bffAuthMode()?'Sign in to the shared sync service first. Local changes remain queued on this device.':'The configured server sign-in provider is unavailable. Direct Supabase access is disabled.');
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
   /* A device showing the built-in sample register must never publish it over a real
      cloud copy: it has nothing of the laboratory's in it, and the mistake cannot be
@@ -515,6 +562,19 @@ SY.push=async function(opts){
       throw new Error('This device is still showing the sample register, so nothing was published over the shared copy. It pulls the shared register instead.');
     }
   }
+  let expectedRevision=null;
+  const useBff=serverAuthMode();
+  if(useBff){
+    if(!bffAuthMode()) throw new Error('The configured server sign-in provider is unavailable. Direct Supabase access is disabled.');
+    const latest=await SY.remoteVersion();
+    const current=latest&&Number(latest.revision);
+    const known=Number(state().lastRevision||state().remoteRevision||0);
+    if(!Number.isSafeInteger(current)||current<1)
+      throw new Error('The shared register revision could not be confirmed. Nothing was sent; changes remain queued.');
+    if(!known||current!==known)
+      throw new Error('The shared register changed since this device last reconciled it. Refresh first; nothing was overwritten.');
+    expectedRevision=current;
+  }
   const db=S.db();
   /* Do not leak an old name if this device could not safely move it to its private
      store. Leave the original and the pending work untouched. */
@@ -525,7 +585,7 @@ SY.push=async function(opts){
   const payload=[{id:ROW_ID, data:JSON.parse(snapshot), client_id:deviceId(), updated_by:(LS.auth.user&&LS.auth.user.name)||'device'}];
   const r=await request(TABLE+'?on_conflict=id',{
     method:'POST',
-    extra:{'Prefer':'resolution=merge-duplicates,return=representation'},
+    extra:Object.assign({'Prefer':'resolution=merge-duplicates,return=representation'},expectedRevision?{'If-Match':String(expectedRevision)}:{}),
     body:JSON.stringify(payload),
     keepalive:!!opts.keepalive
   });
@@ -567,7 +627,7 @@ SY.visitorRead=async function(){
     const row=await SY.pull();
     if(!row||!row.data) return {ok:true, empty:true, counts:SY.tally(null)};
     const before=SY.tally(S.db());
-    applyRemote(row);
+    await applyRemote(row);
     const after=SY.tally(S.db());
     setState({lastPullAt:U.nowISO(), lastRevision:row.revision||null,
       lastRemoteAt:row.updated_at||null, lastError:null});
@@ -583,7 +643,7 @@ SY.visitorRead=async function(){
         const row=await SY.pullBare();
         if(row&&row.data){
           const before=SY.tally(S.db());
-          applyRemote(row);
+          await applyRemote(row);
           setState({lastPullAt:U.nowISO(), lastRevision:row.revision||null,
             lastRemoteAt:row.updated_at||null, lastError:null, plainRead:true});
           return {ok:true, plain:true, before:before, after:SY.tally(S.db()), revision:row.revision||null,
@@ -623,7 +683,7 @@ SY.pullLatest=async function(){
     const row=await SY.pull();
     if(!row||!row.data) return {ok:false, reason:'The shared copy is empty — there is nothing to read yet.'};
     const before=SY.tally(S.db());
-    applyRemote(row);
+    await applyRemote(row);
     return {ok:true, action:'pulled', before:before, after:SY.tally(S.db()),
       revision:row.revision||null, updated_at:row.updated_at||null, updated_by:row.updated_by||null};
   }catch(e){
@@ -693,7 +753,8 @@ SY.localTally=function(){ return SY.tally(S.db()); };
 SY.remoteTally=async function(){
   const c=cfg(); if(!c.url||!c.key) return {ok:false, reason:'Cloud sync is off — add the project URL and the API key.', counts:null};
   try{
-    const row=(SY.pullBare?await SY.pullBare():await SY.pull());
+    const useServerAuth=serverAuthMode();
+    const row=useServerAuth?await SY.pull():(SY.pullBare?await SY.pullBare():await SY.pull());
     if(!row||!row.data) return {ok:true, empty:true, counts:SY.tally(null), revision:null, updated_at:null};
     return {ok:true, counts:SY.tally(row.data), revision:row.revision||null,
       updated_at:row.updated_at||null, updated_by:row.updated_by||null,
@@ -733,7 +794,7 @@ SY.replaceFromCloud=async function(){
   const row=await SY.pull();
   if(!row||!row.data) return {ok:false, reason:'The shared copy is empty — nothing to download.'};
   const before=SY.tally(S.db());
-  applyRemote(row);
+  await applyRemote(row);
   return {ok:true, before:before, after:SY.tally(S.db()), revision:row.revision||null,
     updated_at:row.updated_at||null, updated_by:row.updated_by||null};
 };
@@ -768,7 +829,33 @@ SY.applySetupCode=function(code){
 SY.diagnose=async function(){
   const c=cfg(), out=[];
   const row=(label,ok,detail)=>out.push({label:label, ok:!!ok, detail:detail||''});
-  if(!c.url||!c.key){ row('Project address and key',false,'Fill in the project URL and the publishable key first.'); return out; }
+  const bffMode=serverAuthMode();
+  if(!c.url||!c.key){ row('Project address and key',false,bffMode?'The deployment does not include the shared register coordinates.':'Fill in the project URL and the publishable key first.'); return out; }
+  if(bffMode){
+    if(!bffAuthMode()||!LS.authAdapter){
+      row('Server-backed service',false,'The configured sign-in provider is unavailable. Direct Supabase access is disabled.');
+      return out;
+    }
+    row('Server-backed service',!!(window.LSBff&&window.LSBff.base),window.LSBff&&window.LSBff.base?window.LSBff.base():'The sign-in service is not available in this build.');
+    const session=LS.authAdapter.getSession?LS.authAdapter.getSession():{};
+    const active=!!(LS.authAdapter.hasServerSession&&LS.authAdapter.hasServerSession());
+    row('Verified sign-in',active,active?('Signed in as '+String(session.user&&session.user.name||'staff')+' · '+String(session.role||'role unavailable')):'Sign in to the shared sync service first. No project credentials are requested here.');
+    if(active){
+      try{
+        const path=TABLE+'?id=eq.'+encodeURIComponent(ROW_ID)+'&select=id,revision,updated_at&limit=1';
+        const response=await request(path);
+        if(response.status===401)row('Register endpoint',false,'The server session expired. Sign in again.');
+        else if(response.status===403)row('Register endpoint',false,'The signed-in role is not permitted to sync this register.');
+        else if(!response.ok)row('Register endpoint',false,'The server-backed register route answered '+response.status+'.');
+        else{
+          const rows=await response.json();
+          row('Register endpoint',true,rows.length?'The shared register is reachable at revision '+rows[0].revision+'.':'Reachable; no register row was returned.');
+        }
+      }catch(error){row('Register endpoint',false,(error&&error.message)||'The server-backed register could not be reached.');}
+    }else row('Register endpoint',false,'A verified server session is required before the register route is tested.');
+    setState({diagnosedAt:U.nowISO()});
+    return out;
+  }
   row('Project address',true,c.url+(baseUrl(c.raw)!==String(c.raw||'').trim()?'  (repaired from "'+String(c.raw).trim()+'")':''));
 
   let settings=null;
@@ -856,23 +943,34 @@ SY.diagnose=async function(){
 };
 
 /* ——— Applying a remote register —————————————————————— */
-function applyRemote(remote){
-  if(!remote||!remote.data) return false;
+async function importWithRestorePoint(data){
+  const before=JSON.stringify(S.db()), pendingBefore=S.pendingChanges?S.pendingChanges():null;
+  const key=S.createRestorePoint?await S.createRestorePoint():S.restorePoint();
+  if(JSON.stringify(S.db())!==before||(pendingBefore!==null&&S.pendingChanges()!==pendingBefore))
+    throw new Error('This device changed while its recovery snapshot was being saved. Nothing was replaced; retry sync so the latest local work is protected.');
+  let saved=false, failure=null;
   applyingRemote=true;
-  try{
-    S.restorePoint();               // the local copy is never lost
-    S.importJSON(remote.data);
-    if(S.clearPending) S.clearPending();   // this device now matches the cloud exactly
-    /* What the shared copy put on this device is recorded next to the revision. A
-       device that is later reset, restored from an old snapshot or re-seeded keeps a
-       stale revision in its sync state — and would then sit for ever on a register with
-       fewer records than the cloud, telling itself it is up to date. The counts are how
-       that is caught instead of guessed at. */
-    setState({lastPullAt:U.nowISO(), lastRevision:remote.revision||null,
-      lastRemoteAt:remote.updated_at||null, lastRemoteBy:remote.updated_by||null,
-      remoteIsMine:remote.client_id?remote.client_id===deviceId():null,
-      lastError:null, appliedCounts:SY.tally(S.db())});
-  }finally{ applyingRemote=false; }
+  try{ saved=S.importJSON(data)!==false; }catch(e){ failure=e; }
+  finally{ applyingRemote=false; }
+  if(saved) return key;
+  /* setItem is atomic: on a quota error the previous localStorage value is still
+     there. Put the in-memory view back too, and keep the pending counter untouched. */
+  try{ S.importJSON(JSON.parse(before)); }catch(e){}
+  throw new Error('The shared copy was read, but this device could not save it. The local register was left in place and a recovery snapshot was kept ('+key+'). '+((failure&&failure.message)||'Free browser storage or export the register, then retry.'));
+}
+async function applyRemote(remote){
+  if(!remote||!remote.data) return false;
+  await importWithRestorePoint(remote.data);
+  if(S.clearPending) S.clearPending();   // this device now matches the cloud exactly
+  /* What the shared copy put on this device is recorded next to the revision. A
+     device that is later reset, restored from an old snapshot or re-seeded keeps a
+     stale revision in its sync state — and would then sit for ever on a register with
+     fewer records than the cloud, telling itself it is up to date. The counts are how
+     that is caught instead of guessed at. */
+  setState({lastPullAt:U.nowISO(), lastRevision:remote.revision||null,
+    lastRemoteAt:remote.updated_at||null, lastRemoteBy:remote.updated_by||null,
+    remoteIsMine:remote.client_id?remote.client_id===deviceId():null,
+    lastError:null, appliedCounts:SY.tally(S.db())});
   SY.emit('pulled');
   refreshScreen();
   return true;
@@ -921,6 +1019,7 @@ function persistMfaSnapshot(snapshot){
 }
 async function guardedAdminSync(token,strictMfa){
   if(busy) return {ok:false,reason:'busy'};
+  if(serverAuthMode())return {ok:false,reason:'Direct Supabase admin sync is disabled in the server-backed sign-in build.'};
   const c=cfg();
   if(!window.LSAdminTransport||!c.url||!c.key) throw new Error('Secure sync is not configured');
   const factory=strictMfa?window.LSAdminTransport.createMfaAdminTransport:window.LSAdminTransport.createAdminTransport;
@@ -978,7 +1077,7 @@ async function guardedAdminSync(token,strictMfa){
       // Identical data need no import: retain the exact device register and queue.
     }else{
       if(JSON.stringify(remote.data)!==before) return {ok:false,reason:'needs_reconciliation'};
-      applyRemote(remote);
+      await applyRemote(remote);
     }
     const patch={[baseKey]:strictMfa?Object.assign({revision:remote.revision},identity):remote.revision};
     if(strictMfa)persistMfaBaseline(patch);else setState(patch);
@@ -1153,9 +1252,8 @@ SY.combine=async function(remote){
   if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()) return {ok:false, reason:'This is a read-only visitor view.'};
   const before=SY.tally(S.db());
   const merged=mergeDoc(S.db(), remote.data);
-  // Do not replace or publish if the recovery copy could not be verified.
-  S.restorePoint();
-  S.importJSON(merged);
+  // Do not replace or publish if the recovery copy or local write cannot be verified.
+  await importWithRestorePoint(merged);
   try{ S.save(true); }catch(e){}
   /* The device has just proved it holds the laboratory's own work, so it is no longer
      "showing the sample register" and may publish the combined copy. The revision it
@@ -1259,6 +1357,9 @@ SY.sync=async function(opts){
     finally{ busy=false; }
   }
   if(opts.auto && typeof navigator!=='undefined' && navigator.onLine===false) return {ok:false, reason:'Offline'};
+  if(serverAuthMode()&&(!bffAuthMode()||!LS.authAdapter||
+     !(LS.authAdapter.hasServerSession&&LS.authAdapter.hasServerSession())))
+    return {ok:false,reason:bffAuthMode()?'Sign in to the shared sync service first. Local changes remain queued on this device.':'The configured server sign-in provider is unavailable. Direct Supabase access is disabled.'};
   busy=true; setState({running:true, asking:false});
   const quiet=!!opts.quiet;
   /* The whole cycle is capped too. Every step below has its own clock, but a step added
@@ -1290,7 +1391,7 @@ SY.sync=async function(opts){
         if(lost.total>0){
           const again=await SY.pull();
           if(again&&again.data){
-            applyRemote(again);
+            await applyRemote(again);
             setState({conflictAt:U.nowISO(), restoredAt:U.nowISO(),
               conflictNote:'This device had fewer records than the shared copy ('+lost.total+' missing) — the register was taken from the cloud again, and the copy it was showing is in restore points.'});
             if(!quiet) UI.toast('The register on this device had lost records the shared copy still holds — it has been brought back',{type:'ok',duration:6000});
@@ -1333,7 +1434,7 @@ SY.sync=async function(opts){
             if(!quiet) UI.toast('This device and the shared copy were combined — your work is kept and theirs was added',{type:'ok',duration:7000});
             return {ok:true, action:'combined', counts:res&&res.after};
           }
-          applyRemote(remote);
+          await applyRemote(remote);
           setState({conflictAt:U.nowISO(),
             conflictNote:'This device had not yet received the shared register. It now shows it; what it was showing was kept in restore points.'});
           if(!quiet) UI.toast('The shared register is on this device now — the copy it was showing is in restore points',{type:'ok',duration:6000});
@@ -1352,11 +1453,11 @@ SY.sync=async function(opts){
         let choice='remote';
         try{ choice=await conflictChoice(remote); }catch(e){ choice='remote'; }
         if(seq!==syncSeq) return {ok:false, reason:'This sync was superseded'};
-        if(choice==='remote'){ applyRemote(remote); UI.toast('Register updated from the other device',{type:'ok'}); return {ok:true, action:'pulled'}; }
+        if(choice==='remote'){ await applyRemote(remote); UI.toast('Register updated from the other device',{type:'ok'}); return {ok:true, action:'pulled'}; }
         if(choice==='local'){ await publish(); UI.toast('This device published its register',{type:'ok'}); return {ok:true, action:'pushed'}; }
         return {ok:false, reason:'Kept this device unchanged — the shared copy was not taken, and the changes here still wait', kept:true};
       }
-      applyRemote(remote);
+      await applyRemote(remote);
       if(!quiet) UI.toast('Register updated from the shared cloud',{type:'ok'});
       return {ok:true, action:'pulled'};
     }
@@ -1420,7 +1521,7 @@ SY.recoverPbf=async function(row){
          answers a request that carries only the key — the same fallback the visitor view
          uses, so a recovery is not blocked by a session problem. */
       const looksAuth=e&&(e.auth||e.keyRejected||/\b40[13]\b|api key|jwt|not signed in|permission denied/i.test(String(e.message||'')));
-      if(!looksAuth) return {ok:false, reason:(e&&e.message)||'Could not read the shared copy'};
+      if(!looksAuth||serverAuthMode()) return {ok:false, reason:(e&&e.message)||'Could not read the shared copy'};
       try{ remote=await SY.pullBare(); }
       catch(e2){ return {ok:false, reason:(e2&&e2.message)||(e&&e.message)||'Could not read the shared copy'}; }
     }
@@ -1432,7 +1533,7 @@ SY.recoverPbf=async function(row){
   const bank={}; (src.pbfQuestions||[]).forEach(q=>{ if(q&&q.id) bank[q.id]=q; });
   const before=SY.pbfMarks();
   let added=0, filled=0, marksAdded=0, questionsAdded=0, slotsAdded=0;
-  try{ S.restorePoint(); }catch(e){ return {ok:false,reason:(e&&e.message)||'Could not create a restore point.'}; }
+  try{ if(S.createRestorePoint) await S.createRestorePoint(); else S.restorePoint(); }catch(e){ return {ok:false,reason:(e&&e.message)||'Could not create a restore point.'}; }
   S.commit(d=>{
     d.pbfVisits=d.pbfVisits||[]; d.pbfQuestions=d.pbfQuestions||[]; d.pbfSchedule=d.pbfSchedule||[];
     remoteVisits.forEach(v=>{
@@ -1496,8 +1597,11 @@ SY.recoverPbf=async function(row){
    per month, written once and kept: a month saved here survives a cleared browser, a
    new phone, and a register that was started again. */
 const VAULT='lab_report_months';
-SY.vaultConfigured=()=>SY.configured();
+const VAULT_DISABLED='Online monthly report history is disabled in the Phase 1 server-backed build. Local months remain on this device; report-table access is deferred to Phase 2 pending a reviewed server authorization path.';
+SY.vaultConfigured=()=>!serverAuthMode()&&SY.configured();
+function requireVaultAccess(){ if(serverAuthMode()) throw new Error(VAULT_DISABLED); }
 SY.vaultPushMonth=async function(ym,doc){
+  requireVaultAccess();
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
   const send=async()=>syncFetch(c.url+'/rest/v1/'+VAULT,{
     method:'POST',
@@ -1520,6 +1624,7 @@ SY.vaultPushMonth=async function(ym,doc){
   return true;
 };
 SY.vaultPull=async function(){
+  requireVaultAccess();
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
   const q=VAULT+'?select=ym,data,updated_at,updated_by&order=ym.asc';
   let r=await syncFetch(c.url+'/rest/v1/'+q,{headers:await headers()});
@@ -1530,6 +1635,7 @@ SY.vaultPull=async function(){
 };
 /* Insert months only. An existing key is reported as a failure; it is never replaced. */
 SY.vaultPushAll=async function(){
+  if(serverAuthMode()) return {ok:false, reason:VAULT_DISABLED};
   if(S.hasReportSource&&S.hasReportSource()) return {ok:false, reason:'Private source months cannot be copied to the shared vault.'};
   const months=S.reportLocalMonths?S.reportLocalMonths():S.reportMonths();
   if(!months.length) return {ok:false, reason:'No months on file yet'};
@@ -1544,6 +1650,7 @@ SY.vaultPushAll=async function(){
 };
 /* Add months this device does not have. Different existing documents require review. */
 SY.vaultMerge=async function(){
+  requireVaultAccess();
   const rows=await SY.vaultPull();
   /* Keep shape-checked workbook-tagged rows available as a read-only in-memory
      preview. A differing local month stays intact; the view can then show the online
@@ -1583,6 +1690,7 @@ SY.vaultMerge=async function(){
    vault is the list of months the laboratory keeps, and a month that was deleted is not
    one of them. */
 SY.vaultDeleteMonth=async function(ym){
+  requireVaultAccess();
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
   const url=c.url+'/rest/v1/'+VAULT+'?ym=eq.'+encodeURIComponent(ym);
   let r=await syncFetch(url,{method:'DELETE',headers:await headers()});
@@ -1602,7 +1710,7 @@ SY.vaultForget=async function(ym){
 
 SY.vaultStatus=function(){
   const st=state();
-  return {configured:SY.configured(), at:st.vaultAt||null, months:st.vaultMonths||st.vaultCount||null,
+  return {configured:SY.vaultConfigured(), at:st.vaultAt||null, months:st.vaultMonths||st.vaultCount||null,
     local:S.reportMonths().length};
 };
 
@@ -1674,6 +1782,8 @@ SY.pendingInfo=function(){
    poll never does: it writes, and reports the exact answer. */
 SY.writeTest=async function(){
   const out={ok:false, steps:[]};
+  if(serverAuthMode())
+    return Object.assign(out,{step:'safe-test',reason:'A live write test would advance the shared register and its history. It is disabled; use an isolated test register for transport checks.'});
   if(!SY.configured()) return Object.assign(out,{step:'config', reason:'Cloud sync is off on this device — there is nowhere to write.'});
   if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()) return Object.assign(out,{step:'role', reason:'This is the read-only visitor view; it never writes.'});
   if(S.pendingChanges&&S.pendingChanges()) return Object.assign(out,{step:'pending',

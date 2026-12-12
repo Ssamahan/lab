@@ -17,10 +17,11 @@ function showStatus(){document.querySelectorAll('[data-private-status]').forEach
 function missingName(value){
   return value==null || (typeof value==='string' && (!value.trim() || /^[-–—]$/.test(value.trim()) || value.trim()===window.LSU.CONFIDENTIAL));
 }
-function allowed(){ return !!(LS.auth.user && LS.auth.user.id==='u1' && !(LS.auth.isVisitor&&LS.auth.isVisitor())); }
+function bffMode(){ return !!(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff'); }
+function allowed(){ return !!(LS.auth.user && LS.auth.user.id==='u1' && !(LS.auth.isVisitor&&LS.auth.isVisitor()) && !bffMode()); }
 function baselines(){ try{const m=JSON.parse(localStorage.getItem(META)||'{}'); return m&&typeof m==='object'?m:{};}catch(e){return {};}}
 function saveBase(m){ try{localStorage.setItem(META,JSON.stringify(m));return true;}catch(e){return false;} }
-function guard(){ if(!allowed()||!token||Date.now()>=expires) throw Error('Sign in to private names again.'); }
+function guard(){ if(bffMode()) throw Error('Private-name sync is deferred until a server-backed route is available.'); if(!allowed()||!token||Date.now()>=expires) throw Error('Sign in to private names again.'); }
 function headers(){ guard(); return {'apikey':KEY,'Authorization':'Bearer '+token,'Content-Type':'application/json'}; }
 async function request(path,opts){
   const ac=new AbortController(), timeout=setTimeout(()=>ac.abort(),25000);
@@ -51,6 +52,7 @@ async function append(id,name,parent){
   return data;
 }
 P.signIn=async function(email,password){
+  if(bffMode()) throw Error('Private-name sign-in is deferred until a server-backed route is available.');
   if(!allowed()) throw Error('Sign in as Kelvin in the app first.');
   P.signOut();
   const j=await request('/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify({email:String(email).trim(),password:String(password)})});
@@ -64,7 +66,7 @@ P.signIn=async function(email,password){
   return P.sync();
 };
 P.signOut=function(){token=null;expires=0;reportMeta=null;if(S.clearReportSource) S.clearReportSource();conflicts=[];message='Private name sync: not signed in';if(timer) clearTimeout(timer);timer=null;if(ticker)clearInterval(ticker);ticker=null;rerun=false;showStatus();};
-P.connected=()=>{const ok=allowed()&&!!token&&Date.now()<expires; if(!ok&&S.hasReportSource&&S.hasReportSource()) S.clearReportSource(); return ok;};
+P.connected=()=>{const ok=!bffMode()&&allowed()&&!!token&&Date.now()<expires; if(!ok&&S.hasReportSource&&S.hasReportSource()) S.clearReportSource(); return ok;};
 P.loadReportSource=async function(){
   guard();
   if(typeof DecompressionStream!=='function') throw Error('This browser cannot open the protected history; use a current browser.');

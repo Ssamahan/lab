@@ -7,6 +7,7 @@ const nodeCrypto = require('crypto');
 
 (async()=>{
   const {w, errors} = await boot('#/dash', {
+    authProvider:'local',
     seed(win){
       /* jsdom implements getRandomValues but not WebCrypto's subtle interface; the
          password and TOTP paths need it, so the Node runtime's is grafted on. */
@@ -31,7 +32,7 @@ const nodeCrypto = require('crypto');
   ok(res1.user&&res1.user.role==='Admin', 'session carries the Admin role');
 
   const res2 = await login('kelvin','wrong-password');
-  ok(res2.ok===false && /Incorrect password/.test(res2.reason||''), 'wrong password refused with a reason');
+  ok(res2.ok===false && /Incorrect password|username or password is incorrect/i.test(res2.reason||''), 'wrong password refused with a reason');
 
   /* ——— lockout after repeated failures ———————————————————————— */
   await login('aurelie','not-the-password');
@@ -39,7 +40,7 @@ const nodeCrypto = require('crypto');
   const res3 = await login('aurelie','not-the-password');
   ok(res3.ok===false && /Too many tries|minute/.test(res3.reason||''), 'third failure starts the escalating lockout', res3.reason);
   const res4 = await login('aurelie','kivu-inyange-coko-67');
-  ok(res4.ok===false && /Too many tries/.test(res4.reason||''), 'the real password waits out the lockout too', res4.reason);
+  ok(res4.ok===false && /Too many (?:tries|attempts)/.test(res4.reason||''), 'the real password waits out the lockout too', res4.reason);
 
   /* ——— one password per account ———————————————————————————————— */
   const shared = JSON.parse(await w.eval(
