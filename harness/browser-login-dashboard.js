@@ -15,9 +15,11 @@ const {chromium}=require('playwright-core'),binary=require('@sparticuz/chromium'
   }
   await page.locator('#authShowPw').click();if(await page.locator('#authPass').getAttribute('type')!=='text')throw Error('Password visibility button failed');
   await page.locator('#authShowPw').click();if(await page.locator('#authPass').getAttribute('type')!=='password')throw Error('Password visibility did not reset');
-  if(!await page.getByText('Sysadmin is a read-only trial and does not yet open the full console.').isVisible())throw Error('Sysadmin trial limitation not visible');
+  const loginHelp=await page.locator('#auth .login-help').innerText();
+  if(!loginHelp.includes('This sign-in uses the server-backed username route; it does not ask for an account email.'))throw Error('BFF username sign-in guidance not visible');
+  if(await page.locator('#auth .login-trial, #auth a[href="sysadmin-preview.html"]').count())throw Error('Retired sysadmin trial link should not appear on the sign-in page');
   if(await page.locator('[data-sso]').count())throw Error('Nonfunctional SSO buttons should not appear');
   await page.locator('#authUser').fill('unknown');await page.locator('#authPass').fill('test-only');await page.locator('#authForm button[type=submit]').click();await page.locator('#authErr').waitFor({state:'visible'});
-  if(errors.length)throw Error(errors.join(' | '));console.log('Sign-in fits mobile and desktop, preserves form interactions and labels sysadmin trial honestly.');
+  if(errors.length)throw Error(errors.join(' | '));console.log('Sign-in fits mobile and desktop, preserves form interactions and describes the BFF route honestly.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
