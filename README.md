@@ -169,6 +169,12 @@ the service worker, empties the caches for this site, checks that `index.html` a
 reads the register out of local storage to say whether it parses and to save it as a file. It
 never writes to the register and never deletes it.
 
+The GitHub Pages app root (`https://ssamahan.github.io/lab/`) redirects to the Worker-hosted
+console so its `SameSite=Lax` sign-in cookie stays same-site. The local-data repair/export page
+remains on GitHub Pages at `https://ssamahan.github.io/lab/reset.html`; it is not redirected. For a
+shortcut from the old app root, open `https://ssamahan.github.io/lab/?local-export=1` to go directly
+to that export page. The redirect preserves the app hash, such as `#/samples`.
+
 ## Patient identity
 
 `U.ptName(record)` answers with the recorded name to **anyone signed in** — every staff role records

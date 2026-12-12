@@ -405,9 +405,25 @@ async function request(path, opts){
     if(!bffAuthMode()) throw new Error('The configured server sign-in provider is unavailable. Direct Supabase access is disabled.');
     if(!window.LSBff||!LS.authAdapter||!LS.authAdapter.hasServerSession||!LS.authAdapter.hasServerSession())
       throw new Error('Sign in to the shared sync service first. Local changes remain queued on this device.');
-    const response=await window.LSBff.rest(path,opts);
-    if(response&&response.status===401&&LS.authAdapter.expireServerSession)
-      LS.authAdapter.expireServerSession();
+    const method=String(opts.method||'GET').toUpperCase();
+    const retrySafe=method==='GET';
+    let response,lastError;
+    for(let attempt=0;attempt<(retrySafe?2:1);attempt++){
+      try{response=await window.LSBff.rest(path,opts);lastError=null;}
+      catch(error){
+        lastError=error;
+        if(attempt===0&&retrySafe){await new Promise(resolve=>setTimeout(resolve,300));continue;}
+        throw error;
+      }
+      if(response&&response.ok!==false) return response;
+      if(attempt===0&&retrySafe){
+        try{if(response&&response.body)await response.body.cancel();}catch(_){}
+        await new Promise(resolve=>setTimeout(resolve,300));
+        continue;
+      }
+      return response;
+    }
+    if(lastError) throw lastError;
     return response;
   }
   const send=async()=>syncFetch(endpoint(path), Object.assign({},opts,{headers:await headers(opts.extra)}));
@@ -455,7 +471,7 @@ SY.ping=async function(){
     try{
       const path=TABLE+'?id=eq.'+encodeURIComponent(ROW_ID)+'&select=id,revision,updated_at&limit=1';
       const response=await request(path);
-      if(response.status===401)return {ok:false,reason:'Your sign-in has expired. Sign in again to check the shared register.'};
+      if(response.status===401)return {ok:false,reason:'The register check was refused (401). Your sign-in remains active; the next poll will retry. Support code: POLL-401.'};
       if(response.status===403)return {ok:false,reason:'This account is not authorized to sync the shared register.'};
       if(!response.ok)return {ok:false,reason:'The server-backed sync check returned '+response.status+'.'};
       const rows=await response.json();
@@ -844,7 +860,7 @@ SY.diagnose=async function(){
       try{
         const path=TABLE+'?id=eq.'+encodeURIComponent(ROW_ID)+'&select=id,revision,updated_at&limit=1';
         const response=await request(path);
-        if(response.status===401)row('Register endpoint',false,'The server session expired. Sign in again.');
+        if(response.status===401)row('Register endpoint',false,'The register check returned 401. Only an explicit /session 401 signed_out or access_revoked ends the sign-in.');
         else if(response.status===403)row('Register endpoint',false,'The signed-in role is not permitted to sync this register.');
         else if(!response.ok)row('Register endpoint',false,'The server-backed register route answered '+response.status+'.');
         else{
@@ -1841,11 +1857,16 @@ SY.pushSoon=function(delay){
 SY.schedule=function(delay){ SY.pushSoon(delay); };
 
 let liveTimer=null;
+function serverSessionReadyForPolling(){
+  const visitor=!!(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor());
+  if(!serverAuthMode()||visitor) return true;
+  return !!(bffAuthMode()&&LS.authAdapter&&LS.authAdapter.hasServerSession&&LS.authAdapter.hasServerSession());
+}
 SY.liveState=function(){ return {on:!!liveTimer, busy:busy, last:state().lastCheckAt||null}; };
 SY.startLive=function(){
   clearInterval(liveTimer);
   const c=cfg();
-  if(!c.live||!SY.configured()){ liveTimer=null; SY.emit('live'); return; }
+  if(!c.live||!SY.configured()||!serverSessionReadyForPolling()){ liveTimer=null; SY.emit('live'); return; }
   liveTimer=setInterval(()=>{
     if(busy) return;
     if(typeof navigator!=='undefined' && navigator.onLine===false) return;
@@ -1931,6 +1952,7 @@ SY.start=function(){
      while the first screen is still being drawn is what a slow phone shows as a freeze;
      the register is already on the device, so nothing is late by a second. */
   if(SY.configured()) idle(()=>{
+    if(!serverSessionReadyForPolling()) return;
     SY.startLive();
     SY.sync({auto:true, quiet:true}).then(()=>SY.vaultMerge().then(onVaultMonths)).catch(()=>{});
   },1200);

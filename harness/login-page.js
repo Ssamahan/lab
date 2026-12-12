@@ -38,16 +38,25 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   assert(/\[data-theme="ink"\]/.test(tokens),'dark theme through tokens');
   /* the Command Center sheet is requested by css-late.js (same ?v= as the page), after the first paint */
   assert(/assets\/css\/lab-tokens\.css\?v=6\.9\.213/.test(read('index.html'))&&/assets\/css\/command-center\.css'\+suffix/.test(read('assets/js/core/css-late.js')),'both pages load the shared tokens');
-  assert(/\.login-submit\{[^}]*height:48px!important/.test(css),'48px primary button');assert(/prefers-reduced-motion/.test(css),'reduced motion');
+  assert(/\.login-submit\{[^}]*height:48px!important/.test(css),'48px primary button');assert(/font-size:16px/.test(css),'sign-in inputs avoid mobile browser zoom');
+  assert(/@media\(max-width:1023px\)/.test(css)&&/\.auth-trust\{display:none\}/.test(css),'single-column sign-in and hidden trust card below 1024px');
+  assert(/prefers-reduced-motion/.test(css),'reduced motion');
   for(const f of ['assets/js/core/auth-adapter.js','assets/js/core/login-page.js'])
     assert(!/console\./.test(read(f)),f+' must not log');
   assert(!/setItem\(/.test(read('assets/js/core/login-page.js')),'the sign-in page must not persist credentials');
 
   w.LS.landing={show(){d.getElementById('auth').hidden=true;},signIn(){d.getElementById('auth').hidden=false;w.LS.auth.mount(()=>{});}};
-  A.user=null;w.LS.landing.signIn();
+  A.user=null;
+  const restoreNotice=AD.getRestoreNotice;
+  AD.getRestoreNotice=()=>({message:'Session cookie was not accepted. Sign in again. Support code: SESSION-401.',retryable:false});
+  w.LS.landing.signIn();
   const screen=d.getElementById('auth'),form=d.getElementById('authForm'),user=d.getElementById('authUser'),pass=d.getElementById('authPass'),err=d.getElementById('authErr');
   assert.equal(screen.hidden,false);
+  assert.equal(err.textContent.trim(),'Session cookie was not accepted. Sign in again. Support code: SESSION-401.','session verification failures are shown with a short support code');
+  AD.getRestoreNotice=restoreNotice;
   assert.equal(d.querySelector('label[for="authUser"]').textContent.trim(),'Username');assert.equal(d.querySelector('label[for="authPass"]').textContent.trim(),'Password');
+  assert.equal(d.querySelectorAll('#auth .auth-tabs, #auth [role="tab"]').length,0,'the stray Password tab is removed from the form header');
+  assert.equal(user.compareDocumentPosition(pass)&w.Node.DOCUMENT_POSITION_FOLLOWING,w.Node.DOCUMENT_POSITION_FOLLOWING,'Username precedes Password');
   assert.equal(user.getAttribute('autocomplete'),'username');assert.equal(user.getAttribute('autocapitalize'),'none');
   assert.equal(pass.getAttribute('autocomplete'),'current-password');assert.equal(pass.getAttribute('type'),'password');
   assert.equal(d.getElementById('authShowPw').getAttribute('aria-label'),'Show password');
@@ -59,16 +68,50 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   assert.match(d.querySelector('#auth .login-foot').textContent,/v6\.9\.213/);
   assert.equal(d.getElementById('authSessionExpired').hidden,true);assert.equal(d.getElementById('authOffline').hidden,true);
 
+  /* Double submit is suppressed at the form boundary until the pending auth result settles. */
+  const originalAdapterSignIn=AD.signIn;let pendingAttempts=0,releasePending;
+  AD.signIn=()=>{pendingAttempts++;return new Promise(resolve=>{releasePending=resolve;});};
+  user.value='kelvin';pass.value='test-only-password';
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  assert.equal(pendingAttempts,1,'a second submit cannot start another login request');
+  assert.equal(d.getElementById('authSubmit').disabled,true,'Sign in stays disabled while authentication is pending');
+  releasePending({ok:false,reason:'Sign-in service is temporarily unavailable.'});
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(form.getAttribute('aria-busy'),'false','the form unlocks when the pending request settles');
+  AD.signIn=originalAdapterSignIn;
+
   /* Wrong credentials: one message, fields flagged, form re-enabled. */
   w.localStorage.removeItem('labSystems.attempts.v1');
   user.value='nobody';pass.value='test-only-password';
   form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
   assert.equal(form.getAttribute('aria-busy'),'true');assert.equal(pass.disabled,true);
   await new Promise(r=>setTimeout(r,500));
-  assert.equal(err.hidden,false);assert.equal(err.textContent.trim(),'Username or password is incorrect.');
+  assert.equal(d.getElementById('authFeedback').hidden,false);assert.equal(err.textContent.trim(),'Username or password is incorrect.');
+  assert.equal(d.getElementById('authRetry').hidden,true,'incorrect credentials do not offer a misleading service retry');
   assert.equal(user.getAttribute('aria-invalid'),'true');assert.equal(pass.getAttribute('aria-invalid'),'true');
   assert.equal(form.getAttribute('aria-busy'),'false');assert.equal(pass.disabled,false);assert.equal(pass.value,'test-only-password','the typed password is left to the user');
   assert(!/nobody|test-only-password/.test(err.textContent),'error never echoes input');
+
+  /* Service outages show a distinct cause and Retry reruns the same sign-in form. */
+  const retry=d.getElementById('authRetry'),originalSignIn=AD.signIn;let retryAttempts=0;
+  AD.signIn=async()=>{
+    retryAttempts++;
+    const result=retryAttempts===1
+      ?{ok:false,reason:'Sign-in service is not reachable (route error). Support code: SERVICE-503.',retryable:true}
+      :{ok:false,reason:'Username or password is incorrect.',retryable:false};
+    d.dispatchEvent(new w.CustomEvent('lab:auth-result',{detail:{ok:false}}));
+    return result;
+  };
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  await new Promise(r=>setTimeout(r,20));
+  assert.match(err.textContent,/sign-in service is not reachable \(route error\)/i,'service failure is not presented as bad credentials');
+  assert.match(err.textContent,/Support code: SERVICE-503/,'support code is shown with the route error');
+  assert.equal(retry.hidden,false,'retryable service failure offers Retry');
+  retry.click();await new Promise(r=>setTimeout(r,30));
+  assert.equal(retryAttempts,2,'Retry makes a second request with the current form values');
+  assert.equal(err.textContent.trim(),'Username or password is incorrect.');assert.equal(retry.hidden,true,'credential failure hides service retry');
+  AD.signIn=originalSignIn;
 
   /* Direct adapter calls: no credential in the result; lock-out message in minutes. */
   w.localStorage.removeItem('labSystems.attempts.v1');

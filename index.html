@@ -9,6 +9,7 @@
      The old watchdog script moved to assets/js/core/watchdog.js so scripts stay
      external only, and 147 innerHTML sinks can no longer execute a remote origin. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' https://lab.smhnklvn.workers.dev https://lkjwztvhmzhasclmlocx.supabase.co https://lab-hiv-timeliness.smhnklvn.workers.dev https://nominatim.openstreetmap.org https://router.project-osrm.org; worker-src 'self'; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; upgrade-insecure-requests">
+<script src="assets/js/core/github-pages-redirect.js?v=6.9.213"></script>
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0B101C">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FAFAF9">
 <meta name="description" content="Lab Systems — the laboratory operating console of Ruli District Hospital. Referred samples, stock, scheduling, quality and PBF evaluation in one offline-first workspace.">
@@ -308,15 +309,12 @@
           <div class="login-eyebrow">LABORATORY ACCOUNT</div>
           <h1 id="authHeading">Sign in</h1>
           <p class="login-lead">Use your Lab Systems account to continue.</p>
-          <div id="authErr" class="login-error" role="alert" aria-live="assertive" aria-atomic="true" hidden></div>
-
-          <div class="auth-tabs" role="tablist" aria-label="Sign-in method">
-            <button class="on" id="authPassTab" data-auth-tab="pass" role="tab" aria-selected="true" aria-controls="authPassPanel" type="button">Password</button>
-            <button id="authOtpTab" data-auth-tab="otp" role="tab" aria-selected="false" aria-controls="authOtpPanel" type="button">One-time code</button>
-          </div>
-
           <form class="auth-form" id="authForm" autocomplete="on" novalidate>
-            <div id="authPassPanel" role="tabpanel" aria-labelledby="authPassTab">
+            <div class="login-feedback" id="authFeedback" hidden>
+              <div id="authErr" class="login-error" role="alert" aria-live="assertive" aria-atomic="true"><span id="authErrMessage"></span></div>
+              <button class="login-retry" id="authRetry" type="button" hidden>Retry sign-in</button>
+            </div>
+            <div id="authPassPanel">
               <div class="field login-field">
                 <label for="authUser">Username</label>
                 <input class="input" id="authUser" name="username" placeholder="Enter your username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
@@ -332,7 +330,7 @@
               </div>
             </div>
 
-            <div id="authOtpPanel" role="tabpanel" aria-labelledby="authOtpTab" hidden>
+            <div id="authOtpPanel" role="tabpanel" aria-label="One-time code" hidden>
               <div id="authEnrollBox" hidden>
                 <p class="login-hint">Add this key to your authenticator app. The key is saved only after a matching code.</p>
                 <div class="field login-field"><label for="authSecretKey">Authenticator setup key</label><input class="input mono" id="authSecretKey" readonly spellcheck="false"></div>
@@ -343,9 +341,10 @@
                 <input class="input mono" id="authCode" name="one-time-code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code" style="letter-spacing:.3em">
                 <div class="login-hint">Codes change every 30 seconds. Ask the laboratory manager if you need a reset.</div>
               </div>
+              <button class="login-mode-back" id="authOtpBack" type="button">Back to username and password</button>
             </div>
 
-            <div id="authRotatePanel" role="tabpanel" hidden>
+            <div id="authRotatePanel" role="group" aria-label="Password update" hidden>
               <p class="login-hint">Choose a new password to finish updating this account.</p>
               <div class="field login-field"><label for="authNewPass">New password</label><input class="input" id="authNewPass" type="password" autocomplete="new-password" placeholder="At least 8 characters"></div>
               <div class="field login-field"><label for="authNewPass2">Repeat new password</label><input class="input" id="authNewPass2" type="password" autocomplete="new-password" placeholder="Enter it again"></div>

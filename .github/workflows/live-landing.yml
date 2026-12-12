@@ -1,12 +1,14 @@
-name: Live landing verification
+name: Live signed-out sign-in verification
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  live-landing:
+  live-sign-in:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      LIVE_LANDING_URL: https://lab.smhnklvn.workers.dev/
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -18,10 +20,13 @@ jobs:
           cache-dependency-path: harness/package-lock.json
       - run: npm ci
         working-directory: harness
-      - run: node harness/browser-landing-live.js
+      - name: Verify live BFF login and signed-out session routes
+        run: node harness/live-lab-auth-route-check.js
+      - name: Verify signed-out sign-in on phone and desktop viewports
+        run: node harness/browser-landing-live.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: live-landing-screenshots
-          path: landing-live-screenshots/
+          name: live-signin-screenshots
+          path: signin-live-screenshots/
           if-no-files-found: ignore

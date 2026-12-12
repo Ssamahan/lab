@@ -20,6 +20,7 @@ const RUNTIME = 'lab-runtime-' + VERSION;
 const CORE = [
   './',
   './index.html',
+  './assets/js/core/github-pages-redirect.js?v=6.9.213',
   './reset.html',  // The standalone recovery utility must survive an offline shell failure.
   './manifest.json',
   './assets/css/tokens.css?v=6.9.213',

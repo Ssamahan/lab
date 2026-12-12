@@ -10,30 +10,51 @@ assert.equal(deploy.assets.run_worker_first,true,'Cloudflare must run the route 
  const handler=createWorkerHandler({fetch:async(url,options)=>{
   const body=options.body?await new Response(options.body).text():null;
   calls.push({url,options,body});
+  const responseHeaders=new Headers({'content-type':'application/json'});
+  responseHeaders.append('set-cookie','__Host-lab_session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax');
+  responseHeaders.append('set-cookie','lab_session=; Path=/api/lab-auth; Max-Age=0');
   return new Response(JSON.stringify({ok:true,user:{username:'kelvin',role:'Admin'}}),{
-   status:200,headers:{'content-type':'application/json','set-cookie':'lab_session=opaque; HttpOnly; Secure; Path=/api/lab-auth; SameSite=None'}
+   status:200,headers:responseHeaders
   });
  }});
  const origin='https://lab.smhnklvn.workers.dev';
  const req=new Request(origin+'/api/lab-auth/login?from=test',{
-  method:'POST',headers:{origin,apikey:'public-key','content-type':'application/json',cookie:'other=x; lab_session=opaque','authorization':'Bearer should-not-forward'},
+  method:'POST',headers:{origin,apikey:'public-key','content-type':'application/json',cookie:'other=x; __Host-lab_session=opaque; another=y','authorization':'Bearer should-not-forward'},
   body:JSON.stringify({username:'kelvin',password:'not-a-secret-in-output'})
  });
  const res=await handler(req,{});
  assert.equal(res.status,200);
- assert.equal(res.headers.get('set-cookie'),'lab_session=opaque; HttpOnly; Secure; Path=/api/lab-auth; SameSite=None');
+ const forwardedCookies=typeof res.headers.getSetCookie==='function'?res.headers.getSetCookie():[res.headers.get('set-cookie')];
+ assert.ok(forwardedCookies.length===2&&
+  forwardedCookies[0]==='__Host-lab_session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax'&&
+  forwardedCookies[1]==='lab_session=; Path=/api/lab-auth; Max-Age=0',
+  'every Set-Cookie value is returned unchanged (values redacted)');
+ assert.match(res.headers.get('cache-control')||'',/no-store/i,'BFF responses are never cacheable');
  assert.equal(calls[0].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/login?from=test');
  assert.equal(calls[0].options.headers.get('apikey'),'public-key');
- assert.equal(calls[0].options.headers.get('cookie'),'lab_session=opaque');
+ assert.ok(calls[0].options.headers.get('cookie')==='other=x; __Host-lab_session=opaque; another=y',
+  'the complete incoming Cookie header reaches the function (value redacted)');
  assert.equal(calls[0].options.headers.get('authorization'),null);
  assert.equal(calls[0].body,JSON.stringify({username:'kelvin',password:'not-a-secret-in-output'}));
  const push=await handler(new Request(origin+'/api/lab-auth/rest/v1/lab_registers?on_conflict=id',{
-  method:'POST',headers:{origin,apikey:'public-key','content-type':'application/json','if-match':'7',cookie:'lab_session=opaque'},
+  method:'POST',headers:{origin,apikey:'public-key','content-type':'application/json','if-match':'7',cookie:'__Host-lab_session=opaque'},
   body:'[]'
  }),{});
  assert.equal(push.status,200);
  assert.equal(calls[1].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/rest/v1/lab_registers?on_conflict=id');
  assert.equal(calls[1].options.headers.get('if-match'),'7');
+ const session=await handler(new Request(origin+'/api/lab-auth/session?source=live-check',{
+  method:'GET',headers:{origin,cookie:'__Host-lab_session=opaque'}
+ }),{});
+ assert.equal(session.status,200);
+ assert.equal(calls[2].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/session?source=live-check');
+ assert.equal(calls[2].options.method,'GET');
+ const logout=await handler(new Request(origin+'/api/lab-auth/logout',{
+  method:'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-lab_session=opaque'},body:'{}'
+ }),{});
+ assert.equal(logout.status,200);
+ assert.equal(calls[3].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/logout');
+ assert.equal(calls[3].options.method,'POST');
  const preflight=await handler(new Request(origin+'/api/lab-auth/rest/v1/lab_registers?on_conflict=id',{
   method:'OPTIONS',headers:{origin:'https://ssamahan.github.io','access-control-request-headers':'apikey,content-type,if-match'}
  }),{});
