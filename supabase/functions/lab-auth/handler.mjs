@@ -517,9 +517,8 @@ export function createHandler(config) {
   return async function handler(request) {
     try {
       const url = new URL(request.url);
-      const marker='/functions/v1/lab-auth';
-      const markerAt=url.pathname.lastIndexOf(marker);
-      const routePath=markerAt>=0?url.pathname.slice(markerAt+marker.length)||'/':url.pathname;
+      const routeMatch=url.pathname.match(/(?:^|\/)(?:functions\/v1\/)?lab-auth(\/.*)?$/);
+      const routePath=routeMatch?(routeMatch[1]||'/'):url.pathname;
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
       if (routePath === '/login' && request.method === 'POST') return handleLogin(request);
       if (routePath === '/session' && request.method === 'GET') return handleSession(request);

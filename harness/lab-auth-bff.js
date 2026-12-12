@@ -11,8 +11,10 @@ const {createHandler}=require('../supabase/functions/lab-auth/handler.mjs');
   const body=options.body?JSON.parse(options.body):null;
   if(target.pathname.endsWith('/rest/v1/rpc/lab_resolve_login'))return loginLookupFails?resp({code:'database_unavailable'},503):resp(memberActive?[Object.assign({},member,{member_role:currentRole})]:[]);
   if(target.pathname.startsWith('/auth/v1/admin/users/'))return resp({user:{id:member.user_id,email:'private@example.test',is_anonymous:false}});
-  if(target.pathname==='/auth/v1/token'&&target.searchParams.get('grant_type')==='password')
+  if(target.pathname==='/auth/v1/token'&&target.searchParams.get('grant_type')==='password'){
+   if(body&&body.password==='route-probe-not-a-real-password')return resp({msg:'Invalid login credentials'},400);
    return resp({access_token:authAccess,refresh_token:authRefresh,expires_in:3600,user:{id:member.user_id,is_anonymous:false}});
+  }
   if(target.pathname==='/auth/v1/token'&&target.searchParams.get('grant_type')==='refresh_token'){
    refreshCount++;
    if(refreshMode==='unavailable')return resp({code:'database_unavailable'},503);
@@ -53,6 +55,23 @@ const {createHandler}=require('../supabase/functions/lab-auth/handler.mjs');
   SUPABASE_URL:'https://project.example.test',SUPABASE_ANON_KEY:'public-test-key',SUPABASE_SERVICE_ROLE_KEY:'server-only-test-key'
  },fetch,now:()=>now});
  const request=(path,options={})=>new Request('https://edge.example.test/functions/v1/lab-auth'+path,options);
+ const hostedRequest=(path,options={})=>new Request('https://lkjwztvhmzhasclmlocx.supabase.co/lab-auth'+path,options);
+ const probeBody=JSON.stringify({username:'kelvin',password:'route-probe-not-a-real-password'});
+ for(const [label,makeRequest] of [['Supabase rewritten path',hostedRequest],['long function path',request]]){
+  const loginRoute=await handler(makeRequest('/login',{method:'POST',headers:{'content-type':'application/json'},body:probeBody}));
+  assert.equal(loginRoute.status,401,`${label}: login route reaches credential verification, not 404`);
+  assert.deepEqual(await loginRoute.json(),{ok:false,error:'invalid_credentials'});
+  const sessionRoute=await handler(makeRequest('/session'));
+  assert.equal(sessionRoute.status,401,`${label}: session route is recognized without a cookie`);
+  assert.deepEqual(await sessionRoute.json(),{ok:false,error:'signed_out'});
+  const registerRoute=await handler(makeRequest('/rest/v1/lab_registers'));
+  assert.equal(registerRoute.status,401,`${label}: register route is recognized before session authorization`);
+  assert.deepEqual(await registerRoute.json(),{ok:false,error:'signed_out'});
+  const logoutRoute=await handler(makeRequest('/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}));
+  assert.equal(logoutRoute.status,200,`${label}: logout route is recognized without an existing cookie`);
+  assert.deepEqual(await logoutRoute.json(),{ok:true});
+ }
+ assert.equal(sessionRow,null,'route-shape probes never create a session');
  const hiddenAlias=await handler(request('/extra/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:'kelvin',password:'x'})}));
  assert.equal(hiddenAlias.status,404,'only exact BFF route paths are accepted');
  const nonJson=await handler(request('/login',{method:'POST',headers:{'content-type':'text/plain'},body:'{}'}));

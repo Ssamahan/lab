@@ -38,20 +38,26 @@ function timedFetch(url,options,timeoutMs){
     throw error;
   });
 }
+function signInError(message,retryable,code){
+  const error=new Error(message);
+  error.retryable=!!retryable;
+  if(code) error.code=code;
+  return error;
+}
 async function jsonRequest(path,options){
   const rootUrl=base();
-  if(!rootUrl) throw new Error('Sign-in service is not configured.');
+  if(!rootUrl) throw signInError('Sign-in service is not configured. Support code: CONFIG.',false,'not_configured');
   const opts=Object.assign({cache:'no-store',credentials:'include',redirect:'error'},options||{});
   const timeoutMs=opts.timeoutMs;delete opts.timeoutMs;
   opts.headers=Object.assign({'apikey':String(shared.key||''),'Content-Type':'application/json'},opts.headers||{});
   let response;
   try{response=await timedFetch(rootUrl+path,opts,timeoutMs);}
-  catch(_){throw new Error('Could not reach the sign-in service. Your local work is still on this device.');}
+  catch(_){throw signInError('Sign-in service is not reachable. Check your connection and try again. Support code: NETWORK.',true,'network');}
   let data=null;
   try{data=await response.json();}
   catch(error){
     if(error&&(error.name==='TimeoutError'||error.name==='AbortError'))
-      throw new Error('Could not reach the sign-in service. Your local work is still on this device.');
+      throw signInError('Sign-in service is not reachable. Check your connection and try again. Support code: NETWORK.',true,'network');
     data=null;
   }
   return {response,data};
@@ -65,12 +71,15 @@ async function signIn(credentials){
   })});
   if(result.response.ok&&result.data&&result.data.ok&&result.data.user) return result.data;
   const code=result.data&&result.data.error;
-  if(result.response.status===429||code==='try_later') throw new Error('Too many attempts. Wait a few minutes, then try again.');
-  if((result.response.status===401||result.response.status===403)&&code!=='auth_service_unavailable')
-    throw new Error('Username or password is incorrect.');
-  if(result.response.status===503||code==='auth_service_unavailable'||code==='session_storage_unavailable'||code==='service_unavailable')
-    throw new Error('The sign-in service is temporarily unavailable. Try again later; your local work is still on this device.');
-  throw new Error('Sign-in could not be completed. Try again; your saved register was not changed.');
+  const status=Number(result.response.status)||0;
+  if(status===401) throw signInError('Username or password is incorrect. Support code: AUTH-401.',false,'invalid_credentials');
+  if(status===429||code==='try_later') throw signInError('Too many attempts. Wait a few minutes, then try again. Support code: RATE-429.',false,'try_later');
+  if(status===404) throw signInError('Sign-in service is not reachable (route error). Support code: ROUTE-404.',true,'route_404');
+  if(status>=500||code==='auth_service_unavailable'||code==='session_storage_unavailable'||code==='service_unavailable')
+    throw signInError(`Sign-in service is not reachable (route error). Support code: SERVICE-${status||'UNKNOWN'}.`,true,code||'service_unavailable');
+  if(status===403) throw signInError('Sign-in request is not authorized. Contact support. Support code: AUTH-403.',false,'not_authorized');
+  const retryable=status>=500;
+  throw signInError(`Sign-in request could not be completed. Support code: AUTH-${status||'UNKNOWN'}.`,retryable,code||`http_${status}`);
 }
 async function restore(){
   try{

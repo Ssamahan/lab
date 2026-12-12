@@ -26,10 +26,10 @@ function bindScreen(){
   const screen=d.getElementById('auth'),form=d.getElementById('authForm');
   if(!screen||!form||form.dataset.loginPresentation==='ready') return;
   form.dataset.loginPresentation='ready';
-  const error=d.getElementById('authErr'),submit=d.getElementById('authSubmit');
+  const error=d.getElementById('authErr'),errorMessage=d.getElementById('authErrMessage'),submit=d.getElementById('authSubmit');
   const pass=d.getElementById('authPass'),user=d.getElementById('authUser');
   const tabs=[...screen.querySelectorAll('[data-auth-tab]')];
-  const controls=[...form.querySelectorAll('input,select,textarea')];
+  const controls=[...form.querySelectorAll('input,select,textarea,button[type="button"]')];
   let busy=false;
   const setBusy=state=>{
     busy=!!state;form.setAttribute('aria-busy',String(busy));
@@ -45,11 +45,11 @@ function bindScreen(){
      the flow clears the message before it starts and again when it changes step. */
   d.addEventListener('lab:auth-result',()=>setBusy(false));
   const normalizeError=()=>{
-    if(!error) return;
-    const message=cleanError(error.textContent);
+    const target=errorMessage||error;
+    if(!target) return;
+    const message=cleanError(target.textContent);
     if(!message) return;
-    if(error.textContent!==message) error.textContent=message;
-    error.hidden=false;
+    if(target.textContent!==message) target.textContent=message;
     const creds=/username or password is incorrect/i.test(message);
     [user,pass].forEach(field=>{
       if(!field) return;
@@ -63,9 +63,9 @@ function bindScreen(){
     setBusy(true);
     window.setTimeout(()=>{if(busy&&!screen.hidden)setBusy(false);},30000);
   },true);
-  if(error){
+  if(errorMessage||error){
     const observer=new MutationObserver(normalizeError);
-    observer.observe(error,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden']});
+    observer.observe(errorMessage||error,{subtree:true,childList:true,characterData:true});
   }
   const screenObserver=new MutationObserver(()=>{if(screen.hidden)setBusy(false);});
   screenObserver.observe(screen,{attributes:true,attributeFilter:['hidden']});

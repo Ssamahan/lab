@@ -105,7 +105,7 @@ const adapter={
       return announce({ok:true,user:auth.user});
     }catch(error){
       clearInMemoryUser();
-      return announce({ok:false,reason:(error&&error.message)||'Sign-in failed. Try again.'});
+      return announce({ok:false,reason:(error&&error.message)||'Sign-in failed. Try again.',retryable:!!(error&&error.retryable)});
     }
   },
   async restore(){

@@ -4,7 +4,14 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {PGlite}=require('@electric-sql/pglite');
 const root=path.resolve(__dirname,'..');
-const migration=fs.readFileSync(path.join(root,'supabase/lab-auth-bff.sql'),'utf8');
+const migrationPath=path.join(root,'supabase/migrations/20261020120000_lab_auth_bff.sql');
+const migration=fs.readFileSync(migrationPath,'utf8');
+const baseline=fs.readFileSync(path.join(root,'supabase/lab-auth-bff.sql'),'utf8');
+const executableBaseline=migration.split(/\r?\n/).filter(line=>!line.startsWith('-- Reversibility:')).join('\n');
+assert.equal(executableBaseline,baseline,'review migration contains the complete tested BFF SQL baseline');
+const statementCount=(migration.match(/^(?:begin;|do \$\$|create table|alter table|update public\.lab_auth_sessions|create index|revoke all|grant |create or replace function|commit;)/gm)||[]).length;
+const reversibilityCount=(migration.match(/^-- Reversibility:/gm)||[]).length;
+assert.equal(reversibilityCount,statementCount,'each top-level migration statement has a one-line reversibility note');
 const prerequisites=['schema.sql','profiles-foundation.sql','staff-access-foundation.sql','admin-register.sql']
  .map((file,index)=>{
   const sql=fs.readFileSync(path.join(root,'supabase',file),'utf8');

@@ -65,8 +65,33 @@ async function clientAt(origin){
  logoutFailed.dom.window.close();
  const outage=await clientAt('https://lab.smhnklvn.workers.dev/');
  outage.w.fetch=async()=>new Response(JSON.stringify({ok:false,error:'auth_service_unavailable'}),{status:503,headers:{'content-type':'application/json'}});
- await assert.rejects(()=>outage.w.LSBff.signIn({username:'kelvin',password:'wrong'}),/temporarily unavailable/,'dependency failures are not shown as incorrect passwords');
+ let outageError;
+ try{await outage.w.LSBff.signIn({username:'kelvin',password:'wrong'});}catch(error){outageError=error;}
+ assert.match(outageError&&outageError.message,/Sign-in service is not reachable \(route error\)/,'5xx dependency failures are not shown as incorrect passwords');
+ assert.match(outageError.message,/Support code: SERVICE-503/,'service outage includes a short support code');
+ assert.equal(outageError.retryable,true,'service outage exposes the retryable state without secret details');
  outage.dom.window.close();
+ const credentials=await clientAt('https://lab.smhnklvn.workers.dev/');
+ credentials.w.fetch=async()=>new Response(JSON.stringify({ok:false,error:'invalid_credentials'}),{status:401,headers:{'content-type':'application/json'}});
+ let credentialsError;
+ try{await credentials.w.LSBff.signIn({username:'kelvin',password:'wrong'});}catch(error){credentialsError=error;}
+ assert.equal(credentialsError&&credentialsError.message,'Username or password is incorrect. Support code: AUTH-401.');
+ assert.equal(credentialsError.retryable,false,'a credential refusal is distinct from a retryable service outage');
+ credentials.dom.window.close();
+ const notFound=await clientAt('https://lab.smhnklvn.workers.dev/');
+ notFound.w.fetch=async()=>new Response(JSON.stringify({ok:false,error:'not_found'}),{status:404,headers:{'content-type':'application/json'}});
+ let routeError;
+ try{await notFound.w.LSBff.signIn({username:'kelvin',password:'not-a-real-password'});}catch(error){routeError=error;}
+ assert.equal(routeError&&routeError.message,'Sign-in service is not reachable (route error). Support code: ROUTE-404.');
+ assert.equal(routeError.retryable,true,'route failure offers a retry');
+ notFound.dom.window.close();
+ const forbidden=await clientAt('https://lab.smhnklvn.workers.dev/');
+ forbidden.w.fetch=async()=>new Response(JSON.stringify({ok:false,error:'not_authorized'}),{status:403,headers:{'content-type':'application/json'}});
+ let forbiddenError;
+ try{await forbidden.w.LSBff.signIn({username:'kelvin',password:'not-a-real-password'});}catch(error){forbiddenError=error;}
+ assert.match(forbiddenError&&forbiddenError.message,/not authorized/,'only HTTP 401 is described as incorrect credentials');
+ assert.doesNotMatch(forbiddenError.message,/password is incorrect/i);
+ forbidden.dom.window.close();
  const throttled=await clientAt('https://lab.smhnklvn.workers.dev/');
  throttled.w.fetch=async()=>new Response(JSON.stringify({ok:false,error:'try_later'}),{status:429,headers:{'content-type':'application/json'}});
  await assert.rejects(()=>throttled.w.LSBff.signIn({username:'kelvin',password:'wrong'}),/Too many attempts/);

@@ -474,21 +474,30 @@ A.mount=function(onSuccess){
   const panels={pass:screen.querySelector('#authPassPanel'), otp:screen.querySelector('#authOtpPanel'), rotate:screen.querySelector('#authRotatePanel')};
   /* The old one-time-code panel verified only a device-local secret. It is not a
      Supabase MFA challenge and must not appear as if it protected BFF sessions. */
-  if(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff'){
-    const otpTab=screen.querySelector('#authOtpTab'); if(otpTab) otpTab.hidden=true;
-    if(panels.otp) panels.otp.hidden=true;
-  }
+  if(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff'&&panels.otp) panels.otp.hidden=true;
   let mode='pass';
   const setMode=m=>{ mode=m; tabs.forEach(t=>t.classList.toggle('on',t.dataset.authTab===m)); Object.keys(panels).forEach(k=>{ if(panels[k]) panels[k].hidden=k!==m; }); };
   tabs.forEach(t=>t.onclick=()=>setMode(t.dataset.authTab));
   const form=screen.querySelector('#authForm');
   const err=screen.querySelector('#authErr');
-  const codeWrap=screen.querySelector('#authCodeWrap');
+  const feedback=screen.querySelector('#authFeedback');
+  const errorMessage=screen.querySelector('#authErrMessage');
+  const retry=screen.querySelector('#authRetry');
   const pwd=screen.querySelector('#authPass');
   const usr=screen.querySelector('#authUser');
   const showPw=screen.querySelector('#authShowPw');
   if(showPw) showPw.onclick=()=>{ pwd.type=pwd.type==='password'?'text':'password'; showPw.innerHTML=U.ic(pwd.type==='password'?'eye':'eye-off',15); };
-  const say=(m)=>{ err.textContent=m; err.hidden=!m; };
+  const say=(message,retryable)=>{
+    const text=String(message||'');
+    if(errorMessage) errorMessage.textContent=text;
+    else if(err) err.textContent=text;
+    if(feedback) feedback.hidden=!text;
+    else if(err) err.hidden=!text;
+    if(retry) retry.hidden=!(text&&retryable);
+  };
+  const otpBack=screen.querySelector('#authOtpBack');
+  if(otpBack) otpBack.onclick=()=>{ setMode('pass'); say(''); };
+  if(retry) retry.onclick=()=>{ if(form&&typeof form.requestSubmit==='function') form.requestSubmit(); else if(form) form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})); };
   /* Staged state held in memory for one sign-in only: never written anywhere. */
   let pendingRotate=null, pendingEnroll=null;
   const submit=async()=>{
@@ -522,12 +531,15 @@ A.mount=function(onSuccess){
         if(box) box.hidden=false;
         setMode('otp'); say(res.reason||''); return;
       }
-      if(!res.ok){ say(res.reason||'Sign-in failed.'); if(res.needCode && codeWrap) codeWrap.hidden=false; return; }
+      if(!res.ok){
+        if(res.needCode){ setMode('otp'); const code=screen.querySelector('#authCode'); if(code) code.focus({preventScroll:true}); }
+        say(res.reason||'Sign-in failed.',!!res.retryable); return;
+      }
       done(res);
-    }catch(e){ say(e&&e.message?e.message:'Sign-in failed.'); }
+    }catch(e){ say(e&&e.message?e.message:'Sign-in failed.',!!(e&&e.retryable)); }
   };
   const done=(res)=>{
-    err.hidden=true;
+    say('');
     screen.style.transition='opacity .3s ease'; screen.style.opacity='0';
     setTimeout(()=>{ screen.hidden=true; screen.style.opacity='1'; onSuccess&&onSuccess(res.user); },300);
   };
