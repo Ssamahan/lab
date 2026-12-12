@@ -4,18 +4,18 @@
 const {boot,ok,done}=require('./env');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const {buildSnapshot}=require('../scripts/report-source-build.cjs');
-const {mergeSnapshots}=require('../scripts/report-source-merge.cjs');
+  const {mergeSnapshots,validSnapshot}=require('../scripts/report-source-merge.cjs');
 const ROOT=path.resolve(__dirname,'..');
 const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
-const row=cells=>{const a=[];for(const [c,v] of Object.entries(cells))a[+c]=v;return a;};
+const row=(cells,sourceRow)=>{const a=[];for(const [c,v] of Object.entries(cells))a[+c]=v;if(sourceRow){a._sourceRow=sourceRow;a._formulas={};}return a;};
 /* the district HMIS layout: four block headings on one row, the identification
-   cells, the results heading, then figure rows in the side-by-side blocks */
+   fields at F12/F13, the results heading, then figure rows in the side-by-side blocks */
 function tab(name,{month,year,population,header=true,results=true,figures=true}={}){
   const rows=[];
-  if(population!==undefined) rows.push(row({0:'2. Catchment Area Population',1:population}));
+  if(population!==undefined) rows.push(row({0:'2. Catchment Area Population',1:population},14));
   if(header) rows.push(row({10:'I. Laboratory',22:'4. Urine',35:'6. Blood',46:'VIII. Blood Supply'}));
   if(results) rows.push(row({12:'Exams',15:'Positive',16:'Negative',17:'<5yrs',18:'5+yrs'}));
-  if(month||year) rows.push(row({13:'5. Year',14:year||'2026/2027',16:'6. Month',17:month||''}));
+  if(month||year){rows.push(row({4:'5. Year',5:year||'2026/2027'},12));rows.push(row({4:'6. Month',5:month||''},13));}
   if(figures){
     rows.push(row({10:'1. Blood Smears Plasmodium',15:2,16:86,17:51,18:37}));
     rows.push(row({10:'3. Stool Samples Total',16:268}));
@@ -41,8 +41,47 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(R.monthFromName('Dec 26')==='2026-12'&&R.monthFromName('Jan 27')==='2027-01'&&R.monthFromName('Feb 27')==='2027-02','Dec 26, Jan 27, Feb 27');
   ok(R.monthFromName('Summary')===''&&R.monthFromName('Data')===''&&R.monthFromName('')==='','a tab that is not a month says nothing');
   ok(R.monthFromName('11/26')==='','“11/26” is ambiguous and is not guessed');
+  ok(R.monthFromName('June 25')==='2025-06'&&R.monthFromName('Sept 24 ')==='2024-09','the exact workbook tab names “June 25” and “Sept 24 ” resolve');
+  const identifiedNov=tab('Nov 26',{month:'November',year:'2026/2027',population:115897});
+  const novIdentity=R.monthIdentity('Nov 26',identifiedNov.rows);
+  ok(novIdentity.month==='2026-11'&&novIdentity.source==='identification'&&!novIdentity.disagreement&&novIdentity.yearCell==='F12'&&novIdentity.monthCell==='F13','November 2026 comes from the internal report fields and retains F12/F13 provenance');
+  const exactSep=buildSnapshot([tab('Sept 24 ',{month:'September',year:'2024/2025',population:110745})],R);
+  ok(exactSep.months['2024-09'].meta.workbookTab==='Sept 24 '&&exactSep.months['2024-09'].population.tab==='Sept 24 ','snapshot and population provenance preserve the source tab’s trailing space');
   ok(R.monthFromRows(tab('x',{month:'December',year:'2026/2027'}).rows)==='2026-12','the sheet’s own “6. Month | December” with “2026/2027” is December 2026');
   ok(R.monthFromRows(tab('x',{month:'January',year:'2026/2027'}).rows)==='2027-01','“6. Month | January” in financial year 2026/2027 is January 2027');
+  const disagreement=buildSnapshot([tab('Nov 26',{month:'December',year:'2026/2027',population:115897})],R);
+  ok(disagreement.months['2026-12']&&disagreement.months['2026-11']===undefined&&disagreement.issues.some(issue=>issue.kind==='month-disagreement'&&issue.reportMonth==='2026-12'&&issue.tabMonth==='2026-11')&&disagreement.months['2026-12'].meta.sourceStatus==='partial','identification wins over a conflicting tab name and the disagreement is retained for review');
+  const carriedPopulation=buildSnapshot([
+    tab('Aug 24',{month:'August',year:'2024/2025',population:null}),
+    tab('Nov 24',{month:'November',year:'2024/2025',population:110745}),
+    tab('Dec 24',{month:'December',year:'2024/2025',population:null})
+  ],R);
+  ok(carriedPopulation.months['2024-08'].population.status==='missing'&&carriedPopulation.months['2024-08'].population.sourceCell==='B14','an early blank cell remains explicitly missing with B14 provenance');
+  ok(carriedPopulation.months['2024-11'].population.status==='stated'&&carriedPopulation.months['2024-11'].population.value===110745&&carriedPopulation.months['2024-11'].population.sourceCell==='B14'&&carriedPopulation.months['2024-11'].population.tab==='Nov 24','a stated population retains value, source cell and original tab');
+  ok(carriedPopulation.months['2024-12'].population.status==='carried'&&carriedPopulation.months['2024-12'].population.sourceMonth==='2024-11'&&carriedPopulation.months['2024-12'].meta.catchment===110745,'a later blank carries the last stated figure with its source month');
+  const warningItems=R.resolvePopulationRecords([
+    {name:'Dec 24',key:'2024-12',match:{population:{value:110745,sourceCell:'B14'}}},
+    {name:'Jan 25',key:'2025-01',match:{population:{value:113292,sourceCell:'B14'}}},
+    {name:'Feb 25',key:'2025-02',match:{population:{value:114000,sourceCell:'B14'}}}
+  ]);
+  const populationWarnings=R.populationWarningsForItems(warningItems);
+  ok(populationWarnings.length===1&&populationWarnings[0].key==='2025-02'&&populationWarnings[0].sameYear&&populationWarnings[0].outsideJanuary,'an annual January increase is allowed while a within-year month-to-month increase is flagged');
+  const sourceCellPopulation=R.populationFromRows([
+    row({0:'Catchment population',1:''},14),row({0:'Catchment population',1:110745},15)
+  ]);
+  ok(sourceCellPopulation.value===110745&&sourceCellPopulation.sourceCell==='B15','population provenance points to the cell that supplied the accepted figure, not an earlier blank label');
+  const changingPopulation=buildSnapshot([
+    tab('Jan 25',{month:'January',year:'2024/2025',population:110745}),
+    tab('Feb 25',{month:'February',year:'2024/2025',population:110746})
+  ],R);
+  ok(changingPopulation.issues.some(issue=>issue.kind==='population-change'&&issue.monthKey==='2025-02'&&issue.previousCell==='B14'&&issue.sourceCell==='B14')&&
+    changingPopulation.months['2025-02'].meta.populationChangeCount===1&&changingPopulation.months['2025-02'].meta.sourceStatus==='partial'&&validSnapshot(changingPopulation),
+    'a within-year population change retains both cell references and marks the aggregate for review');
+  const annualPopulationChange=buildSnapshot([
+    tab('Dec 24',{month:'December',year:'2024/2025',population:110745}),
+    tab('Jan 25',{month:'January',year:'2024/2025',population:113292})
+  ],R);
+  ok(!annualPopulationChange.issues.some(issue=>issue.kind==='population-change'),'an annual January population update is not treated as a within-year anomaly');
   /* ——— the whole workbook: every tab discovered, sorted across the year rollover ——— */
   const reader=w.LS.modules.reports.__read;
   const snap=buildSnapshot([tab('Nov 26',{population:115897}),tab('Dec 26',{population:115897}),tab('Jan 27',{population:117000}),tab('Feb 27',{population:117000})],reader,{fetchedAt:'2026-12-09T10:00:00.000Z'});
@@ -66,6 +105,8 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(JSON.stringify(withBad.issues[0].missing.slice().sort())===JSON.stringify(['4. Urine','6. Blood','I. Laboratory','VIII. Blood Supply','the results heading “Exams · Positive · Negative”'].sort()),'missing items are listed from the fixed schema vocabulary');
   const unnamed=buildSnapshot([tab('Nov 26'),tab('Sheet1',{header:true,results:true,figures:true})],reader);
   ok(unnamed.issues.length===1&&unnamed.issues[0].tab==='sheet-02'&&unnamed.issues[0].kind==='unrecognized-tab'&&unnamed.issues[0].missing.join()==='tab name with month and year,5. Year,6. Month','an unrecognized tab is reported without copying its sheet name');
+  const dataSheet=buildSnapshot([tab('Nov 26'),tab('Data',{header:true,results:true,figures:true})],reader);
+  ok(dataSheet.issues.length===0&&dataSheet.months['2026-11']&&dataSheet.tabs.includes('sheet-02'),'the non-report Data worksheet is ignored without suppressing identification from other tabs');
   const namedOnly=buildSnapshot([tab('Oct 26',{month:'',year:''})],reader);
   ok(namedOnly.months['2026-10'],'a month in the tab name is recognized without “6. Month” cells');
   assert.throws(()=>buildSnapshot([malformed],reader),/No readable monthly report tabs/);
@@ -94,8 +135,27 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(!S.setReportSource(missingCount,{})&&!S.hasReportSource(),'the browser store rejects source metadata without an unclear-row count');
   const badPopulation=JSON.parse(JSON.stringify(snap.months));badPopulation['2027-01'].meta.catchment='117000';
   ok(!S.setReportSource(badPopulation,{})&&!S.hasReportSource(),'the browser store rejects non-integer population metadata');
+  const mismatchedPopulation=JSON.parse(JSON.stringify(snap.months));mismatchedPopulation['2027-01'].meta.catchment=117001;
+  ok(!S.setReportSource(mismatchedPopulation,{})&&!S.hasReportSource(),'the browser store rejects population-status and compatibility metadata that disagree');
   const inconsistent=JSON.parse(JSON.stringify(snap.months));inconsistent['2026-11'].meta.unclearCount=2;
   ok(!S.setReportSource(inconsistent,{})&&!S.hasReportSource(),'the browser store rejects an unclear month marked complete');
+  w.LS.privateNames.connected=()=>true;
+  const manualSource=JSON.parse(JSON.stringify(snap.months['2026-11']));
+  manualSource.meta.monthIdentitySource='manual';manualSource.meta.sourceStatus='partial';
+  ok(S.setReportSource({'2026-11':manualSource},{})&&S.reportMonth('2026-11').meta.monthIdentitySource==='manual',
+    'the browser store accepts manual month provenance only as review-required source metadata');
+  S.clearReportSource();
+  const legacyProtected=JSON.parse(JSON.stringify(snap.months['2026-11']));
+  delete legacyProtected.population;delete legacyProtected.meta.catchment;
+  const cloudPopulation=JSON.parse(JSON.stringify(snap.months['2026-11']));
+  ok(S.setReportSource({'2026-11':legacyProtected},{})&&S.setReportVaultSource({'2026-11':cloudPopulation})&&
+    S.reportPopulation('2026-11').value===115897&&S.reportPopulation('2026-11').sourceCell==='B14'&&S.reportPopulation('2026-11').tab==='Nov 26',
+    'when an older protected month lacks population metadata, the report recovers its provenance from the cloud copy');
+  const explicitBlank=JSON.parse(JSON.stringify(legacyProtected));
+  explicitBlank.population={value:null,sourceCell:'B14',tab:'Nov 26',status:'missing'};
+  ok(S.setReportSource({'2026-11':explicitBlank},{})&&S.reportPopulation('2026-11').status==='missing'&&
+    S.reportMonth('2026-11').meta.catchment===undefined,'an explicit missing population remains authoritative over a stale cloud value');
+  S.clearReportSource();S.clearReportVaultSource();
   w.LS.sync.stopLive();
   w.LS.auth.user={id:'u1',name:'Kelvin SAMAHANI',role:'Admin'};
   /* without a private session the protected copy never reaches the device — the
@@ -116,6 +176,8 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   const reviewedMonths=JSON.parse(JSON.stringify(snap.months));
   reviewedMonths['2026-11'].meta.sourceStatus='partial';
   reviewedMonths['2026-11'].meta.unclearCount=2;
+  reviewedMonths['2026-11'].sourceReview.push({kind:'population-conflict',originalValue:115896,incomingValue:115897,
+    originalSourceCell:'B14',incomingSourceCell:'B14',originalTab:'Nov 25',incomingTab:'Nov 26'});
   w.LS.privateNames.loadReportSource=async()=>{S.setReportSource(reviewedMonths,{});return 4;};
   w.LS.privateNames.reportMeta=()=>({fetchedAt:'2026-12-09T10:00:00.000Z',created_at:'2026-12-09T10:00:00.000Z',tabs:snap.tabs,issues:[]});
   await go('#/dash'); await go('#/reports'); await new Promise(r=>setTimeout(r,120));
@@ -128,12 +190,31 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(select&&JSON.stringify(Array.from(select.options).map(o=>o.value).filter(k=>k>='2026-11'))===JSON.stringify(['2027-02','2027-01','2026-12','2026-11']),'the Return-for list offers the workbook months, newest first');
   chips=Array.from(page.querySelectorAll('[data-report-window] [data-month]'));
   ok(chips.some(c=>c.dataset.month==='2026-11'&&c.dataset.state==='recorded')&&chips.some(c=>c.dataset.month==='2026-12'&&c.dataset.state==='recorded'),'the reporting window shows the workbook months as recorded');
-  const imported=reader.matchSheet(tab('Jan 28',{population:120000}).rows);
-  ok(S.reportImportMonth('2028-01',imported.values,{meta:{catchment:imported.catchment},blood:imported.blood})&&S.reportMonth('2028-01').meta.catchment===120000,'importing a workbook month retains its labelled catchment population');
+  const imported=reader.matchSheet(tab('Jan 28',{month:'January',year:'2027/2028',population:120000}).rows);
+  const importedPopulation={value:imported.population.value,sourceCell:imported.population.sourceCell,tab:'Jan 28',status:'stated'};
+  ok(S.reportImportMonth('2028-01',imported.values,{meta:{catchment:imported.catchment,workbookTab:'Jan 28',monthIdentitySource:'identification',yearCell:'F12',monthCell:'F13'},population:importedPopulation,blood:imported.blood})&&S.reportMonth('2028-01').meta.catchment===120000&&S.reportPopulation('2028-01').sourceCell==='B14'&&S.reportPopulation('2028-01').tab==='Jan 28','app import retains a stated population together with its B14 and tab provenance');
+  const olderRecord={month:'2028-02',meta:{catchment:'120,000'},values:{},blood:{},notes:''};
+  S.commit(db=>{db.reporting.months['2028-02']=olderRecord;},{action:'test.legacy.population',entity:'reporting'});
+  ok(S.reportPopulation('2028-02').value===120000&&S.reportPopulation('2028-02').status==='stated'&&S.reportPopulation('2028-02').sourceCell===null,'legacy locally stored population values without source-cell provenance remain readable');
+  const unidentified=tab('Sheet1',{population:null}),identity=reader.monthIdentity('Sheet1',unidentified.rows);
+  const manualItem=reader.resolvePopulationRecords([{name:'Sheet1',guess:identity.month,key:'2028-03',manualMonthOverride:true,identity,match:reader.matchSheet(unidentified.rows)}])[0];
+  const manualMonthSource=manualItem.manualMonthOverride||identity.source==='missing'?'manual':identity.source==='identification'?'identification':'tab-name';
+  ok(identity.source==='missing'&&manualItem.population.status==='missing'&&
+    S.reportImportMonth('2028-03',manualItem.match.values,{meta:{workbookTab:'Sheet1',monthIdentitySource:manualMonthSource,yearCell:null,monthCell:null,tabMonth:null},population:manualItem.population,blood:manualItem.match.blood})&&
+    S.reportMonth('2028-03').meta.monthIdentitySource==='manual'&&S.reportPopulation('2028-03').status==='missing'&&S.reportPopulation('2028-03').tab==='Sheet1',
+    'a manually chosen month with unresolved identity is saved with manual provenance and an explicit missing population');
+  ok(S.reportImportMonth('2028-13',manualItem.match.values,{})===false,'month import rejects an invalid manually entered month number');
   const nov=chips.find(c=>c.dataset.month==='2026-11'); nov.click();
   ok(page.querySelector('[data-report-window] [data-month].on')&&page.querySelector('[data-report-window] [data-month].on').dataset.month==='2026-11','tapping a chip opens that month');
   const unclearNotice=page.querySelector('.rep-card [role="status"]');
   ok(unclearNotice&&unclearNotice.textContent.includes('2 rows have fewer figures than the form expects'),'the read-only month view explains parser-reported unclear rows');
+  page.querySelector('[data-tab="analysis"]').click(); await new Promise(r=>setTimeout(r,90));
+  const novHistory=page.querySelector('.rep-hist tbody tr[data-month="2026-11"]');
+  ok(novHistory&&novHistory.querySelector('.rep-source-badge')?.textContent==='Workbook'&&novHistory.cells[5].textContent.includes('115,897')&&novHistory.cells[6].textContent!=='—'&&novHistory.cells[7].textContent!=='—','monthly history labels the protected source and calculates per-1,000 rates from the month population');
+  ok(page.querySelector('.rep-hist thead')?.textContent.includes('Population used')&&page.querySelector('.rep-hist thead')?.textContent.includes('Positives / 1,000'),'monthly history names its denominator and both per-1,000 rates');
+  const annualPopulation=page.querySelector('[data-population-year="2027"]');
+  ok(annualPopulation&&annualPopulation.cells[1].textContent.includes('117,000')&&annualPopulation.cells[2].textContent.includes('+1,103')&&annualPopulation.cells[3].textContent.includes('+0.95%')&&annualPopulation.cells[4].textContent.includes('Jan 27')&&annualPopulation.cells[4].textContent.includes('B14'),'annual history compares first stated calendar-year values and keeps source tab/cell provenance');
+  ok(page.querySelector('.rep-data-health')&&/changed between workbook reads/.test(page.querySelector('.rep-data-health').textContent),'population data health renders missing, carried, month changes, identity decisions, and same-month source conflicts');
   w.LS.privateNames.connected=()=>false;
   S.clearReportSource();
   /* ——— stale copies: the service worker and the browser must not cache the sheet data ——— */

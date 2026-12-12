@@ -81,6 +81,13 @@ function localMonth(key,population){
       root.querySelector('[data-population-card]').textContent.includes('110,000')&&
       root.querySelector('[data-population-card]').textContent.includes('+2,000'),
       'a newly recorded January population refreshes the dashboard history immediately');
+    S.commit(db=>{db.reporting.months['2029-01'].population={value:110000,sourceCell:'B14',tab:'Dec 28',status:'carried',sourceMonth:'2028-12'};},
+      {action:'test.population.carried.january',entity:'reporting'});
+    M.render(root,{});await new Promise(r=>setTimeout(r,80));
+    const carriedHistory=M.catchmentHistory(),carriedRow=Array.from(root.querySelectorAll('.cc-pop-table tbody tr')).find(row=>row.querySelector('th').textContent==='Jan 2029');
+    ok(carriedHistory[carriedHistory.length-1].population===null&&carriedHistory[carriedHistory.length-1].populationStatus==='carried'&&
+      carriedRow&&carriedRow.querySelectorAll('td')[0].textContent.includes('Carried from 2028-12')&&carriedRow.querySelectorAll('td')[0].textContent.includes('not annual baseline'),
+      'a January value carried from December is labelled and excluded as an independent annual population observation');
     ok(!errors.length,'no app errors',errors.join(' | '));
     P.connected=oldConnected;P.loadReportSource=oldLoad;
     done('population-dashboard222');

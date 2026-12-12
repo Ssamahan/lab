@@ -101,7 +101,10 @@ const ISSUE_MESSAGES=Object.freeze({
   'duplicate-tab':'A duplicate workbook tab was skipped.',
   'duplicate-month':'More than one tab resolves to this month; review required.',
   'mapping-failed':'The monthly report could not be mapped.',
-  'no-mapped-values':'The monthly report has no mapped aggregate values.'
+  'no-mapped-values':'The monthly report has no mapped aggregate values.',
+  'month-disagreement':'The report identification month disagrees with the tab name; the identification block was used.',
+  'population-change':'The population changed outside January or within the same calendar year; verify the workbook cells.',
+  'population-ambiguous':'More than one catchment-population cell has conflicting figures; review the source tab.'
 });
 function issue(tab,kind,extra){
   return Object.assign({tab,kind,message:ISSUE_MESSAGES[kind]||'The workbook tab needs review.'},extra||{});
@@ -128,18 +131,26 @@ function buildSnapshot(sheets,reader,options){
   const months={},issues=[],tabs=[];
   let warningCount=0,unmappedCount=0,unclearCount=0;
   for(let sheetIndex=0;sheetIndex<sheets.length;sheetIndex++){
-    const sheet=sheets[sheetIndex],name=String(sheet&&sheet.name||'').trim();
+    const sheet=sheets[sheetIndex],tabName=String(sheet&&sheet.name||''),name=tabName.trim();
     const defaultRef=sheetTabRef(sheetIndex);
     if(!name||!Array.isArray(sheet.rows)){
       tabs.push(defaultRef);issues.push(issue(defaultRef,'unreadable-tab'));continue;
     }
-    const rawKey=reader.monthFromName(name)||(reader.monthFromRows&&reader.monthFromRows(sheet.rows))||'';
+    const identity=reader.monthIdentity?reader.monthIdentity(tabName,sheet.rows):null;
+    const reportMonth=identity&&identity.reportMonth||reader.monthFromRows&&reader.monthFromRows(sheet.rows)||'';
+    if(name.toLowerCase()==='data'&&!reportMonth){tabs.push(defaultRef);continue;}
+    const tabMonth=identity&&identity.tabMonth||reader.monthFromName(name)||'';
+    const rawKey=reportMonth||identity&&identity.month||tabMonth||'';
     const key=/^\d{4}-(0[1-9]|1[0-2])$/.test(rawKey)?rawKey:'';
     const tabRef=key?monthTabRef(key):defaultRef;
     tabs.push(tabRef);
     const rowCount=nonemptyRows(sheet.rows);
     if(!rowCount){issues.push(issue(tabRef,'empty-tab',key?{monthKey:key}:{}));continue;}
     if(!key){issues.push(issue(tabRef,'unrecognized-tab',{missing:['tab name with month and year','5. Year','6. Month']}));continue;}
+    if(reportMonth&&tabMonth&&reportMonth!==tabMonth){
+      issues.push(issue(tabRef,'month-disagreement',{monthKey:key,tabName,tabMonth,reportMonth,
+        yearCell:identity&&identity.yearCell||null,monthCell:identity&&identity.monthCell||null}));
+    }
     const schema=reader.districtSchema?reader.districtSchema(sheet.rows):{ok:true,missing:[]};
     if(schema&&schema.empty){issues.push(issue(tabRef,'empty-tab',{monthKey:key}));continue;}
     if(schema&&!schema.ok){
@@ -159,27 +170,72 @@ function buildSnapshot(sheets,reader,options){
     const warnings=originalWarnings.map(safeWarning);
     const unmatchedCount=Array.isArray(result.unmatched)?result.unmatched.length:0;
     const monthUnclearCount=safeCount(result.unclear)||0;
-    const catchment=safeCount(result.catchment);
+    const populationCell=result.population&&typeof result.population==='object'?result.population:{value:result.catchment,sourceCell:null};
+    const populationValue=safeCount(populationCell.value);
+    const populationTab=tabName;
+    if(result.population&&result.population.ambiguous)
+      issues.push(issue(tabRef,'population-ambiguous',{monthKey:key,tabName,sourceCell:populationCell.sourceCell||null}));
     warningCount+=originalWarnings.length;unmappedCount+=unmatchedCount;unclearCount+=monthUnclearCount;
-    const partial=originalWarnings.length>0||unmatchedCount>0||monthUnclearCount>0;
+    const identityMismatch=!!(reportMonth&&tabMonth&&reportMonth!==tabMonth);
+    const populationAmbiguous=!!(result.population&&result.population.ambiguous);
+    const partial=originalWarnings.length>0||unmatchedCount>0||monthUnclearCount>0||identityMismatch||populationAmbiguous;
     months[key]={
       month:key,
       meta:{
         source:'District monthly workbook',
         tab:tabRef,
+        workbookTab:tabName,
+        monthIdentitySource:reportMonth?'identification':'tab-name',
+        yearCell:identity&&identity.yearCell||null,
+        monthCell:identity&&identity.monthCell||null,
+        tabMonth:tabMonth||null,
+        ...(result.population&&result.population.ambiguous?{populationAmbiguous:true}:{}),
         sourceStatus:partial?'partial':'ok',
         rowCount,
         sourceWarningCount:originalWarnings.length,
         unmappedCount:unmatchedCount,
         unclearCount:monthUnclearCount,
-        ...(catchment===null?{}:{catchment})
+        ...(populationValue===null?{}:{catchment:populationValue})
       },
+      population:{value:populationValue,sourceCell:populationCell.sourceCell||null,tab:populationTab,
+        status:populationValue===null?'missing':'stated'},
       values:payload.values,
       blood:payload.blood,
       sourceReview:warnings
     };
   }
   const ordered={};Object.keys(months).sort().forEach(key=>{ordered[key]=months[key];});
+  /* Carry only a stated figure from an earlier workbook month. Sorting by the resolved
+     report month (not tab order) keeps reverse-chronological and shuffled workbooks safe. */
+  let lastStated=null;
+  Object.keys(ordered).forEach(key=>{
+    const month=ordered[key],population=month.population;
+    if(population.value!==null){
+      population.status='stated';
+      lastStated={value:population.value,sourceCell:population.sourceCell,tab:population.tab,month:key};
+    }else if(lastStated&&!month.meta.populationAmbiguous){
+      month.population={value:lastStated.value,sourceCell:lastStated.sourceCell,tab:lastStated.tab,
+        status:'carried',sourceMonth:lastStated.month};
+      month.meta.catchment=lastStated.value;
+    }else{
+      population.value=null;population.status='missing';
+      delete month.meta.catchment;
+    }
+  });
+  const monthBefore=key=>{const y=+key.slice(0,4),m=+key.slice(5,7),d=new Date(Date.UTC(y,m-2,1));return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0');};
+  Object.keys(ordered).forEach(key=>{
+    const month=ordered[key],previousKey=monthBefore(key),previous=ordered[previousKey];
+    if(!previous||month.population.value===null||previous.population.value===null||month.population.value===previous.population.value)return;
+    const sameYear=key.slice(0,4)===previousKey.slice(0,4),outsideJanuary=key.slice(5,7)!=='01';
+    if(!sameYear&&!outsideJanuary)return;
+    month.meta.populationChangeCount=(month.meta.populationChangeCount||0)+1;
+    month.meta.sourceStatus='partial';
+    issues.push(issue('month:'+key,'population-change',{monthKey:key,tabName:month.meta.workbookTab,
+      sourceCell:month.population.sourceCell||null,previousMonth:previousKey,
+      previousTab:previous.population.tab||null,previousCell:previous.population.sourceCell||null,
+      previousValue:previous.population.value,value:month.population.value,
+      sameYear,outsideJanuary}));
+  });
   const partialMonths=Object.values(ordered).filter(m=>m.meta.sourceStatus!=='ok').length;
   const privacyStatus=patientFindings.length?'blocked':ambiguousFindings.length?'review-required':'screened';
   const qualityStatus=partialMonths||issues.length?'review-required':'complete';

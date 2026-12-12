@@ -306,6 +306,10 @@ function referralNetwork(){
 
 /* January is the annual baseline. Other months may bound the visible year range, but
    their carried-forward population is never treated as an independent observation. */
+function populationSourceTab(value){
+  const raw=String(value==null?'':value),trimmed=raw.trim();
+  return (raw.length!==raw.trimStart().length?'[leading space] ':'')+trimmed+(raw.length!==raw.trimEnd().length?' [trailing space]':'');
+}
 function populationValue(value){
   if(value==null||String(value).trim()==='') return null;
   if(typeof value==='number') return Number.isSafeInteger(value)&&value>=0&&value<=1000000000?value:null;
@@ -323,8 +327,13 @@ function catchmentHistory(){
     if(!match) return;
     const year=Number(match[1]); years.push(year);
     if(match[2]!=='01') return;
-    const month=S.reportMonth(key);
-    byYear[year]={year,key,population:populationValue(month&&month.meta&&month.meta.catchment),hasJanuaryReport:true};
+    const month=S.reportMonth(key),population=S.reportPopulation?S.reportPopulation(key):{value:month&&month.meta&&month.meta.catchment,status:'stated'};
+    const value=populationValue(population&&population.value);
+    byYear[year]={year,key,population:population&&population.status!=='carried'?value:null,
+      hasJanuaryReport:true,populationStatus:population&&population.status||'missing',
+      populationSourceMonth:population&&population.sourceMonth||null,
+      populationTab:population&&population.tab||null,populationCell:population&&population.sourceCell||null,
+      populationOrigin:S.reportMonthSource?S.reportMonthSource(key):'local'};
   });
   if(!years.length) return [];
   const first=Math.min.apply(null,years),last=Math.max.apply(null,years);
@@ -361,9 +370,11 @@ function catchmentBody(){
   let change;
   if(current.change===null){
     let reason;
-    if(current.population===null) reason=current.hasJanuaryReport
-      ?'No catchment population was recorded in Jan '+current.year+'.'
-      :'No January report is loaded for '+current.year+'.';
+    if(current.population===null) reason=current.populationStatus==='carried'
+      ?'A figure carried from '+(current.populationSourceMonth||'an earlier month')+' is not treated as an independent January baseline.'
+      :current.hasJanuaryReport
+        ?'No catchment population was recorded in Jan '+current.year+'.'
+        :'No January report is loaded for '+current.year+'.';
     else{
       const previous=rows.find(row=>row.year===previousYear);
       reason=previous&&previous.hasJanuaryReport
@@ -376,12 +387,21 @@ function catchmentBody(){
   }
   const table=rows.map(row=>{
     const population=row.population===null
-      ?(row.hasJanuaryReport?'Not recorded':'No January report loaded')
+      ?row.populationStatus==='carried'?'Carried from '+(row.populationSourceMonth||'an earlier month')+' · not annual baseline'
+        :row.hasJanuaryReport?'Not recorded':'No January report loaded'
       :U.fmtNum(row.population);
+    const provenance=row.populationTab||row.populationCell
+      ?[row.populationTab?populationSourceTab(row.populationTab):'',row.populationCell].filter(Boolean).join(' · ')
+      :row.populationStatus==='carried'?'Prior month · '+(row.populationSourceMonth||'source not recorded')
+      :row.population!==null?row.populationOrigin==='protected'?'Workbook · tab/cell not recorded'
+        :row.populationOrigin==='cloud'?'Cloud · tab/cell not recorded':'Local entry'
+      :'—';
     const delta=row.change===null?'Not available':signed(row.change)+(row.pct===null?'':' · '+signed(row.pct)+'%');
-    return '<tr><th scope="row">Jan '+row.year+'</th><td class="num">'+population+'</td><td class="num">'+delta+'</td></tr>';
+    return '<tr><th scope="row">Jan '+row.year+'</th><td class="num">'+population+'</td><td class="num">'+delta+'</td><td>'+esc(provenance)+'</td></tr>';
   }).join('');
-  const currentPopulation=current.population===null?'Not recorded':U.fmtNum(current.population);
+  const currentPopulation=current.population===null
+    ?current.populationStatus==='carried'?'Carried · not an annual baseline':'Not recorded'
+    :U.fmtNum(current.population);
   const currentCaption=current.population===null?'January report · '+current.year:'people · '+current.year;
   const chart=rows.some(row=>row.population!==null)
     ?'<div class="cc-pop-chart" data-catchment-chart></div>'
@@ -389,8 +409,8 @@ function catchmentBody(){
   return '<div class="cc-pop-overview"><div class="cc-pop-stat"><span>Most recent January</span><b>'+currentPopulation+'</b><small>'+currentCaption+'</small></div>'
     +'<div class="cc-pop-stat cc-pop-change"><span>Change from prior year</span>'+change+'</div></div>'
     +chart
-    +'<div class="dt-scroll"><table class="cc-table cc-pop-table" aria-label="Annual January catchment population"><thead><tr><th scope="col">Report</th><th scope="col" class="num">Population</th><th scope="col" class="num">Change</th></tr></thead><tbody>'+table+'</tbody></table></div>'
-    +'<p class="cc-pop-caption">A change is shown only when consecutive January reports both contain a population. Missing years and values are not treated as zero.</p>';
+    +'<div class="dt-scroll"><table class="cc-table cc-pop-table" aria-label="Annual January catchment population"><thead><tr><th scope="col">Report</th><th scope="col" class="num">Population</th><th scope="col" class="num">Change</th><th scope="col">Source tab / cell</th></tr></thead><tbody>'+table+'</tbody></table></div>'
+    +'<p class="cc-pop-caption">A change is shown only when consecutive January reports both contain a stated population. Carried figures are labelled but not treated as new annual observations; missing years and values are not treated as zero.</p>';
 }
 function drawCatchmentChart(root){
   const host=root&&root.querySelector('[data-catchment-chart]'); if(!host) return;

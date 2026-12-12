@@ -12,13 +12,24 @@ const metricId=/^(?:[a-z][a-z0-9]{0,40}|auto:[a-z0-9-]{1,60})$/i;
 const fieldName=/^(?:pos|neg|a0|a1|a2|total|open|req|recv|used|expired|returned)$/;
 const groups=new Set(['A-','A+','AB-','AB+','B-','B+','O-','O+']);
 const number=x=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0&&x<=1_000_000_000;
-const issueKinds=new Set(['unreadable-tab','empty-tab','unrecognized-tab','missing-schema','duplicate-tab','duplicate-month','mapping-failed','no-mapped-values']);
+const excelCell=x=>typeof x==='string'&&/^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(x);
+const safeTabName=x=>typeof x==='string'&&x.length>0&&x.length<=128&&!/[\u0000-\u001f\u007f]/.test(x);
+function validPopulation(p,key){
+  if(!object(p)||!['value','sourceCell','tab','status','sourceMonth'].every(k=>k==='sourceMonth'||Object.hasOwn(p,k))||
+      Object.keys(p).some(k=>!['value','sourceCell','tab','status','sourceMonth'].includes(k)))return false;
+  if(p.sourceCell!==null&&!excelCell(p.sourceCell))return false;
+  if(p.tab!==null&&!safeTabName(p.tab))return false;
+  if(p.status==='missing')return p.value===null&&p.sourceMonth===undefined;
+  if(!number(p.value)||!safeTabName(p.tab)||!excelCell(p.sourceCell))return false;
+  if(p.status==='stated')return p.sourceMonth===undefined;
+  return p.status==='carried'&&monthKey.test(p.sourceMonth)&&p.sourceMonth<key;
+}
+const issueKinds=new Set(['unreadable-tab','empty-tab','unrecognized-tab','missing-schema','duplicate-tab','duplicate-month','mapping-failed','no-mapped-values','month-disagreement','population-change','population-ambiguous']);
 const {ISSUE_MESSAGES}=require('./report-source-build.cjs');
 const topKeys=new Set(['schemaVersion','months','issues','tabs','fetchedAt','privacy','quality']);
-const monthMetaKeys=new Set(['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs','catchment']);
+const monthMetaKeys=new Set(['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs','catchment','workbookTab','monthIdentitySource','yearCell','monthCell','tabMonth','populationAmbiguous','populationChangeCount']);
 const privacyKeys=new Set(['status','patientIdentifierFindings','ambiguousLabelFindings','rawCellsIncluded','findings']);
 const qualityKeys=new Set(['status','months','partialMonths','issueCount','warningCount','unmappedCount','unclearCount']);
-const issueKeys=new Set(['tab','kind','message','monthKey','missing']);
 const sectionHeadings=new Set([
   'I. Laboratory','4. Urine','6. Blood','VIII. Blood Supply',
   'the four block headings (I. Laboratory · 4. Urine · 6. Blood · VIII. Blood Supply) on one row',
@@ -41,6 +52,13 @@ function validReview(item){
     const validId=item.group==='blood'?groups.has(item.id):metricId.test(item.id||'');
     return Object.keys(item).every(k=>allowed.has(k))&&['values','blood'].includes(item.group)&&validId&&fieldName.test(item.field||'')&&number(item.originalValue)&&number(item.incomingValue);
   }
+  if(item.kind==='population-conflict'){
+    const allowed=new Set(['kind','originalValue','incomingValue','originalSourceCell','incomingSourceCell','originalTab','incomingTab']);
+    const cell=value=>value===null||excelCell(value),tab=value=>value===null||safeTabName(value);
+    return Object.keys(item).every(k=>allowed.has(k))&&number(item.originalValue)&&number(item.incomingValue)&&
+      item.originalValue!==item.incomingValue&&cell(item.originalSourceCell)&&cell(item.incomingSourceCell)&&
+      tab(item.originalTab)&&tab(item.incomingTab);
+  }
   if(!['total-mismatch','source-warning'].includes(item.kind))return false;
   const allowed=new Set(['kind','lineId','pos','neg','sourceTotal','calculated','under5','over5','sourceRow']);
   if(!Object.keys(item).every(k=>allowed.has(k)))return false;
@@ -54,15 +72,40 @@ function validMonth(key,m){
   if(!number(meta.rowCount)||!number(meta.sourceWarningCount)||!number(meta.unmappedCount)||!number(meta.unclearCount))return false;
   if(meta.duplicateTabs!==undefined&&!number(meta.duplicateTabs))return false;
   if(meta.catchment!==undefined&&!number(meta.catchment))return false;
-  const needsReview=meta.sourceWarningCount>0||meta.unmappedCount>0||meta.unclearCount>0||(meta.duplicateTabs||0)>0;
+  if(m.population!==undefined&&((m.population.value===null&&meta.catchment!==undefined)||
+      (m.population.value!==null&&meta.catchment!==m.population.value)))return false;
+  if(meta.workbookTab!==undefined&&!safeTabName(meta.workbookTab))return false;
+  if(meta.monthIdentitySource!==undefined&&!['identification','tab-name','manual'].includes(meta.monthIdentitySource))return false;
+  if(meta.yearCell!==undefined&&meta.yearCell!==null&&!excelCell(meta.yearCell))return false;
+  if(meta.monthCell!==undefined&&meta.monthCell!==null&&!excelCell(meta.monthCell))return false;
+  if(meta.tabMonth!==undefined&&meta.tabMonth!==null&&!monthKey.test(meta.tabMonth))return false;
+  if(meta.populationAmbiguous!==undefined&&meta.populationAmbiguous!==true)return false;
+  if(meta.populationChangeCount!==undefined&&!number(meta.populationChangeCount))return false;
+  if(m.population!==undefined&&!validPopulation(m.population,key))return false;
+  const populationConflict=Array.isArray(m.sourceReview)&&m.sourceReview.some(item=>item&&item.kind==='population-conflict');
+  const needsReview=meta.sourceWarningCount>0||meta.unmappedCount>0||meta.unclearCount>0||(meta.duplicateTabs||0)>0||meta.populationAmbiguous===true||(meta.populationChangeCount||0)>0||populationConflict||meta.monthIdentitySource==='manual'||(meta.tabMonth&&meta.tabMonth!==key);
   if(meta.sourceStatus!==(needsReview?'partial':'ok'))return false;
   if(!Array.isArray(m.sourceReview)||!m.sourceReview.every(validReview))return false;
-  return Object.keys(m).every(k=>['month','meta','values','blood','sourceReview'].includes(k));
+  return Object.keys(m).every(k=>['month','meta','values','blood','sourceReview','population'].includes(k));
 }
 function validIssue(i){
-  if(!exactKeys(i,issueKeys)||!tabRef.test(i.tab||'')||!issueKinds.has(i.kind)||i.message!==ISSUE_MESSAGES[i.kind])return false;
+  if(!object(i)||!tabRef.test(i.tab||'')||!issueKinds.has(i.kind)||i.message!==ISSUE_MESSAGES[i.kind])return false;
+  const common=new Set(['tab','kind','message','monthKey','missing']);
+  const schemas={
+    'month-disagreement':['tabName','tabMonth','reportMonth','yearCell','monthCell'],
+    'population-change':['tabName','sourceCell','previousMonth','previousTab','previousCell','previousValue','value','sameYear','outsideJanuary'],
+    'population-ambiguous':['tabName','sourceCell']
+  };
+  const allowed=new Set([...common,...(schemas[i.kind]||[])]);
+  if(Object.keys(i).some(k=>!allowed.has(k)))return false;
   if(i.monthKey!==undefined&&!monthKey.test(i.monthKey))return false;
   if(i.missing!==undefined&&(!Array.isArray(i.missing)||!i.missing.every(x=>sectionHeadings.has(x))))return false;
+  if(i.kind==='month-disagreement')return monthKey.test(i.tabMonth||'')&&i.reportMonth===i.monthKey&&i.tabMonth!==i.reportMonth&&safeTabName(i.tabName)&&
+    (i.yearCell===null||excelCell(i.yearCell))&&(i.monthCell===null||excelCell(i.monthCell));
+  if(i.kind==='population-change')return safeTabName(i.tabName)&&(i.sourceCell===null||excelCell(i.sourceCell))&&monthKey.test(i.previousMonth||'')&&
+    (i.previousTab===null||safeTabName(i.previousTab))&&(i.previousCell===null||excelCell(i.previousCell))&&number(i.previousValue)&&number(i.value)&&
+    typeof i.sameYear==='boolean'&&typeof i.outsideJanuary==='boolean';
+  if(i.kind==='population-ambiguous')return safeTabName(i.tabName)&&(i.sourceCell===null||excelCell(i.sourceCell));
   return true;
 }
 function validFinding(f){
@@ -116,17 +159,41 @@ function mergeSnapshots(previous,incoming){
         else if(prior!==value)addDistinct(original.sourceReview,[{kind:'source-conflict',group,id,field,originalValue:prior,incomingValue:value}]);
       }
     }
-    /* A missing population on a later workbook read is not evidence that a previously
-       recorded January baseline should be erased. A newly reported value is still
-       accepted; an absent one leaves the prior aggregate intact. */
-    const priorCatchment=original.meta.catchment;
+    /* A new snapshot carries an explicit stated/carried/missing population record.
+       Respect that record, including a blank source cell; only retain legacy population
+       metadata when merging an older v2 snapshot that has no population object. */
+    const priorCatchment=original.meta.catchment,priorPopulation=original.population;
+    const priorValue=priorPopulation?(priorPopulation.status==='missing'?null:priorPopulation.value):number(priorCatchment)?priorCatchment:null;
+    const priorCell=priorPopulation?priorPopulation.sourceCell:null;
+    const priorTab=priorPopulation?priorPopulation.tab:original.meta.workbookTab||null;
     original.meta=copy(next.meta);
-    if(next.meta.catchment===undefined&&priorCatchment!==undefined) original.meta.catchment=priorCatchment;
+    if(next.population!==undefined){
+      const incomingPopulation=next.population;
+      if(priorValue!==null&&incomingPopulation.value!==null&&priorValue!==incomingPopulation.value){
+        addDistinct(original.sourceReview,[{kind:'population-conflict',originalValue:priorValue,incomingValue:incomingPopulation.value,
+          originalSourceCell:priorCell,incomingSourceCell:incomingPopulation.sourceCell,
+          originalTab:priorTab,incomingTab:incomingPopulation.tab}]);
+      }
+      original.population=copy(incomingPopulation);
+      if(incomingPopulation.value===null)delete original.meta.catchment;
+      else original.meta.catchment=incomingPopulation.value;
+    }else{
+      if(priorPopulation!==undefined){
+        original.population=copy(priorPopulation);
+        if(priorPopulation.value===null)delete original.meta.catchment;
+        else original.meta.catchment=priorPopulation.value;
+      }else if(next.meta.catchment===undefined&&priorCatchment!==undefined)original.meta.catchment=priorCatchment;
+    }
+    if(original.sourceReview.some(item=>item&&item.kind==='population-conflict'))original.meta.sourceStatus='partial';
   }
   /* Read-level metadata describes the incoming workbook and therefore replaces the
      previous values. It contains only enumerated codes, counts and safe coordinates. */
   out.fetchedAt=incoming.fetchedAt;out.tabs=copy(incoming.tabs);out.issues=copy(incoming.issues);
   out.privacy=copy(incoming.privacy);out.quality=copy(incoming.quality);
+  out.quality.months=Object.keys(out.months).length;
+  out.quality.partialMonths=Object.values(out.months).filter(month=>month.meta.sourceStatus==='partial').length;
+  out.quality.issueCount=out.issues.length;
+  if(out.quality.status==='complete'&&(out.quality.partialMonths||out.quality.issueCount))out.quality.status='review-required';
   return out;
 }
 module.exports={mergeSnapshots,validSnapshot,SCHEMA_VERSION};

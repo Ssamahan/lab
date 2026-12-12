@@ -2380,6 +2380,18 @@ const sourceMetricId=/^(?:[a-z][a-z0-9]{0,40}|auto:[a-z0-9-]{1,60})$/i;
 const sourceMetricField=/^(?:pos|neg|a0|a1|a2|total|open|req|recv|used|expired|returned)$/;
 const sourceBloodGroups=new Set(['A-','A+','AB-','AB+','B-','B+','O-','O+']);
 const sourceCount=n=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
+const sourceCell=x=>typeof x==='string'&&/^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(x);
+const sourceTabName=x=>typeof x==='string'&&x.length>0&&x.length<=128&&!/[\u0000-\u001f\u007f]/.test(x);
+function sourcePopulation(p,key){
+  if(!p||typeof p!=='object'||Array.isArray(p)||!['value','sourceCell','tab','status'].every(k=>Object.hasOwn(p,k))||
+      Object.keys(p).some(k=>!['value','sourceCell','tab','status','sourceMonth'].includes(k)))return false;
+  if(p.sourceCell!==null&&!sourceCell(p.sourceCell))return false;
+  if(p.tab!==null&&!sourceTabName(p.tab))return false;
+  if(p.status==='missing')return p.value===null&&p.sourceMonth===undefined;
+  if(!sourceCount(p.value)||!sourceTabName(p.tab)||!sourceCell(p.sourceCell))return false;
+  if(p.status==='stated')return p.sourceMonth===undefined;
+  return p.status==='carried'&&sourceMonthKey.test(p.sourceMonth)&&p.sourceMonth<key;
+}
 function sourceMetricMap(value,blood){
   if(!value||typeof value!=='object'||Array.isArray(value))return false;
   return Object.entries(value).every(([id,row])=>{
@@ -2391,19 +2403,36 @@ function sourceMetricMap(value,blood){
 function sourceReviewIsSafe(item){
   if(!item||typeof item!=='object'||Array.isArray(item))return false;
   if(item.kind==='source-conflict')return ['values','blood'].includes(item.group)&&(item.group==='blood'?sourceBloodGroups.has(item.id):sourceMetricId.test(item.id||''))&&sourceMetricField.test(item.field||'')&&sourceCount(item.originalValue)&&sourceCount(item.incomingValue)&&Object.keys(item).every(k=>['kind','group','id','field','originalValue','incomingValue'].includes(k));
+  if(item.kind==='population-conflict'){
+    const allowed=new Set(['kind','originalValue','incomingValue','originalSourceCell','incomingSourceCell','originalTab','incomingTab']);
+    const cell=value=>value===null||sourceCell(value),tab=value=>value===null||sourceTabName(value);
+    return Object.keys(item).every(k=>allowed.has(k))&&sourceCount(item.originalValue)&&sourceCount(item.incomingValue)&&
+      item.originalValue!==item.incomingValue&&cell(item.originalSourceCell)&&cell(item.incomingSourceCell)&&
+      tab(item.originalTab)&&tab(item.incomingTab);
+  }
   if(!['total-mismatch','source-warning'].includes(item.kind))return false;
   const allowed=new Set(['kind','lineId','pos','neg','sourceTotal','calculated','under5','over5','sourceRow']);
   return Object.keys(item).every(k=>allowed.has(k))&&Object.entries(item).every(([k,v])=>k==='kind'||(k==='lineId'&&(v===null||typeof v==='string'&&sourceMetricId.test(v)))||sourceCount(v));
 }
 function safeSourceMonth(key,m){
   if(!sourceMonthKey.test(key)||!m||typeof m!=='object'||Array.isArray(m)||m.month!==key)return false;
-  const allowed=new Set(['month','meta','values','blood','sourceReview','unmatched']);
+  const allowed=new Set(['month','meta','values','blood','sourceReview','unmatched','population']);
   if(!Object.keys(m).every(k=>allowed.has(k))||!sourceMetricMap(m.values,false)||!sourceMetricMap(m.blood,true))return false;
+  if(m.population!==undefined&&!sourcePopulation(m.population,key))return false;
   if(m.unmatched!==undefined&&(!Array.isArray(m.unmatched)||m.unmatched.length))return false;
   const meta=m.meta||{};
-  const metaKeys=new Set(['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs','catchment']);
+  const metaKeys=new Set(['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs','catchment','workbookTab','monthIdentitySource','yearCell','monthCell','tabMonth','populationAmbiguous','populationChangeCount']);
   if(typeof meta!=='object'||Array.isArray(meta)||Object.keys(meta).some(k=>!metaKeys.has(k)))return false;
   if(meta.catchment!==undefined&&!sourceCount(meta.catchment))return false;
+  if(m.population!==undefined&&((m.population.value===null&&meta.catchment!==undefined)||
+      (m.population.value!==null&&meta.catchment!==m.population.value)))return false;
+  if(meta.workbookTab!==undefined&&!sourceTabName(meta.workbookTab))return false;
+  if(meta.monthIdentitySource!==undefined&&!['identification','tab-name','manual'].includes(meta.monthIdentitySource))return false;
+  if(meta.yearCell!==undefined&&meta.yearCell!==null&&!sourceCell(meta.yearCell))return false;
+  if(meta.monthCell!==undefined&&meta.monthCell!==null&&!sourceCell(meta.monthCell))return false;
+  if(meta.tabMonth!==undefined&&meta.tabMonth!==null&&!sourceMonthKey.test(meta.tabMonth))return false;
+  if(meta.populationAmbiguous!==undefined&&meta.populationAmbiguous!==true)return false;
+  if(meta.populationChangeCount!==undefined&&!sourceCount(meta.populationChangeCount))return false;
   if(meta.source!==undefined&&meta.source!=='District monthly workbook')return false;
   if(meta.tab!==undefined&&meta.tab!=='month:'+key)return false;
   if(meta.sourceStatus!==undefined&&!['ok','partial'].includes(meta.sourceStatus))return false;
@@ -2411,7 +2440,8 @@ function safeSourceMonth(key,m){
   if(meta.source==='District monthly workbook'){
     if(meta.tab!=='month:'+key||!['ok','partial'].includes(meta.sourceStatus)||
         !['rowCount','sourceWarningCount','unmappedCount','unclearCount'].every(k=>sourceCount(meta[k])))return false;
-    const needsReview=meta.sourceWarningCount>0||meta.unmappedCount>0||meta.unclearCount>0||(meta.duplicateTabs||0)>0;
+    const populationConflict=Array.isArray(m.sourceReview)&&m.sourceReview.some(item=>item&&item.kind==='population-conflict');
+    const needsReview=meta.sourceWarningCount>0||meta.unmappedCount>0||meta.unclearCount>0||(meta.duplicateTabs||0)>0||meta.populationAmbiguous===true||(meta.populationChangeCount||0)>0||populationConflict||meta.monthIdentitySource==='manual'||(meta.tabMonth&&meta.tabMonth!==key);
     if(meta.sourceStatus!==(needsReview?'partial':'ok'))return false;
   }
   return m.sourceReview===undefined||Array.isArray(m.sourceReview)&&m.sourceReview.every(sourceReviewIsSafe);
@@ -2457,6 +2487,50 @@ S.reportLocalMonth=function(key){
   const local=((S.db().reporting||{}).months||{})[key];
   return local||reportBlank(key);
 };
+function sourceMapHasValues(map){
+  return Object.values(map||{}).some(row=>Object.values(row||{}).some(v=>v!=null&&v!==''&&Number.isFinite(+v)));
+}
+function reportSourceHasFigures(month){ return !!(month&&(sourceMapHasValues(month.values)||sourceMapHasValues(month.blood))); }
+function reportSourceSelection(key){
+  const protectedMonth=reportSource[key],cloudMonth=reportVaultSource[key];
+  if(protectedMonth&&!reportSourceHasFigures(protectedMonth)&&reportSourceHasFigures(cloudMonth))return cloudMonth;
+  return protectedMonth||cloudMonth||null;
+}
+S.reportMonthSource=function(key){
+  const source=reportSourceSelection(key);
+  if(source)return source===reportVaultSource[key]?'cloud':'protected';
+  return S.reportLocalMonths().indexOf(key)>=0?'local':'missing';
+};
+function legacyPopulationValue(value){
+  if(typeof value==='number')return sourceCount(value)?value:null;
+  if(typeof value!=='string')return null;
+  const raw=value.trim().replace(/\u00a0/g,' ');
+  const grouped=/^\d{1,3}(?:,\d{3})+$/.test(raw)||/^\d{1,3}(?: \d{3})+$/.test(raw);
+  const digits=/^\d+$/.test(raw)?raw:grouped?raw.replace(/[ ,]/g,''):'';
+  if(!digits)return null;
+  const number=Number(digits);return sourceCount(number)?number:null;
+}
+function reportPopulationRecord(key,candidate){
+  if(!candidate)return null;
+  if(candidate.population&&sourcePopulation(candidate.population,key))return JSON.parse(JSON.stringify(candidate.population));
+  const legacy=legacyPopulationValue(candidate.meta&&candidate.meta.catchment);
+  return legacy===null?null:{value:legacy,sourceCell:null,tab:null,status:'stated'};
+}
+function reportPopulationForMonth(key,source,local){
+  /* An explicit blank is authoritative. For older snapshots that predate the
+     population object, recover provenance/value from the alternate source copy
+     before falling back to the device's legacy month record. */
+  if(source&&source.population&&sourcePopulation(source.population,key))return JSON.parse(JSON.stringify(source.population));
+  if(source){
+    const value=legacyPopulationValue(source.meta&&source.meta.catchment);
+    if(value!==null)return {value,sourceCell:null,tab:null,status:'stated'};
+  }
+  const alternate=source===reportSource[key]?reportVaultSource[key]:reportSource[key];
+  const alternatePopulation=reportPopulationRecord(key,alternate);
+  if(alternatePopulation)return alternatePopulation;
+  const localPopulation=reportPopulationRecord(key,local);
+  return localPopulation||{value:null,sourceCell:null,tab:null,status:'missing'};
+}
 const reportReviewKey=x=>JSON.stringify([x.kind,x.lineId,x.sourceRow,x.field,x.pos,x.neg,x.sourceTotal,x.under5,x.over5,x.sourceValue,x.deviceValue]);
 S.reportMonths=function(){
   const r=S.db().reporting||{};
@@ -2464,14 +2538,21 @@ S.reportMonths=function(){
 };
 S.reportMonth=function(key){
   const local=((S.db().reporting||{}).months||{})[key];
-  const src=reportSource[key]||reportVaultSource[key];
+  const src=reportSourceSelection(key);
   if(!src){
     if(local&&Array.isArray(local.sourceReview)&&local.sourceReview.some(x=>x.kind==='malaria-negative-meaning'))
       return Object.assign({},local,{sourceReview:local.sourceReview.filter(x=>x.kind!=='malaria-negative-meaning')});
     return local||reportBlank(key);
   }
   const out=JSON.parse(JSON.stringify(src));
-  const own=local||reportBlank(key); out.meta=Object.assign({},out.meta||{},own.meta||{});
+  const own=local||reportBlank(key),localMeta=Object.assign({},own.meta||{});
+  ['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs','catchment',
+    'workbookTab','monthIdentitySource','yearCell','monthCell','tabMonth','populationAmbiguous','populationChangeCount'].forEach(field=>delete localMeta[field]);
+  out.meta=Object.assign({},out.meta||{},localMeta);
+  out.population=reportPopulationForMonth(key,src,own);
+  if(out.population.value===null)delete out.meta.catchment;
+  else out.meta.catchment=out.population.value;
+  out._sourceOrigin=src===reportVaultSource[key]?'cloud':'protected';
   out.notes=own.notes||out.notes||'';
   // Age splits and positivity are parallel HMIS dimensions; preserve the source
   // warning in the immutable snapshot but do not flag it as an error.
@@ -2523,6 +2604,13 @@ S.reportMonth=function(key){
     const v=Object.assign({},x); if(reviewed[reportReviewKey(x)]) v.reviewedAt=reviewed[reportReviewKey(x)]; return v;
   });
   return out;
+};
+S.reportPopulation=function(key){
+  const month=S.reportMonth(key);
+  if(month.population&&sourcePopulation(month.population,key))return JSON.parse(JSON.stringify(month.population));
+  const legacy=legacyPopulationValue(month.meta&&month.meta.catchment);
+  return legacy===null?{value:null,sourceCell:null,tab:null,status:'missing'}
+    :{value:legacy,sourceCell:null,tab:null,status:'stated'};
 };
 S.reportEnsure=function(key){
   const db=S.db();
@@ -2702,7 +2790,7 @@ S.reportSummary=function(key){
   });
   const bsum=k=>U.sum(REPORT_GROUPS,g=>blood[g][k]);
   const outbreak=counted.filter(r=>r.line.section==='outbreak');
-  return {key,meta:m.meta||{},notes:m.notes||'',sections,
+  return {key,meta:m.meta||{},population:S.reportPopulation(key),notes:m.notes||'',sections,
     lines:flat,
     totals:{tests:U.sum(routine,r=>r.total), positives:U.sum(routine,r=>r.pos), negatives:U.sum(routine,r=>r.neg),
       qualTests:U.sum(qual,r=>r.total), qualPositives:U.sum(qual,r=>r.pos),
@@ -2884,19 +2972,30 @@ S.reportImportConflicts=function(key,values,extra){
   });
   compare('examination',vals,existing.values,['pos','neg','a0','a1','a2','total']);
   compare('blood',ex.blood||{},existing.blood,REPORT_BLOOD_FIELDS.map(f=>f[0]));
+  if(ex.population&&sourcePopulation(ex.population,key)){
+    const prior=S.reportPopulation(key),incoming=ex.population;
+    if(prior.value!==incoming.value&&(prior.value!==null||incoming.value!==null))
+      conflicts.push({kind:'population',existing:prior.value,incoming:incoming.value});
+  }
   return conflicts;
 };
 S.reportImportMonth=function(key, values, extra){
   if(S.hasReportSourceMonth(key)) return false;
-  if(!/^\d{4}-\d{2}$/.test(String(key))) return false;
+  if(!sourceMonthKey.test(String(key))) return false;
   const vals=(values&&values.values)?values.values:(values||{});
   const ex=extra||{};
+  if(ex.population!==undefined&&!sourcePopulation(ex.population,key))return false;
   if(S.reportImportConflicts(key,vals,ex).length) return false;
   if(LS.auth && LS.auth.user && !LS.auth.can('edit')) return false;
   S.commit(db=>{
     db.reporting=db.reporting||{lines:[],months:{}};
     const m=db.reporting.months[key]||(db.reporting.months[key]=reportBlank(key));
-    m.meta=Object.assign({},ex.meta||{},m.meta||{});
+    m.meta=Object.assign({},m.meta||{},ex.meta||{});
+    if(ex.population){
+      m.population=JSON.parse(JSON.stringify(ex.population));
+      if(ex.population.value===null)delete m.meta.catchment;
+      else m.meta.catchment=ex.population.value;
+    }
     m.values=m.values||{};
     /* section VIII — the blood bank travels with the month, group by group */
     if(ex.blood&&Object.keys(ex.blood).length){

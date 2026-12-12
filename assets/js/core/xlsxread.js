@@ -151,7 +151,8 @@ window.LSXLSX=(function(){
       const path=target.indexOf('xl/')===0?target:('xl/'+target);
       const bytes=await get(path);
       if(!bytes) continue;
-      sheets.push({name:(el.getAttribute('name')||('Sheet '+(i+1))).trim(),
+      const name=el.getAttribute('name');
+      sheets.push({name:name==null||name===''?('Sheet '+(i+1)):name,
         hidden:el.getAttribute('state')==='hidden'||el.getAttribute('state')==='veryHidden',
         rows:rowsOf(xml(bytes),shared)});
     }

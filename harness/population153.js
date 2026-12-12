@@ -11,9 +11,9 @@ const click=e=>e.dispatchEvent(new e.ownerDocument.defaultView.MouseEvent('click
  const population=d.querySelector('#nmPopulation');
  ok(!!population,'January opening form asks for catchment population');
  if(population){ population.value='120000'; click(d.querySelector('[data-save]')); await wait();
-  ok(String(S.reportMonth('2027-01').meta.catchment)==='120000','January stores the entered population');
+  ok(S.reportMonth('2027-01').meta.catchment===120000&&S.reportPopulation('2027-01').status==='stated','January stores the entered population as a numeric stated value');
   click(d.querySelector('[data-new-month]')); await wait(); d.querySelector('#nmKey').value='2027-02'; d.querySelector('#nmKey').dispatchEvent(new w.Event('change',{bubbles:true})); click(d.querySelector('[data-save]')); await wait();
-  ok(String(S.reportMonth('2027-02').meta.catchment)==='120000','new month carries population from January of the same calendar year');
+  ok(S.reportMonth('2027-02').meta.catchment===undefined&&S.reportPopulation('2027-02').status==='missing','a new non-January month does not silently carry population; it remains explicitly missing');
   ok(String(S.reportMonth('2026-10').meta.catchment)==='90123','a new month does not alter a prior stored month');
  }
  done('population153');
