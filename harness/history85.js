@@ -62,7 +62,7 @@ function sheetXML(rows,strings){
 }
 const OCT24=[['LABORATORY'],['Full Blood Count (FBC/NFS)',1180],['Blood Smears Plasmodium',40,80],['Amylase',12],['Creatinine',0,860],['ASAT',64]];
 const SEP24=[['LABORATORY'],['Full Blood Count (FBC/NFS)',1024],['Blood Smears Plasmodium',30,70],['Amylase',18],['Creatinine',0,790],['ASAT',52]];
-const OCT26=[['LABORATORY'],['Full Blood Count (FBC/NFS)',1364],['Blood Smears Plasmodium',2,86],['Amylase',41],['Creatinine',0,929],['ASAT',70]];
+const OCT26=[['LABORATORY'],['Full Blood Count (FBC/NFS)',1364],['Blood Smears Plasmodium',2,86],['Amylase',41],['Creatinine',0,929],['ASAT',70],['O+',2,22,22,20,0,0,4]];
 function workbook(){
   const strings=[];
   const s1=sheetXML(OCT24,strings), s2=sheetXML(SEP24,strings), s3=sheetXML(OCT26,strings);
@@ -71,7 +71,7 @@ function workbook(){
   return zip({
     '[Content_Types].xml':'<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
     'xl/workbook.xml':'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'+
-      '<sheet name="Oct 2024" sheetId="1" r:id="rId1"/><sheet name="Sep 2024" sheetId="2" r:id="rId2"/><sheet name="Oct 26" sheetId="3" r:id="rId3"/></sheets></workbook>',
+      '<sheet name="Oct 2024" sheetId="1" r:id="rId1"/><sheet name="Sept 24 " sheetId="2" r:id="rId2"/><sheet name="Oct 26" sheetId="3" r:id="rId3"/></sheets></workbook>',
     'xl/_rels/workbook.xml.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
       '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Target="worksheets/sheet3.xml"/></Relationships>',
     'xl/sharedStrings.xml':ss,
@@ -104,7 +104,7 @@ const fileLike=buf=>({name:'HMIS workbook.xlsx',size:buf.length,
   /* ── 1 · the workbook, read from its own bytes ─────────────────────── */
   const sheets=await w.LSXLSX.readWorkbook(fileLike(buf));
   ok(sheets.length===3,'every sheet in the workbook is read, not just the first ('+sheets.length+')');
-  ok(sheets.map(s=>s.name).join('|')==='Oct 2024|Sep 2024|Oct 26','in the workbook\u2019s own order',sheets.map(s=>s.name).join('|'));
+  ok(sheets.map(s=>s.name).join('|')==='Oct 2024|Sept 24 |Oct 26'&&sheets[1].name==='Sept 24 ','in workbook order, preserving the tab name’s exact trailing space\u2019s own order',sheets.map(s=>s.name).join('|'));
   const o24=sheets[0].rows;
   ok(o24.length===6&&o24[0][0]==='LABORATORY','the rows arrive as they sit on the sheet');
   ok(o24[1][0]==='Full Blood Count (FBC/NFS)'&&o24[1][1]===1180,'a shared string and a number are both resolved',JSON.stringify(o24[1]));
@@ -218,8 +218,10 @@ const fileLike=buf=>({name:'HMIS workbook.xlsx',size:buf.length,
   ok(bm.unmatched.length===0,'no blood row is offered as unplaceable');
 
   /* ── 4 · months loaded become a history ────────────────────────────── */
-  S.reportImportMonth('2024-09',R.matchSheet(SEP24).values,{meta:{source:'District workbook · sheet “Sep 2024”'}});
+  S.reportImportMonth('2024-09',R.matchSheet(SEP24).values,{meta:{source:'District workbook · sheet “Sept 24 ”'}});
   S.reportImportMonth('2024-10',R.matchSheet(OCT24).values,{meta:{source:'District workbook · sheet “Oct 2024”'}});
+  const oct26Match=R.matchSheet(OCT26);
+  S.reportImportMonth('2026-10',oct26Match.values,{meta:{source:'District workbook · sheet “Oct 26”',workbookTab:'Oct 26',monthIdentitySource:'tab-name',tabMonth:'2026-10'},blood:oct26Match.blood});
   ok(S.reportMonths().length===3,'three months are on file now',S.reportMonths().join(', '));
   /* the blood bank travels with the month */
   S.reportImportMonth('2024-09',{},{blood:bm.blood});
@@ -292,7 +294,7 @@ const fileLike=buf=>({name:'HMIS workbook.xlsx',size:buf.length,
   /* ── 9 · on the page, as a reader would find it ───────────────────── */
   await go('#/reports'); await tick(400);
   const tabs=[].slice.call(page.querySelectorAll('.rep-tab'));
-  ok(tabs.length===2,'Monthly Reports now has two readings: the return and the history',tabs.map(t=>t.textContent.trim()).join(' | '));
+  ok(tabs.length>=2&&/The return/i.test(tabs[0].textContent)&&/Analysis & history/.test(tabs[1].textContent),'Monthly Reports exposes the return and history readings before its other report views',tabs.map(t=>t.textContent.trim()).join(' | '));
   ok(/Analysis & history/.test(tabs[1].textContent),'the second is labelled Analysis & history');
   click(tabs[1]); await tick(300);
   ok(page.querySelectorAll('.rep-cmp-card').length===3,'a month is set against last month, last year, and the history on file');
@@ -366,7 +368,7 @@ const fileLike=buf=>({name:'HMIS workbook.xlsx',size:buf.length,
   click(saveBtn); await tick(800);
   ok(!d.querySelector('#wbFile'),'the dialog closes on load');
   ok(S.reportMonths().length===3,'the months are on file after loading from the workbook',S.reportMonths().join(','));
-  ok(/Oct 2024/.test(S.reportMonth('2024-10').meta.source||''),'and each month remembers the sheet it came from',S.reportMonth('2024-10').meta.source);
+  ok(/Oct 2024/.test(S.reportMonth('2024-10').meta.source||'')&&S.reportMonth('2024-10').meta.workbookTab==='Oct 2024'&&S.reportMonth('2024-10').meta.monthIdentitySource==='tab-name','and each month remembers the sheet, identity source, and tab it came from',JSON.stringify(S.reportMonth('2024-10').meta));
   ok(page.querySelectorAll('.rep-cmp-card').length===3,'the page lands on the analysis it just filled in');
 
   /* ── 13 · winding the record back ──────────────────────────────────── */

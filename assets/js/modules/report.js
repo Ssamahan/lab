@@ -135,10 +135,11 @@ function reviewCard(key){
       +'<b>'+U.esc(x.label||(x.group==='blood'?'Blood group ':'')+(x.id||'Source item'))+'</b>'+(x.sourceRow?' · Excel row '+U.esc(x.sourceRow):'')+'<br>'
       +(x.kind==='device-conflict'?'Workbook '+U.esc(x.field)+': '+U.esc(x.sourceValue)+'; device value: '+U.esc(x.deviceValue)
         :x.kind==='source-conflict'?'Previous source '+U.esc(x.field)+': '+U.esc(x.originalValue)+'; New workbook: '+U.esc(x.incomingValue)
+        :x.kind==='population-conflict'?'Population changed between workbook reads: '+U.fmtNum(x.originalValue)+' ('+U.esc(populationTabLabel(x.originalTab||'')+(x.originalSourceCell?' · '+x.originalSourceCell:''))+') to '+U.fmtNum(x.incomingValue)+' ('+U.esc(populationTabLabel(x.incomingTab||'')+(x.incomingSourceCell?' · '+x.incomingSourceCell:''))+')'
         :x.kind==='total-mismatch'?'Workbook: positive '+U.esc(x.pos)+', negative-column '+U.esc(x.neg)+', total '+U.esc(x.sourceTotal)+'; sum '+U.esc(x.calculated)
         :'A source figure needs review.')
       +(x.formulas&&Object.keys(x.formulas).length?'<div class="xs">Workbook formulas: '+U.esc(Object.values(x.formulas).join(' · '))+'</div>':'')
-      +(canEdit()?'<button class="btn xs" data-review-item="'+index+'">Mark reviewed</button>':'')+'</div>').join('')+'</div>';
+      +(canEdit()&&!(S.hasReportSourceMonth&&S.hasReportSourceMonth(key))?'<button class="btn xs" data-review-item="'+index+'">Mark reviewed</button>':'')+'</div>').join('')+'</div>';
 }
 function tableCard(sm){
   return UI.card({title:'The return, filled in',sub:monthLabel(sm.key)+' · '+sm.totals.examinations+' examinations on the form · every total is computed, never typed twice',icon:'clipboard-list',
@@ -182,10 +183,29 @@ function bloodCard(sm){
     foot:'<span>Closing balance = opening + received − used − expired/damaged/lost − returned</span>'
       +'<span class="mono" data-blood-foot>'+U.fmtNum(bt.recv)+' received · '+U.fmtNum(bt.used)+' used · '+U.fmtNum(bt.expired)+' lost</span>'});
 }
+function populationForMonth(key){
+  return S.reportPopulation?S.reportPopulation(key):{value:null,sourceCell:null,tab:null,status:'missing'};
+}
+function populationTabLabel(value){
+  const raw=String(value==null?'':value),trimmed=raw.trim();
+  return (raw.length!==raw.trimStart().length?'[leading space] ':'')+trimmed+(raw.length!==raw.trimEnd().length?' [trailing space]':'');
+}
+function populationProvenance(population){
+  const tab=population.tab?populationTabLabel(population.tab):'';
+  const cell=population.sourceCell||'';
+  if(population.status==='carried')return 'Carried from '+(tab||'earlier report')+(population.sourceMonth?' · '+population.sourceMonth:'')+(cell?' · '+cell:'');
+  if(population.status==='stated')return (tab||cell?'Stated':'Recorded locally')+(tab?' · '+tab:'')+(cell?' · '+cell:'');
+  return 'Missing'+(tab?' · '+tab:'')+(cell?' · '+cell:'');
+}
+function populationField(key){
+  const population=populationForMonth(key),missing=population.value===null;
+  return '<div class="rep-id rep-id-pop"><label>Catchment population</label>'
+    +'<div class="rep-pop-value" data-population-status="'+U.esc(population.status||'missing')+'"><b>'+(missing?'No population on file.':U.fmtNum(population.value))+'</b>'
+    +'<small>'+U.esc(populationProvenance(population))+'</small></div></div>';
+}
 function identCard(sm){
   const m=sm.meta||{};
-  const rows=[['Service name','service','Laboratory'],['Catchment population','catchment',''],
-    ['District','district','Gakenke'],['Sector','sector','Ruli'],['Financial year','year','2026/2027'],
+  const rows=[['Service name','service','Laboratory'],['District','district','Gakenke'],['Sector','sector','Ruli'],['Financial year','year','2026/2027'],
     ['Month','monthName',''],['Name of in-charge','charge','Kelvin SAMAHANI'],
     ['Qualification','qualification','A0'],['Date sent','sentDate',''],['Entered in DHIS2','enteredInDhis','']];
   const field=(k,label,def)=>{
@@ -194,7 +214,7 @@ function identCard(sm){
       +'<input class="input mono" data-meta="'+k+'" value="'+U.esc(v===''?def:v)+'" placeholder="'+U.esc(def)+'"'+(canEdit()?'':' readonly')+'></div>';
   };
   return UI.card({title:'Identification',sub:'Section II · what the district needs to file the return',icon:'file-text',cls:'rep-ident',
-    body:'<div class="rep-id-grid">'+rows.map(r=>field(r[1],r[0],r[2])).join('')+'</div>'
+    body:'<div class="rep-id-grid">'+populationField(sm.key)+rows.map(r=>field(r[1],r[0],r[2])).join('')+'</div>'
       +(m.source?'<div class="xs faint" style="margin-top:8px">'+U.esc(m.source)+'</div>':''),
     foot:'<span>Sent to Gakenke District · HMIS section IX (laboratory) and VIII (blood supply)</span>'
       +'<span class="mono" data-ident-tests>'+U.fmtNum(sm.totals.tests)+' tests</span>'});
@@ -690,6 +710,14 @@ function dirTag(pct){
   const up=pct>0, flat=pct===0;
   return '<span class="rep-dir '+(flat?'flat':up?'up':'down')+'">'+UI.ic(flat?'arrow-right':up?'arrow-up':'arrow-down',11)+(flat?'no change':(up?'+':'')+pct+'%')+'</span>';
 }
+function monthSourceBadge(key){
+  const origin=S.reportMonthSource?S.reportMonthSource(key):'local';
+  const month=S.reportMonth(key),meta=month.meta||{};
+  const label=origin==='protected'?'Workbook':origin==='cloud'?'Cloud':
+    meta.source?/workbook/i.test(meta.source)?'Imported':'Local':
+    (month.values&&Object.keys(month.values).length||month.blood&&Object.keys(month.blood).length)?'Device':'Draft';
+  return '<span class="rep-source-badge" data-source="'+U.esc(origin)+'" title="Month source: '+U.esc(label)+'">'+U.esc(label)+'</span>';
+}
 /* ——— Winding the record back ————————————————————————————
    The months on file, oldest to newest, as a strip you can walk along. Every card and
    every chart below is read from the month at the marker, so moving the marker moves
@@ -710,6 +738,7 @@ function timelineBar(sm){
         return '<button class="rep-tl-chip'+(m.key===sm.key?' on':'')+(d.change==null?' first':'')+'" data-tl="'+U.esc(m.key)+'" '
           +'title="'+U.esc(monthLabel(m.key)+' · '+U.fmtNum(m.tests)+' tests'+(d.pct!=null?' · '+(d.change>0?'+':'')+d.pct+'% on the month before':''))+'">'
           +'<span class="rep-tl-m">'+U.esc(m.label)+'</span>'
+          +monthSourceBadge(m.key)
           +'<span class="rep-tl-v mono">'+U.fmtNum(m.tests)+'</span>'
           +(badge?'<span class="rep-tl-d '+(d.change>0?'up':d.change<0?'down':'flat')+'">'+badge+'</span>':'')
         +'</button>';
@@ -767,21 +796,101 @@ function monthTable(){
     const prev=all[i+1];
     const pct=prev&&prev.tests?Math.round((m.tests-prev.tests)/prev.tests*1000)/10:null;
     const rate=m.qualTests?Math.round(m.positives/m.qualTests*1000)/10:0;
-    rows.push('<tr data-month="'+m.key+'"><td class="rep-m">'+monthLabel(m.key)+'</td>'
+    const population=populationForMonth(m.key),pop=population.value;
+    const perThousand=count=>pop!=null&&pop>0?Math.round(count/pop*10000)/10:null;
+    const fmtRate=value=>value==null?'—':Number(value).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
+    rows.push('<tr data-month="'+m.key+'"><td class="rep-m">'+monthLabel(m.key)+' '+monthSourceBadge(m.key)+'</td>'
       +'<td class="num mono">'+U.fmtNum(m.tests)+'</td>'
       +'<td class="num">'+dirTag(pct)+'</td>'
       +'<td class="num mono">'+U.fmtNum(m.positives)+'</td>'
       +'<td class="num mono">'+rate+'%</td>'
+      +'<td class="num mono" title="'+U.esc(populationProvenance(population))+'">'+(pop==null?'No population on file':U.fmtNum(pop)+(population.status==='carried'?' · carried':''))+'</td>'
+      +'<td class="num mono">'+fmtRate(perThousand(m.tests))+'</td>'
+      +'<td class="num mono">'+fmtRate(perThousand(m.positives))+'</td>'
       +'<td class="num mono">'+(m.samples?U.fmtNum(m.samples):'—')+'</td>'
       +'<td class="num mono">'+(m.bloodKnown?U.fmtNum(m.bloodUsed):'—')+'</td>'
       +'<td class="num mono">'+(m.bloodKnown?U.fmtNum(m.bloodEnd):'—')+'</td>'
       +'<td class="num">'+(canEdit()&&!(S.hasReportSourceMonth&&S.hasReportSourceMonth(m.key))?'<button class="rep-del" data-delete-month="'+U.esc(m.key)+'" title="Delete '+U.esc(monthLabel(m.key))+' from the record" aria-label="Delete '+U.esc(monthLabel(m.key))+'">'+UI.ic('trash-2',12)+'</button>':'')+'</td></tr>');
   });
-  return '<div class="dt-scroll"><table class="dt rep-hist"><thead><tr><th>Month</th><th>Tests</th><th>Change</th><th>Positives</th><th>Positivity</th><th>Stool samples</th><th>Packs used</th><th>Packs left</th><th></th></tr></thead>'
+  return '<div class="dt-scroll"><table class="dt rep-hist"><thead><tr><th>Month / source</th><th>Tests</th><th>Change</th><th>Positives</th><th>Positivity</th><th>Population used</th><th>Tests / 1,000</th><th>Positives / 1,000</th><th>Stool samples</th><th>Packs used</th><th>Packs left</th><th></th></tr></thead>'
     +'<tbody>'+rows.join('')+'</tbody></table></div>';
 }
+function populationMonthWarnings(){
+  const keys=S.reportMonths().slice().sort(),available=new Set(keys),warnings=[];
+  keys.forEach(key=>{
+    const previousKey=monthAdd(key,-1);
+    if(!available.has(previousKey))return;
+    const current=populationForMonth(key),previous=populationForMonth(previousKey);
+    if(current.value===null||previous.value===null||current.value===previous.value)return;
+    const sameYear=key.slice(0,4)===previousKey.slice(0,4),outsideJanuary=key.slice(5,7)!=='01';
+    if(sameYear||outsideJanuary)warnings.push({key,previousKey,current,previous,sameYear,outsideJanuary});
+  });
+  return warnings;
+}
+function populationDataHealthCard(){
+  const keys=S.reportMonths().slice().sort();
+  const missing=keys.filter(key=>populationForMonth(key).status==='missing'&&S.reportMonthSource(key)!=='missing');
+  const changed=populationMonthWarnings();
+  const sourceConflicts=keys.flatMap(key=>{
+    const month=S.reportMonth(key);
+    return (month.sourceReview||[]).filter(item=>item.kind==='population-conflict').map(item=>({key,item}));
+  });
+  const mismatches=keys.map(key=>({key,meta:S.reportMonth(key).meta||{}})).filter(x=>
+    (x.meta.tabMonth&&x.meta.tabMonth!==x.key)||x.meta.monthIdentitySource==='manual');
+  const ambiguous=keys.filter(key=>(S.reportMonth(key).meta||{}).populationAmbiguous===true);
+  const carried=keys.filter(key=>populationForMonth(key).status==='carried');
+  const entries=[];
+  missing.forEach(key=>{
+    const population=populationForMonth(key),month=S.reportMonth(key),tab=population.tab||(month.meta||{}).workbookTab||(S.reportMonthSource(key)==='local'?'device record':'workbook tab');
+    entries.push('<li><b>'+U.esc(monthLabel(key))+'</b> · tab <code>'+U.esc(populationTabLabel(tab))+'</code>'+(population.sourceCell?' · <code>'+U.esc(population.sourceCell)+'</code>':'')+' — No population on file. Follow up in Excel.</li>');
+  });
+  mismatches.forEach(item=>{
+    const description=item.meta.monthIdentitySource==='manual'
+      ?'the month was manually selected during import'+(item.meta.tabMonth?'; tab name resolves to '+monthLabel(item.meta.tabMonth):'')
+      :'tab name says '+monthLabel(item.meta.tabMonth)+'; identification fields '+(item.meta.yearCell||'Year')+'/'+(item.meta.monthCell||'Month')+' resolve to '+monthLabel(item.key)+'. The identification fields were used';
+    entries.push('<li><b>'+U.esc(item.key)+'</b> · tab <code>'+U.esc(populationTabLabel(item.meta.workbookTab||''))+'</code> — '+U.esc(description)+'.</li>');
+  });
+  ambiguous.forEach(key=>entries.push('<li><b>'+U.esc(monthLabel(key))+'</b> · more than one population cell conflicts; compare the workbook tab before using a rate.</li>'));
+  carried.forEach(key=>{
+    const population=populationForMonth(key);
+    entries.push('<li><b>'+U.esc(monthLabel(key))+'</b> · using '+U.fmtNum(population.value)+' carried from '+U.esc(population.sourceMonth||'an earlier month')+' · tab <code>'+U.esc(populationTabLabel(population.tab||''))+'</code>'+(population.sourceCell?' · <code>'+U.esc(population.sourceCell)+'</code>':'')+'.</li>');
+  });
+  changed.forEach(item=>entries.push('<li><b>'+U.esc(monthLabel(item.key))+'</b> · population changed from '+U.fmtNum(item.previous.value)+' to '+U.fmtNum(item.current.value)+' since '+U.esc(monthLabel(item.previousKey))+(item.sameYear?' within the same year':'')+(item.outsideJanuary?' and outside January':'')+'; verify the tab and cell.</li>'));
+  sourceConflicts.forEach(({key,item})=>{
+    const previous=[item.originalTab?populationTabLabel(item.originalTab):'',item.originalSourceCell||''].filter(Boolean).join(' · ')||'previous workbook read';
+    const incoming=[item.incomingTab?populationTabLabel(item.incomingTab):'',item.incomingSourceCell||''].filter(Boolean).join(' · ')||'current workbook read';
+    entries.push('<li><b>'+U.esc(monthLabel(key))+'</b> · population changed between workbook reads from '+U.fmtNum(item.originalValue)+' ('+U.esc(previous)+') to '+U.fmtNum(item.incomingValue)+' ('+U.esc(incoming)+'); review before using this denominator.</li>');
+  });
+  return UI.card({title:'Data Health · population',sub:'Workbook checks and Excel follow-up',icon:'shield-alert',
+    body:entries.length?'<ul class="rep-data-health">'+entries.join('')+'</ul>':'<div class="rep-cmp-none">No missing population values, carried figures, or flagged month-to-month changes are on the loaded source.</div>',
+    foot:'<span>Blank cells stay missing; carried values name their earlier source month. Population changes are normally expected in January.</span>'});
+}
 function yearTable(){
-  const r=S.reportRollup();
+  const r=S.reportRollup(),keys=S.reportMonths().slice().sort(),byYear=Object.create(null);
+  keys.forEach(key=>{
+    const year=key.slice(0,4),population=populationForMonth(key);
+    (byYear[year]=byYear[year]||[]).push({key,population});
+  });
+  const annual=Object.keys(byYear).sort().map(year=>{
+    const items=byYear[year],stated=items.find(item=>item.population.status==='stated'&&item.population.value!==null);
+    const carried=items.find(item=>item.population.status==='carried'&&item.population.value!==null);
+    return {year,population:stated&&stated.population||carried&&carried.population||null,
+      month:stated&&stated.key||carried&&carried.key||null,independent:!!stated};
+  });
+  const annualByYear=Object.create(null);annual.forEach(row=>{annualByYear[row.year]=row;});
+  const annualRows=annual.map(row=>{
+    const previous=annualByYear[String(+row.year-1)]||null;
+    const usable=row.independent&&row.population&&previous&&previous.independent&&previous.population&&previous.population.value>0;
+    const change=usable?row.population.value-previous.population.value:null;
+    const pct=usable?change/previous.population.value*100:null;
+    const changeText=change===null?'—':(change>0?'+':change<0?'−':'')+U.fmtNum(Math.abs(change));
+    const pctText=pct===null?'—':(pct>0?'+':pct<0?'−':'')+Math.abs(pct).toFixed(2)+'%';
+    const provenance=row.population?populationProvenance(row.population):'No population on file';
+    const population=row.population?U.fmtNum(row.population.value)+(row.independent?'':' · carried'):'No population on file';
+    return '<tr data-population-year="'+row.year+'"><th scope="row">'+row.year+'</th><td class="num mono">'+population+'</td>'
+      +'<td class="num mono">'+changeText+'</td><td class="num mono">'+pctText+'</td>'
+      +'<td title="'+U.esc(provenance)+'">'+U.esc(provenance)+'</td></tr>';
+  }).join('');
   const row=(x,unit,prev)=>{
     const pct=prev&&prev.avg?Math.round((x.avg-prev.avg)/prev.avg*1000)/10:null;
     return '<tr><td class="rep-m">'+U.esc(x.key)+'</td><td class="num mono">'+x.months+'</td>'
@@ -789,9 +898,13 @@ function yearTable(){
       +'<td class="num">'+dirTag(pct)+'</td><td class="num mono">'+x.positivity+'%</td>'
       +'<td class="num mono">'+U.fmtNum(x.bloodRecv)+'</td><td class="num mono">'+U.fmtNum(x.bloodUsed)+'</td></tr>';
   };
-  const body=(list)=>list.map((x,i)=>row(x,'',list[i+1])).join('');
+  const body=list=>list.map((x,i)=>row(x,'',list[i+1])).join('');
   return '<div class="dt-scroll"><table class="dt rep-hist"><thead><tr><th>Year</th><th>Months</th><th>Tests</th><th>Average a month</th><th>Change</th><th>Positivity</th><th>Packs received</th><th>Packs used</th></tr></thead><tbody>'
     +body(r.years)+'</tbody></table></div>'
+    +'<h4 style="margin:14px 0 5px">Catchment population by calendar year</h4>'
+    +'<div class="dt-scroll"><table class="dt rep-hist" aria-label="Annual catchment population"><thead><tr><th>Year</th><th>Population</th><th>Change vs previous year</th><th>Change %</th><th>Source tab / cell</th></tr></thead><tbody>'
+    +annualRows+'</tbody></table></div>'
+    +'<p class="xs faint" style="margin:6px 0">The first stated figure in each year is shown. Carried and missing values are not treated as independent annual observations; provenance names the original tab and cell.</p>'
     +'<div class="xs faint" style="margin-top:8px">Financial year (July–June) as the district reports it:</div>'
     +'<div class="dt-scroll"><table class="dt rep-hist" style="margin-top:4px"><thead><tr><th>Financial year</th><th>Months</th><th>Tests</th><th>Average a month</th><th>Change</th><th>Positivity</th><th>Packs received</th><th>Packs used</th></tr></thead><tbody>'
     +body(r.fy.slice().reverse())+'</tbody></table></div>';
@@ -902,11 +1015,12 @@ function analysisTab(sm){
     +'<div class="rep-cmp-wrap">'+compareStrip(sm)+'</div>'
     +'<div class="grid-12" style="gap:14px;margin-top:14px">'
       +'<div class="c7">'+UI.card({title:'Month by month',sub:'Every return on file, newest first · change against the month before',icon:'calendar-days',
-        body:monthTable(),foot:'<span>A row opens that month\u2019s return</span><span class="mono">'+all.length+' months</span>'})+'</div>'
+        body:monthTable(),foot:'<span>Per-1,000 rates use that month\u2019s displayed population; no rate is shown when it is missing or zero. A row opens the return.</span><span class="mono">'+all.length+' months</span>'})+'</div>'
       +'<div class="c5">'+UI.card({title:'Year by year',sub:'Tests carried out, rolled up as the district reads them',icon:'layers',
         body:yearTable(),foot:'<span>Average a month is the fair comparison between a full year and a part year</span>'
           +'<span class="mono">'+all.length+' months</span>'})+'</div>'
     +'</div>'
+    +'<div class="grid-12" style="gap:14px;margin-top:14px"><div class="c12">'+populationDataHealthCard()+'</div></div>'
     +(all.length>1?('<div class="grid-12" style="gap:14px;margin-top:14px"><div class="c12">'
       +UI.card({title:'Movement, month by month',sub:'Each month against the month before it — the count it moved by, and the percentage',
         icon:'activity',body:'<div id="repDelta"></div>',
@@ -1164,11 +1278,28 @@ function mapModal(key){
    guessed at — nothing is invented to fill a month. */
 const MONTH_ABBR={jan:1,january:1,feb:2,february:2,mar:3,march:3,apr:4,april:4,may:5,jun:6,june:6,jul:7,july:7,
   aug:8,august:8,sep:9,sept:9,september:9,oct:10,october:10,nov:11,november:11,dec:12,december:12};
+const excelColumn=index=>{let n=index+1,s='';while(n){n--;s=String.fromCharCode(65+n%26)+s;n=Math.floor(n/26);}return s;};
+function sourceCell(rows,rowIndex,columnIndex){
+  const row=rows&&rows[rowIndex], line=Number(row&&row._sourceRow)||rowIndex+1;
+  return excelColumn(columnIndex)+line;
+}
+function identificationFields(rows){
+  const found={year:null,month:null};
+  (Array.isArray(rows)?rows:[]).slice(0,40).forEach((row,r)=>{
+    if(!Array.isArray(row))return;
+    row.forEach((cell,c)=>{
+      const label=normLabel(cell);
+      const field=label==='5year'||label==='year'?'year':label==='6month'||label==='month'?'month':'';
+      if(!field||found[field])return;
+      found[field]={value:row[c+1]==null?'':row[c+1],cell:sourceCell(rows,r,c+1),labelCell:sourceCell(rows,r,c)};
+    });
+  });
+  return found;
+}
 /* A sheet is named the way the district names it — “Oct 26”, “September 2024”,
-   “Sep-25”, “2024-10”, “11/2026”, “2026/11”, “NOVEMBER_2026”. The month it stands
-   for is read off that name in any case, spacing or separator; when the name says
-   nothing, no month is assumed and the sheet's own “6. Month”/“5. Year” cells are
-   read instead (monthFromRows). */
+   “Sep-25”, “2024-10”, “11/2026”, “2026/11”. The workbook's A) Report Identification
+   fields take precedence; a tab name is only a fallback, and a disagreement is kept
+   for review rather than silently changing the report's own month. */
 function monthFromName(name){
   const raw=String(name||'').trim();
   const iso=/^(\d{4})[-_ ](\d{1,2})$/.exec(raw);
@@ -1195,27 +1326,25 @@ function monthFromName(name){
   if(!yr) return '';
   return yr+'-'+String(mon).padStart(2,'0');
 }
-/* The sheet states its own month — “6. Month | October”, “5. Year | 2026/2027” — which
-   is more reliable than the tab’s name and is used when the name says nothing. */
-function monthFromRows(rows){
-  let mon='', fy='';
-  (rows||[]).slice(0,40).forEach(row=>{
-    (row||[]).forEach((cell,c)=>{
-      const k=normLabel(cell);
-      if(!k) return;
-      for(let j=c+1;j<Math.min(c+4,row.length);j++){
-        const v=String(row[j]==null?'':row[j]).trim();
-        if(!v) continue;
-        if(k.indexOf('month')>=0&&/^[a-z]+$/i.test(v)&&MONTH_ABBR[v.toLowerCase()]) mon=MONTH_ABBR[v.toLowerCase()];
-        if(k.indexOf('year')>=0&&/^(19|20)\d{2}/.test(v)) fy=v;
-        break;
-      }
-    });
-  });
-  if(!mon||!fy) return '';
-  const y0=+String(fy).slice(0,4);
-  const y=(fy.indexOf('/')>0)?(mon>=7?y0:y0+1):y0;
-  return y+'-'+String(mon).padStart(2,'0');
+function monthFromIdentification(rows){
+  const fields=identificationFields(rows), monthField=fields.month, yearField=fields.year;
+  if(!monthField||!yearField)return '';
+  const rawMonth=String(monthField.value==null?'':monthField.value).trim().toLowerCase();
+  const mon=/^\d{1,2}$/.test(rawMonth)?+rawMonth:MONTH_ABBR[rawMonth];
+  const yearText=String(yearField.value==null?'':yearField.value).trim();
+  const years=/^((?:19|20)\d{2})(?:\s*\/\s*((?:19|20)\d{2}))?$/.exec(yearText);
+  if(!mon||mon<1||mon>12||!years)return '';
+  const first=+years[1], second=years[2]?+years[2]:first;
+  const year=years[2]?(mon>=7?first:second):first;
+  return year+'-'+String(mon).padStart(2,'0');
+}
+function monthFromRows(rows){ return monthFromIdentification(rows); }
+function monthIdentity(name,rows){
+  const fields=identificationFields(rows), reportMonth=monthFromIdentification(rows), tabMonth=monthFromName(name);
+  return {month:reportMonth||tabMonth,reportMonth,tabMonth,
+    source:reportMonth?'identification':tabMonth?'tab-name':'missing',
+    yearCell:fields.year&&fields.year.cell||null,monthCell:fields.month&&fields.month.cell||null,
+    disagreement:!!(reportMonth&&tabMonth&&reportMonth!==tabMonth)};
 }
 const normLabel=x=>String(x==null?'':x).toLowerCase().replace(/[^a-z0-9]+/g,'');
 /* What every monthly tab must carry before a single figure is read — the district
@@ -1363,21 +1492,49 @@ function populationInteger(value){
   const n=Number(digits);
   return Number.isSafeInteger(n)&&n>=0&&n<=1000000000?n:null;
 }
-function catchmentPopulation(rows){
-  const found=[];
-  (rows||[]).forEach(row=>{
-    if(!Array.isArray(row)) return;
+function populationFromRows(rows){
+  const cells=[];
+  (rows||[]).forEach((row,r)=>{
+    if(!Array.isArray(row))return;
     row.forEach((cell,c)=>{
       const label=String(cell==null?'':cell).toLowerCase().replace(/[^a-z0-9]/g,'');
-      if(!/^(?:2)?catchment(?:area)?population$/.test(label)) return;
-      /* The workbook places the value in the cell immediately to the right. Do not
-         skip blank cells: a later number could belong to a different field. */
-      const value=populationInteger(row[c+1]);
-      if(value!=null) found.push(value);
+      if(!/^(?:2)?catchment(?:area)?population$/.test(label))return;
+      /* The workbook places the value in the cell immediately to the right. Keep
+         that exact address, including when the B14 value is blank. */
+      cells.push({value:populationInteger(row[c+1]),sourceCell:sourceCell(rows,r,c+1)});
     });
   });
-  const unique=Array.from(new Set(found));
-  return unique.length===1?unique[0]:null;
+  if(!cells.length)return {value:null,sourceCell:null,ambiguous:false};
+  const validCells=cells.filter(cell=>cell.value!==null);
+  const values=Array.from(new Set(validCells.map(cell=>cell.value)));
+  const ambiguous=values.length>1;
+  const source=validCells[0]||cells[0];
+  return {value:ambiguous?null:(values[0]===undefined?null:values[0]),sourceCell:source.sourceCell,ambiguous};
+}
+function catchmentPopulation(rows){ return populationFromRows(rows).value; }
+function resolvePopulationRecords(items){
+  let earlier=null;
+  (items||[]).filter(item=>item&&item.key).slice().sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0).forEach(item=>{
+    const parsed=item.match&&item.match.population||{value:item.match&&item.match.catchment,sourceCell:null};
+    if(parsed.value!==null&&parsed.value!==undefined){
+      item.population={value:parsed.value,sourceCell:parsed.sourceCell||null,tab:item.name,status:'stated'};
+      earlier={value:parsed.value,sourceCell:parsed.sourceCell||null,tab:item.name,month:item.key};
+    }else if(earlier&&!parsed.ambiguous){
+      item.population={value:earlier.value,sourceCell:earlier.sourceCell,tab:earlier.tab,status:'carried',sourceMonth:earlier.month};
+    }else item.population={value:null,sourceCell:parsed.sourceCell||null,tab:item.name||null,status:'missing'};
+  });
+  return items;
+}
+function populationWarningsForItems(items){
+  const byKey=new Map((items||[]).filter(x=>x&&x.key&&x.population).map(x=>[x.key,x]));
+  const warnings=[];
+  Array.from(byKey.keys()).sort().forEach(key=>{
+    const previousKey=monthAdd(key,-1),current=byKey.get(key),previous=byKey.get(previousKey);
+    if(!previous||current.population.value==null||previous.population.value==null||current.population.value===previous.population.value)return;
+    const sameYear=key.slice(0,4)===previousKey.slice(0,4),outsideJanuary=key.slice(5,7)!=='01';
+    if(sameYear||outsideJanuary)warnings.push({key,previousKey,current,previous,sameYear,outsideJanuary});
+  });
+  return warnings;
 }
 /* The figures for a row are the run of numbers that follows its label. The sheet is
    laid out in blocks side by side, so the numbers for the next block sit further along
@@ -1551,8 +1708,9 @@ function matchSheet(rows){
     }
   });
   const matched=Object.keys(values).length;
+  const population=populationFromRows(rows);
   return {values,blood,bloodDetail,detail:Object.keys(detail).map(k=>detail[k]),matched,unmatched,unclear,sourceWarnings,
-    catchment:catchmentPopulation(rows),
+    population,catchment:population.value,
     skipped:Math.max(0,(rows||[]).length-rowsWithFigures-unmatched.length)};
 }
 function textToRows(text){
@@ -1596,7 +1754,7 @@ function workbookModal(){
     body:'<div class="rep-drop" id="wbDrop">'
         +'<div class="rep-drop-ic">'+UI.ic('upload',20)+'</div>'
         +'<div><b>Choose the workbook</b> — the .xlsx the district sends, with a sheet for each month.</div>'
-        +'<div class="xs faint" style="margin-top:3px">A sheet is a month when its name says so: “Oct 26”, “September 2024”, “Sep-25”. Every sheet found is listed below and you choose what each one becomes.</div>'
+        +'<div class="xs faint" style="margin-top:3px">The report’s “5. Year” and “6. Month” fields take priority over the tab name. A tab name is the fallback; if neither resolves it, choose a month manually. Disagreements are kept for review.</div>'
         +'<input type="file" id="wbFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none">'
         +'<div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
           +'<button class="btn primary sm" data-pick>'+UI.ic('folder-open',14)+'Choose a file</button>'
@@ -1611,15 +1769,31 @@ function workbookModal(){
       el.querySelector('[data-paste]').onclick=()=>{ close(); importModal(); };
       const draw=()=>{
         if(!found.length){ listEl.innerHTML=''; saveEl.disabled=true; return; }
-        listEl.innerHTML='<div class="dt-scroll"><table class="dt rep-hist" style="min-width:520px"><thead><tr><th>Sheet</th><th>Month it becomes</th><th>Matched</th><th>Ignored</th></tr></thead><tbody>'
-          +found.map((f,i)=>'<tr><td class="rep-m">'+U.esc(f.name)+'</td>'
-            +'<td><input class="input mono" type="month" data-wbmonth="'+i+'" value="'+U.esc(f.guess||'')+'" style="padding:3px 6px;font-size:11px"></td>'
-            +'<td class="num mono">'+f.match.matched+'</td>'
-            +'<td class="num mono">'+(f.match.skipped||0)+'</td></tr>').join('')
+        listEl.innerHTML='<div class="dt-scroll"><table class="dt rep-hist" style="min-width:680px"><thead><tr><th>Sheet</th><th>Month it becomes</th><th>Identity &amp; population provenance</th><th>Matched</th><th>Ignored</th></tr></thead><tbody>'
+          +found.map((f,i)=>{
+            const identity=f.identity||{},population=f.population||{value:null,status:'missing',sourceCell:null,tab:f.name};
+            const identityText=f.manualMonthOverride
+              ?'Manually selected '+monthLabel(f.key)+'; workbook tab and identification fields remain recorded below.'
+              :identity.disagreement
+                ?'Disagreement: tab name '+monthLabel(identity.tabMonth)+'; identification fields '+(identity.yearCell||'Year')+'/'+(identity.monthCell||'Month')+' resolve to '+monthLabel(identity.reportMonth)+' — using the identification fields.'
+                :identity.source==='identification'?'Month from report fields '+(identity.yearCell||'Year')+' and '+(identity.monthCell||'Month')
+                :identity.source==='tab-name'?'Tab name fallback':'Month needs manual selection';
+            const populationAmbiguous=!!(f.match.population&&f.match.population.ambiguous);
+            const populationText=populationAmbiguous?'Conflicting cells · not used':population.value===null?'No population on file':U.fmtNum(population.value)+(population.status==='carried'?' · carried from '+population.sourceMonth:' · stated');
+            return '<tr><td class="rep-m">'+U.esc(populationTabLabel(f.name))+'</td>'
+              +'<td><input class="input mono" type="month" data-wbmonth="'+i+'" value="'+U.esc(f.key||f.guess||'')+'" style="padding:3px 6px;font-size:11px"></td>'
+              +'<td class="rep-wb-provenance'+(identity.disagreement||f.manualMonthOverride||identity.source==='missing'?' warning':'')+'"><span>'+U.esc(identityText)+'</span><small>Population: '+U.esc(populationText)+' · '+U.esc(populationProvenance(population))+'</small></td>'
+              +'<td class="num mono">'+f.match.matched+'</td>'
+              +'<td class="num mono">'+(f.match.skipped||0)+'</td></tr>';
+          }).join('')
           +'</tbody></table></div>'
-          +'<div class="xs faint" style="margin-top:6px">Existing figures are not overwritten. Months with conflicting figures or source-total discrepancies must be reviewed before import.</div>';
+          +'<div class="xs faint" style="margin-top:6px">Existing figures are not overwritten. Internal report-identification fields take priority over tab names. Missing population cells remain missing unless an earlier workbook month provides a figure.</div>';
         listEl.querySelectorAll('[data-wbmonth]').forEach(inp=>{
-          inp.onchange=()=>{ found[+inp.dataset.wbmonth].key=inp.value; refresh(); };
+          inp.onchange=()=>{
+            const item=found[+inp.dataset.wbmonth];item.key=inp.value;
+            item.manualMonthOverride=!!(item.guess&&item.key!==item.guess)||(!item.guess&&!!item.key);
+            resolvePopulationRecords(found);draw();
+          };
         });
         refresh();
       };
@@ -1636,11 +1810,12 @@ function workbookModal(){
         listEl.innerHTML='<p class="xs faint">Reading '+U.esc(f.name)+' …</p>';
         try{
           const sheets=await LSXLSX.readWorkbook(f);
-          found=sheets.map(s=>{
-            const byName=monthFromName(s.name), bySheet=monthFromRows(s.rows);
-            const guess=byName||bySheet;
-            return {name:s.name,guess,key:guess,said:byName?'name':'sheet',match:matchSheet(s.rows)};
+          found=sheets.flatMap(s=>{
+            const identity=monthIdentity(s.name,s.rows),guess=identity.month;
+            if(String(s.name||'').trim().toLowerCase()==='data'&&!identity.reportMonth)return [];
+            return [{name:s.name,guess,key:guess,identity,match:matchSheet(s.rows)}];
           });
+          resolvePopulationRecords(found);
           draw();
           const blank=found.filter(f=>!f.guess).length;
           if(blank) UI.toast(blank+' sheet'+(blank===1?' has':'s have')+' no month in the name — set '+(blank===1?'it':'them')+' above',{type:'warn'});
@@ -1657,19 +1832,31 @@ function workbookModal(){
         if(new Set(keys).size!==keys.length) return UI.toast('Two sheets have the same month. Choose distinct months before loading.',{type:'warn',duration:9000});
         const warnings=ready.filter(f=>f.match.sourceWarnings&&f.match.sourceWarnings.length);
         if(warnings.length) return UI.toast('Nothing imported: source totals need review for '+warnings.map(f=>monthLabel(f.key)).join(', ')+'.',{type:'warn',duration:12000});
-        const conflicts=ready.filter(f=>S.reportImportConflicts(f.key,f.match.values,{blood:f.match.blood}).length);
-        if(conflicts.length) return UI.toast('Nothing imported: existing figures differ for '+conflicts.map(f=>monthLabel(f.key)).join(', ')+'. Review those months first.',{type:'warn',duration:12000});
+        const conflicts=ready.filter(f=>S.reportImportConflicts(f.key,f.match.values,{blood:f.match.blood,population:f.population}).length);
+        if(conflicts.length) return UI.toast('Nothing imported: existing figures or population differ for '+conflicts.map(f=>monthLabel(f.key)).join(', ')+'. Review those months first.',{type:'warn',duration:12000});
+        const populationWarnings=populationWarningsForItems(ready);
+        const identityDisagreements=ready.filter(f=>f.identity&&f.identity.disagreement);
+        const manualMonthSelections=ready.filter(f=>f.manualMonthOverride||f.identity&&f.identity.source==='missing');
         let loaded=0, ex=0;
         let left=0;
         ready.slice().sort((a,b)=>a.key<b.key?-1:1).forEach(f=>{
-          if(S.reportImportMonth(f.key,f.match.values,{meta:{source:'District workbook · sheet “'+f.name+'”',monthName:monthLabel(f.key).split(' ')[0],catchment:f.match.catchment==null?undefined:f.match.catchment},blood:f.match.blood,sourceReview:f.match.sourceWarnings})) { loaded++; ex+=f.match.matched; }
+          const identity=f.identity||{},identitySource=f.manualMonthOverride||identity.source==='missing'?'manual':identity.source==='identification'?'identification':'tab-name';
+          if(S.reportImportMonth(f.key,f.match.values,{meta:{source:'District workbook · sheet “'+f.name+'”',monthName:monthLabel(f.key).split(' ')[0],
+            catchment:f.population&&f.population.value!==null?f.population.value:undefined,workbookTab:f.name,
+            monthIdentitySource:identitySource,yearCell:identity.yearCell||null,monthCell:identity.monthCell||null,tabMonth:identity.tabMonth||null,
+            ...(f.match.population&&f.match.population.ambiguous?{populationAmbiguous:true}:{})},
+            population:f.population,blood:f.match.blood,sourceReview:f.match.sourceWarnings})) { loaded++; ex+=f.match.matched; }
           S.reportStashUnmatched(f.key,f.match.unmatched||[]);
           left+=(f.match.unmatched||[]).length;
         });
         const last=ready[ready.length-1].key;
         monthKey=last; close();
         UI.toast(loaded+' month'+(loaded===1?'':'s')+' loaded · '+ex+' examinations'
-          +(left?' · '+left+' rows still to place':''),{type:left?'warn':'ok'});
+          +(left?' · '+left+' rows still to place':'')
+          +(populationWarnings.length?' · '+populationWarnings.length+' population change warning'+(populationWarnings.length===1?'':'s')+' in Data Health':'')
+          +(identityDisagreements.length?' · '+identityDisagreements.length+' tab/identification disagreement'+(identityDisagreements.length===1?'':'s')+' reviewed':'')
+          +(manualMonthSelections.length?' · '+manualMonthSelections.length+' manually selected month'+(manualMonthSelections.length===1?'':'s'):'')
+          ,{type:left||populationWarnings.length||identityDisagreements.length||manualMonthSelections.length?'warn':'ok',duration:10000});
         tab='analysis'; renderInner(rootEl);
         UI.toast('Loaded in this device’s register; online storage is not yet verified. Keep the original workbook.',{type:'warn',duration:12000});
       };
@@ -1698,9 +1885,12 @@ function importModal(){
         const r=run();
         if(!r.matched) return UI.toast('Nothing matched — paste the sheet again',{type:'warn'});
         if(r.sourceWarnings&&r.sourceWarnings.length) return UI.toast('Nothing imported: the source totals need review.',{type:'warn',duration:9000});
-        const src=(el.querySelector('#impSrc').value||'').trim();
-        if(!S.reportImportMonth(key,r.values,{meta:{source:src||('Loaded from the district workbook'),monthName:monthLabel(key).split(' ')[0],year:U.fyLabel?U.fyLabel():'',catchment:r.catchment==null?undefined:r.catchment},blood:r.blood,sourceReview:r.sourceWarnings}))
-          return UI.toast('Nothing imported: existing figures differ or this device cannot edit.',{type:'warn',duration:9000});
+        const src=(el.querySelector('#impSrc').value||'').trim(),populationCell=r.population||{value:null,sourceCell:null};
+        if(populationCell.ambiguous)return UI.toast('Nothing imported: the sheet has conflicting population cells. Review it in Excel first.',{type:'warn',duration:9000});
+        const population={value:populationCell.value,sourceCell:populationCell.sourceCell||null,tab:src||'Pasted sheet',status:populationCell.value===null?'missing':'stated'};
+        if(!S.reportImportMonth(key,r.values,{meta:{source:src||('Loaded from the district workbook'),monthName:monthLabel(key).split(' ')[0],year:U.fyLabel?U.fyLabel():'',
+          catchment:population.value===null?undefined:population.value,workbookTab:src||'Pasted sheet'},population,blood:r.blood,sourceReview:r.sourceWarnings}))
+          return UI.toast('Nothing imported: existing figures or population differ, or this device cannot edit.',{type:'warn',duration:9000});
         S.reportStashUnmatched(key,r.unmatched||[]);
         monthKey=key; close(); UI.toast(r.matched+' examinations loaded on this device; online storage not yet verified.',{type:'warn'}); renderInner(rootEl);
       };
@@ -1761,8 +1951,8 @@ function newMonthModal(){
   if(!canEdit()) return UI.toast('Sign in to open a month',{type:'warn'});
   const next=(function(){ const last=months()[0]; const d=U.parseISO(last+'-01'); d.setMonth(d.getMonth()+1); return d.toISOString().slice(0,7); })();
   UI.modal({title:'Open a month',sub:'The form keeps its lines; only the figures start empty.',width:'min(460px,100%)',
-    body:'<div class="form-grid"><div class="field span2"><label>Month</label><input class="input mono" type="month" id="nmKey" value="'+next+'"></div><div class="field span2" id="nmPopulationField"><label>Catchment population for this calendar year (optional)</label><input class="input mono" type="number" min="0" step="1" id="nmPopulation"></div></div>'
-      +'<div class="hint" style="margin-top:8px">Test and blood figures start empty. January’s population is copied to new reports in the same calendar year when available.</div>',
+    body:'<div class="form-grid"><div class="field span2"><label>Month</label><input class="input mono" type="month" id="nmKey" value="'+next+'"></div><div class="field span2" id="nmPopulationField"><label>Catchment population for this calendar year (optional)</label><input class="input mono" type="number" min="0" max="1000000000" step="1" id="nmPopulation"></div></div>'
+      +'<div class="hint" style="margin-top:8px">Test and blood figures start empty. Population is not copied from another month; the workbook source records its own figure, or a blank that needs follow-up.</div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>Open the month</button>',
     onMount:(el,close)=>{
       const month=el.querySelector('#nmKey'), pop=el.querySelector('#nmPopulation'), field=el.querySelector('#nmPopulationField');
@@ -1771,10 +1961,9 @@ function newMonthModal(){
       el.querySelector('[data-save]').onclick=()=>{
         const k=month.value;
         if(!k) return UI.toast('Choose a month',{type:'warn'});
-        if(k.endsWith('-01')&&pop.value!==''&&(!Number.isInteger(Number(pop.value))||Number(pop.value)<0)) return UI.toast('Enter a valid population',{type:'warn'});
-        const jan=S.reportMonth(k.slice(0,4)+'-01');
-        const population=k.endsWith('-01')?pop.value:(jan.meta||{}).catchment;
-        S.commit(db=>{ db.reporting=db.reporting||{lines:[],months:{}}; if(!db.reporting.months[k]) db.reporting.months[k]={month:k,meta:population==null||population===''?{}:{catchment:population},values:{},blood:{},notes:''}; },
+        if(k.endsWith('-01')&&pop.value!==''&&(!Number.isSafeInteger(Number(pop.value))||Number(pop.value)<0||Number(pop.value)>1000000000)) return UI.toast('Enter a valid population',{type:'warn'});
+        const population=k.endsWith('-01')&&pop.value!==''?Number(pop.value):null;
+        S.commit(db=>{ db.reporting=db.reporting||{lines:[],months:{}}; if(!db.reporting.months[k]) db.reporting.months[k]={month:k,meta:population===null?{}:{catchment:population},values:{},blood:{},notes:''}; },
           {action:'report.month',entity:'reporting',entityId:k,detail:'Monthly return opened for '+k});
         monthKey=k; close(); UI.toast('Return opened for '+monthLabel(k),{type:'ok'}); renderInner(rootEl);
       };
@@ -1850,7 +2039,7 @@ function windowStrip(sm){
     const entry=WINDOW_TEXT[state], pair=typeof entry==='function'?entry(k):entry;
     const label=typeof pair[0]==='function'?pair[0](k):pair[0];
     chips.push('<button type="button" class="rep-win-chip'+(k===sm.key?' on':'')+'" data-month="'+k+'" data-state="'+state+'" title="'+U.esc(label)+'">'
-      +'<span class="mono xs">'+U.esc(monthLabel(k))+'</span><span class="pill '+pair[1]+'">'+U.esc(label)+'</span></button>');
+      +'<span class="mono xs">'+U.esc(monthLabel(k))+'</span>'+(has?monthSourceBadge(k):'')+'<span class="pill '+pair[1]+'">'+U.esc(label)+'</span></button>');
   }
   return '<div class="rep-win" data-report-window><div class="rep-win-head xs faint">Reporting window'+(connected?'':' — district workbook copy not loaded on this device')+'</div>'
     +'<div class="rep-win-row">'+chips.join('')+'</div></div>';
@@ -1907,6 +2096,6 @@ window.addEventListener('ls:private-session',()=>{if(historyActive())startHistor
 M.month=()=>pickMonth();
 /* Test seams — the reader and the matcher are the one place a workbook can be
    misread, so they are reachable from the harness without going through the DOM. */
-M.__read={monthFromName,monthFromRows,matchSheet,parsePasted,figureText,districtSchema,catchmentPopulation};
+M.__read={monthFromName,monthFromRows,monthFromIdentification,monthIdentity,identificationFields,matchSheet,parsePasted,figureText,districtSchema,catchmentPopulation,populationFromRows,resolvePopulationRecords,populationWarningsForItems};
 M.__window={reportDeadline,reportWindowState,monthAdd,WINDOW_TEXT};
 })();
