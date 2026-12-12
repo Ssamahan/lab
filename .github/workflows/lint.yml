@@ -70,6 +70,7 @@ jobs:
           node lab-auth-bff-sql.js
           node lab-auth-bff.js
           node lab-worker-bff.js
+          node github-pages-redirect.js
           node lab-auth-bff-client.js
           node lab-auth-adapter.js
           node lab-auth-bff-sync.js
