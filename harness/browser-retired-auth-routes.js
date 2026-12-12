@@ -17,22 +17,23 @@ const routes=[
 (async()=>{
  const browser=await chromium.launch({executablePath:await binary.executablePath(),args:binary.args,headless:true});
  try{
+  const page=await browser.newPage();
+  const external=[];const failures=[];
+  page.on('request',request=>{
+   const url=new URL(request.url());
+   if(url.hostname!=='lab.smhnklvn.workers.dev')external.push(request.url());
+  });
+  page.on('pageerror',error=>failures.push(error.message));
+  await page.route('https://lab.smhnklvn.workers.dev/**',async route=>{
+   const url=new URL(route.request().url());
+   const relative=decodeURIComponent(url.pathname).split('/').filter(Boolean).join('/')||'index.html';
+   const resolved=path.resolve(root,relative);
+   if(!resolved.startsWith(root+path.sep)||!fs.existsSync(resolved))return route.fulfill({status:404,body:'not found'});
+   const type=relative.endsWith('.html')?'text/html; charset=utf-8':relative.endsWith('.js')?'text/javascript; charset=utf-8':'application/octet-stream';
+   return route.fulfill({status:200,contentType:type,body:fs.readFileSync(resolved)});
+  });
   for(const [file,heading] of routes){
-   const page=await browser.newPage();
-   const external=[];const failures=[];
-   page.on('request',request=>{
-    const url=new URL(request.url());
-    if(url.hostname!=='lab.smhnklvn.workers.dev')external.push(request.url());
-   });
-   page.on('pageerror',error=>failures.push(error.message));
-   await page.route('https://lab.smhnklvn.workers.dev/**',async route=>{
-    const url=new URL(route.request().url());
-    const relative=decodeURIComponent(url.pathname).replace(/^\/+/, '')||'index.html';
-    const resolved=path.resolve(root,relative);
-    if(!resolved.startsWith(root+path.sep)||!fs.existsSync(resolved))return route.fulfill({status:404,body:'not found'});
-    const type=relative.endsWith('.html')?'text/html; charset=utf-8':relative.endsWith('.js')?'text/javascript; charset=utf-8':'application/octet-stream';
-    return route.fulfill({status:200,contentType:type,body:fs.readFileSync(resolved)});
-   });
+   external.length=0;failures.length=0;
    const url='https://lab.smhnklvn.workers.dev/'+file+'#access_token=legacy-test&refresh_token=legacy-test&type=invite';
    await page.goto(url,{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>location.hash==='',{timeout:5000});
@@ -49,7 +50,6 @@ const routes=[
    if(!state.policy.includes("default-src 'none'")||!state.policy.includes("script-src 'self'")||!state.policy.includes("form-action 'none'"))throw Error(file+': restrictive CSP missing');
    if(external.length)throw Error(file+': unexpected external requests '+external.join(', '));
    if(failures.length)throw Error(file+': browser error '+failures.join(' | '));
-   await page.close();
   }
   console.log('Chromium: six retired sign-in, recovery, administrator and invitation routes scrub tokens, collect no credentials and make no external requests.');
  }finally{await browser.close();}
