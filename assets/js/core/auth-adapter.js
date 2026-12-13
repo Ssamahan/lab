@@ -81,6 +81,7 @@ function clearInMemoryUser(){
   auth.user=null;
   auth.session=null;
   try{if(auth.closeNames)auth.closeNames();}catch(_){}
+  try{if(LS.store&&LS.store.clearReportVaultSource)LS.store.clearReportVaultSource();}catch(_){}
   clearLocalMarker();
 }
 function expireServerSession(){
@@ -158,7 +159,10 @@ const adapter={
   },
   getRestoreNotice(){return restoreNotice?Object.assign({},restoreNotice):null;},
   hasServerSession(){return provider==='supabase-bff'&&serverSession;},
-  clearServerSession(){serverSession=false;},
+  clearServerSession(){
+    serverSession=false;
+    try{if(LS.store&&LS.store.clearReportVaultSource)LS.store.clearReportVaultSource();}catch(_){}
+  },
   expireServerSession,
   async signOut(){
     serverSession=false;

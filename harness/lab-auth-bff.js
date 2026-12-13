@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const {createHandler}=require('../supabase/functions/lab-auth/handler.mjs');
 (async()=>{
- let now=Date.now(),revision=7,data={samples:[],staff:[]},writeMode='ok',refreshMode='ok',refreshCount=0,currentRole='Admin',memberActive=true,sessionPatchFails=false,sessionReadMode='ok',loginLookupFails=false,roleLookupFails=false,profileLookupFails=false;
+ let now=Date.now(),revision=7,data={samples:[],staff:[]},reportRows=[{ym:'2026-11',data:{month:'2026-11',values:{x64:{total:1364}}},updated_at:'2026-12-10T19:05:40Z',updated_by:'test'}],reportReads=0,writeMode='ok',refreshMode='ok',refreshCount=0,currentRole='Admin',memberActive=true,sessionPatchFails=false,sessionReadMode='ok',loginLookupFails=false,roleLookupFails=false,profileLookupFails=false;
  let sessionRow=null,authAccess='access-test-1',authRefresh='refresh-test-1';
  const member={user_id:'11111111-1111-4111-8111-111111111111',username:'kelvin',display_name:'Kelvin SAMAHANI',member_role:'Admin'};
  const resp=(value,status=200)=>new Response(status===204?null:value===null?'':JSON.stringify(value),{status,headers:{'content-type':'application/json'}});
@@ -52,6 +52,14 @@ const {createHandler}=require('../supabase/functions/lab-auth/handler.mjs');
    if(sessionRow&&target.searchParams.get('session_hash')==='eq.'+sessionRow.session_hash)sessionRow=Object.assign({},sessionRow,body);
    return resp(null,204);
   }
+  if(target.pathname==='/rest/v1/lab_report_months'){
+   if(method!=='GET')return resp({code:'method_not_allowed'},405);
+   if(options.headers.get('authorization')!=='Bearer '+authAccess)return resp({code:'not_authorized'},401);
+   reportReads++;
+   if(target.searchParams.get('select')!=='ym,data,updated_at,updated_by'||target.searchParams.get('order')!=='ym.asc'||target.searchParams.get('limit')!=='100')
+    return resp({code:'invalid_query'},400);
+   return resp(reportRows);
+  }
   if(target.pathname.endsWith('/rest/v1/rpc/lab_admin_read_register_version'))
    return resp({revision,updated_at:new Date(now).toISOString(),updated_by:'uuid',client_id:'device-test'});
   if(target.pathname.endsWith('/rest/v1/rpc/lab_admin_read_register'))return resp({data,revision,updated_at:new Date(now).toISOString()});
@@ -79,6 +87,9 @@ const {createHandler}=require('../supabase/functions/lab-auth/handler.mjs');
   const registerRoute=await handler(makeRequest('/rest/v1/lab_registers'));
   assert.equal(registerRoute.status,401,`${label}: register route is recognized before session authorization`);
   assert.deepEqual(await registerRoute.json(),{ok:false,error:'signed_out'});
+  const reportRoute=await handler(makeRequest('/rest/v1/lab_report_months?select=ym%2Cdata%2Cupdated_at%2Cupdated_by&order=ym.asc&limit=100'));
+  assert.equal(reportRoute.status,401,`${label}: report history is recognized but requires a server session`);
+  assert.deepEqual(await reportRoute.json(),{ok:false,error:'signed_out'});
   const logoutRoute=await handler(makeRequest('/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}));
   assert.equal(logoutRoute.status,200,`${label}: logout route is recognized without an existing cookie`);
   assert.deepEqual(await logoutRoute.json(),{ok:true});
@@ -159,6 +170,22 @@ const {createHandler}=require('../supabase/functions/lab-auth/handler.mjs');
  cookie=cookiePair(relogin.headers);
  const version=await handler(request('/rest/v1/lab_registers?id=eq.ruli-dh&select=revision,updated_at,client_id,updated_by',{headers:{cookie}}));
  assert.equal(version.status,200);assert.equal((await version.json())[0].revision,7);
+ const reportQuery='/rest/v1/lab_report_months?select=ym%2Cdata%2Cupdated_at%2Cupdated_by&order=ym.asc&limit=100';
+ const reportRead=await handler(request(reportQuery,{headers:{cookie}}));
+ assert.equal(reportRead.status,200,'an Admin can read the fixed monthly-report projection through the BFF');
+ assert.deepEqual(await reportRead.json(),reportRows);
+ assert.equal(reportReads,1);
+ const invalidReportQuery=await handler(request('/rest/v1/lab_report_months?select=*',{headers:{cookie}}));
+ assert.equal(invalidReportQuery.status,400,'the BFF refuses a wider or arbitrary report-table projection');
+ assert.equal(reportReads,1,'invalid projections never reach PostgREST');
+ const reportWrite=await handler(request('/rest/v1/lab_report_months',{method:'POST',headers:{cookie,'content-type':'application/json'},body:'[]'}));
+ assert.equal(reportWrite.status,405,'the BFF report-table route is read-only');
+ assert.equal(reportReads,1,'write attempts never reach PostgREST');
+ currentRole='Manager';
+ const deniedReportRead=await handler(request(reportQuery,{headers:{cookie}}));
+ assert.equal(deniedReportRead.status,403,'non-Admin members cannot read the official workbook table through the BFF');
+ assert.equal(reportReads,1,'role-denied reads never reach PostgREST');
+ currentRole='Admin';
  const next={samples:[{id:'local-1'}],staff:[]};
  const write=await handler(request('/rest/v1/lab_registers?on_conflict=id',{method:'POST',headers:{cookie,'content-type':'application/json','if-match':'7'},body:JSON.stringify([{id:'ruli-dh',data:next,client_id:'device-test',updated_by:'local'}])}));
  assert.equal(write.status,200);assert.equal((await write.json())[0].revision,8);assert.deepEqual(data,next);

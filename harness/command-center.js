@@ -13,6 +13,8 @@ const assert=require('node:assert/strict'),{boot}=require('./env');
   assert.match(root.querySelector('.cc-eyebrow').textContent,/Admin/,'role shown in header');
   assert.match(root.querySelector('[data-cc-clock]').textContent,/^\d\d:\d\d$/,'Kigali clock');
   assert(root.querySelector('[data-cc-search]'),'search button');
+  assert.equal(root.querySelectorAll('[data-cc-sync]').length,1,'Command Center renders one sync indicator');
+  const globalSync=d.getElementById('syncChip');assert(!globalSync||globalSync.hidden,'the shared shell sync chip is hidden on the Command Center');
   assert.equal(state('attention'),'ready');assert.equal(state('kpis'),'ready');assert.equal(state('today'),'ready');assert.equal(state('network'),'ready');
   assert.equal(root.querySelectorAll('.cc-kpi').length,6,'six KPI cards');
   const today=block('today').textContent;assert(/On duty by post/.test(today)&&/Night duty/.test(today)&&/Scheduled today/.test(today),'today panel sections');
@@ -90,5 +92,26 @@ const assert=require('node:assert/strict'),{boot}=require('./env');
   assert.equal(root.querySelectorAll('.cc-quick-btn').length,4,'technologist quick actions');
   assert(!d.querySelector('.nav-item[data-tab="revenue"]'),'technologist rail hides training revenue');
   A.user=admin;w.LS.shell.build();
-  console.log('command-center: header, attention strip, honest KPI/empty/error/offline states, trends with two periods, sync badge and role-aware navigation pass');
+  /* Catchment figures stay source-first. A missing BFF denominator must not be
+     borrowed from another month or dressed up as a current population. */
+  const reportFns={months:S.reportMonths,month:S.reportMonth,population:S.reportPopulation,source:S.reportMonthSource};
+  const privateConnected=w.LS.privateNames&&w.LS.privateNames.connected;
+  if(w.LS.privateNames)w.LS.privateNames.connected=()=>false;
+  S.reportMonths=()=>['2027-01','2026-01'];
+  S.reportMonth=key=>({month:key,meta:{}});
+  S.reportPopulation=key=>key==='2026-01'
+    ?{value:115897,sourceCell:'B14',tab:'Jan 26',status:'stated'}
+    :{value:null,sourceCell:null,tab:null,status:'missing'};
+  S.reportMonthSource=key=>key==='2027-01'?'cloud':'local';
+  await render();
+  const population=root.querySelector('[data-population-card] .cc-pop-current');
+  const populationRows=root.querySelectorAll('.cc-pop-table tbody tr');
+  assert(populationRows.length===2&&/Jan 26/.test(populationRows[0].cells[3].textContent)&&/B14/.test(populationRows[0].cells[3].textContent),
+    'population history retains the tab and source cell beside its real figure');
+  assert.match(population.textContent,/Not recorded/,'missing official population is not replaced with a prior denominator');
+  assert.match(population.querySelector('[data-population-source]').textContent,/not included in official aggregate/,
+    'missing aggregate provenance is reported as absent rather than invented');
+  S.reportMonths=reportFns.months;S.reportMonth=reportFns.month;S.reportPopulation=reportFns.population;S.reportMonthSource=reportFns.source;
+  if(w.LS.privateNames)w.LS.privateNames.connected=privateConnected;
+  console.log('command-center: header, attention strip, honest KPI/empty/error/offline states, trends with two periods, one sync indicator, population provenance and role-aware navigation pass');
  }finally{await new Promise(r=>setTimeout(r,100));dom.window.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

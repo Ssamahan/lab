@@ -43,18 +43,26 @@ assert.equal(deploy.assets.run_worker_first,true,'Cloudflare must run the route 
  assert.equal(push.status,200);
  assert.equal(calls[1].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/rest/v1/lab_registers?on_conflict=id');
  assert.equal(calls[1].options.headers.get('if-match'),'7');
+ const reportQuery='select=ym%2Cdata%2Cupdated_at%2Cupdated_by&order=ym.asc&limit=100';
+ const report=await handler(new Request(origin+'/api/lab-auth/rest/v1/lab_report_months?'+reportQuery,{
+  method:'GET',headers:{origin,apikey:'public-key',cookie:'__Host-lab_session=opaque'}
+ }),{});
+ assert.equal(report.status,200);
+ assert.equal(calls[2].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/rest/v1/lab_report_months?'+reportQuery,
+  'the Worker forwards the fixed report-read route to the authenticated Edge Function');
+ assert.equal(calls[2].options.method,'GET');
  const session=await handler(new Request(origin+'/api/lab-auth/session?source=live-check',{
   method:'GET',headers:{origin,cookie:'__Host-lab_session=opaque'}
  }),{});
  assert.equal(session.status,200);
- assert.equal(calls[2].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/session?source=live-check');
- assert.equal(calls[2].options.method,'GET');
+ assert.equal(calls[3].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/session?source=live-check');
+ assert.equal(calls[3].options.method,'GET');
  const logout=await handler(new Request(origin+'/api/lab-auth/logout',{
   method:'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-lab_session=opaque'},body:'{}'
  }),{});
  assert.equal(logout.status,200);
- assert.equal(calls[3].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/logout');
- assert.equal(calls[3].options.method,'POST');
+ assert.equal(calls[4].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/logout');
+ assert.equal(calls[4].options.method,'POST');
  const preflight=await handler(new Request(origin+'/api/lab-auth/rest/v1/lab_registers?on_conflict=id',{
   method:'OPTIONS',headers:{origin:'https://ssamahan.github.io','access-control-request-headers':'apikey,content-type,if-match'}
  }),{});

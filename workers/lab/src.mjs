@@ -85,7 +85,7 @@ export function createWorkerHandler(config) {
       return new Response('Method not allowed', { status: 405, headers: corsHeaders(origin) });
     }
     const route = url.pathname.slice(API_PREFIX.length) || '/';
-    if (!['/login', '/session', '/logout', '/rest/v1/lab_registers'].includes(route)) {
+    if (!['/login', '/session', '/logout', '/rest/v1/lab_registers', '/rest/v1/lab_report_months'].includes(route)) {
       return new Response(JSON.stringify({ ok: false, error: 'not_found' }), {
         status: 404,
         headers: new Headers({ ...Object.fromEntries(corsHeaders(origin)), 'content-type': 'application/json; charset=utf-8' })

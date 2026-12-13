@@ -19,7 +19,7 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   if(figures){
     rows.push(row({10:'1. Blood Smears Plasmodium',15:2,16:86,17:51,18:37}));
     rows.push(row({10:'3. Stool Samples Total',16:268}));
-    rows.push(row({35:'Na+',40:0,41:251,42:251}));
+    rows.push(row({35:'Na+',39:0,40:251,41:251}));
     rows.push(row({35:'A+',46:2,47:16,48:16,49:14,50:0,51:2,52:2}));
   }
   return {name,rows};
@@ -84,6 +84,47 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(!annualPopulationChange.issues.some(issue=>issue.kind==='population-change'),'an annual January population update is not treated as a within-year anomaly');
   /* ——— the whole workbook: every tab discovered, sorted across the year rollover ——— */
   const reader=w.LS.modules.reports.__read;
+  const novSourceRows=[
+    row({10:'I. Laboratory',22:'4. Urine',35:'6. Blood',46:'VIII. Blood Supply'},8),
+    row({35:'8 Other Lab Tests',40:'Positive',41:'Negative'},19),
+    row({10:'1.1 Blood Smears Plasmodium Falciparum',15:1,16:' ',17:0,18:1},14),
+    row({10:'1.2 Blood Smears Plasmodium Malariae',15:0,16:' ',17:0,18:0},15),
+    row({10:'1.3 Blood Smears Plasmodium Vivax',15:0,16:' ',17:0,18:0},16),
+    row({10:'1.4 Blood Smears Plasmodium Knowlesi',15:0,16:' ',17:0,18:0},17),
+    row({35:'6.8 Amylase',40:0,41:31,42:31},20),
+    row({12:'3.1 Ascaris',15:2,16:0,17:1},22),
+    row({12:'3.2 Trichuris',15:0,16:0,17:0},23),
+    row({12:'3.3 Ankylostoma',15:0,16:0,17:0},24),
+    row({12:'3.4 Schistosoma in stool',15:0,16:0,17:0},25),
+    row({12:'3.5 Taenia Solium & Saginata',15:0},27),
+    row({12:'3.6 Entamoeba Histolytica',15:50},28),
+    row({12:'3.7 Giardia Lamblia/Intestinalis',15:6},29),
+    row({12:'3.8 Enterobius Vermicularis',15:0},30),
+    row({12:'3.9 Strongyloides Stericolaris',15:0},31),
+    row({12:'3.10 Trichomonas intestinalis',15:4},32),
+    row({12:'3.11 Other parasites in stool',15:45},33),
+    row({35:'6.4 Full Blood Count',40:0,41:1,42:1364},50),
+    row({35:'serum amylase',40:0,41:31,42:31},73)
+  ];
+  const novParsed=reader.matchSheet(novSourceRows);
+  ok(novParsed.unclear===15&&novParsed.unclearRows.length===15,
+    'the parser retains the workbook review count: four malaria, four age-split totals needing derivation, and seven partial stool rows');
+  const completeAgeReview=novParsed.unclearRows.find(item=>item.sourceCell==='M22');
+  const partialAgeReview=novParsed.unclearRows.find(item=>item.sourceCell==='M27');
+  const partialStoolLine=w.LS.store.reportLines().find(line=>line.no==='3.5');
+  ok(completeAgeReview&&completeAgeReview.figures[0].derivedFrom.join(' + ')==='P22 + Q22 + R22'&&completeAgeReview.figures[0].value===3&&
+    partialAgeReview&&partialAgeReview.figures[1].cell==='P27'&&partialAgeReview.figures[1].value===0&&
+    partialAgeReview.figures[2].cell==='Q27'&&partialAgeReview.figures[2].value===null&&
+    partialStoolLine&&novParsed.values[partialStoolLine.id].a0===0&&!Object.prototype.hasOwnProperty.call(novParsed.values[partialStoolLine.id],'pos'),
+    'row review distinguishes a derived total from missing age cells and keeps the recorded zero in its age column');
+  ok(novParsed.unclearRows.some(item=>item.sourceCell==='K14'&&item.figures.some(cell=>cell.cell==='Q14'&&cell.value===null)),
+    'the malaria review item identifies the missing Q14 source cell without turning it into zero');
+  ok(novParsed.unmatched.length===1&&novParsed.unmatched[0].label==='serum amylase'&&novParsed.unmatched[0].sourceCell==='AJ73'&&
+    JSON.stringify(novParsed.unmatched[0].nums)===JSON.stringify([0,31])&&novParsed.unmatched[0].figures[0].cell==='AO73'&&
+    novParsed.unmatched[0].figures[2].cell==='AQ73'&&novParsed.unmatched[0].figures[2].value===31,
+    'the unmapped serum-amylase row retains its AJ73 label, AO73/AP73 figures and AQ73 workbook total');
+  ok(novParsed.values.x64.total===1364&&novParsed.unmatched.length===1,
+    'mapped examination totals stay in the imported values map beside the separate unmapped list');
   const snap=buildSnapshot([tab('Nov 26',{population:115897}),tab('Dec 26',{population:115897}),tab('Jan 27',{population:117000}),tab('Feb 27',{population:117000})],reader,{fetchedAt:'2026-12-09T10:00:00.000Z'});
   ok(JSON.stringify(Object.keys(snap.months))===JSON.stringify(['2026-11','2026-12','2027-01','2027-02']),'four tabs become four months in chronological order across the year rollover');
   ok(JSON.stringify(snap.tabs)===JSON.stringify(['month:2026-11','month:2026-12','month:2027-01','month:2027-02'])&&snap.issues.length===0&&snap.fetchedAt==='2026-12-09T10:00:00.000Z','the read records safe month references, no issues, and when it happened');
@@ -123,7 +164,21 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(W.reportWindowState('2026-11',over,{sourceChecked:false})==='unchecked','past the deadline without the workbook copy on this device it asks to check instead of claiming “not reported”');
   ok(W.reportWindowState('2026-11',over,{hasData:true})==='recorded','a month with data is recorded whenever it arrived');
   ok(W.reportWindowState('2026-11',over,{hasData:true,sourceChecked:false})==='recorded','recorded even without a private session');
-  ok(W.WINDOW_TEXT.awaiting('2026-12')[0]==='Awaiting report · due 5 Jan 2027','the awaiting label names the due date',W.WINDOW_TEXT.awaiting('2026-12')[0]+' M3='+JSON.stringify(w.LSU.M3));
+  const awaitingText=W.WINDOW_TEXT.awaiting('2026-12');
+  ok(awaitingText[0]==='Awaiting report'&&awaitingText[2]==='Due 5 Jan 2027','the awaiting chip keeps a short state label and traces its due date',JSON.stringify(awaitingText));
+  ok(W.reportWindowState('2026-11',late,{hasData:true,needsReview:true})==='needs_review'&&
+    W.reportWindowState('2026-11',late,{draft:true})==='draft','recorded, review-required, and empty draft months have distinct states');
+  {
+    const S=w.LS.store,original={months:S.reportMonths,month:S.reportMonth,source:S.reportMonthSource};
+    S.reportMonths=()=>['2099-01'];S.reportMonth=()=>({month:'2099-01',meta:{},values:{},blood:{}});S.reportMonthSource=()=> 'local';
+    const draftInfo=W.reportMonthWindowInfo('2099-01',Date.parse('2098-12-01T00:00:00Z'),false);
+    S.reportMonths=()=>[];S.reportMonthSource=()=> 'missing';
+    const absentInfo=W.reportMonthWindowInfo('2099-01',Date.parse('2098-12-01T00:00:00Z'),false);
+    S.reportMonths=original.months;S.reportMonth=original.month;S.reportMonthSource=original.source;
+    ok(draftInfo.state==='draft'&&absentInfo.state==='awaiting','an explicitly opened empty month is Draft while an unopened future month is Awaiting report');
+  }
+  ok(W.WINDOW_TEXT.recorded[0]==='Recorded'&&W.WINDOW_TEXT.needs_review[0]==='Needs review'&&
+    W.WINDOW_TEXT.draft[0]==='Draft','month status chips use the four requested labels');
   ok(W.monthAdd('2026-12',1)==='2027-01'&&W.monthAdd('2027-01',-12)==='2026-01','month arithmetic crosses the year rollover');
   /* ——— the app: no hardcoded month, source months in order, the window on screen ——— */
   const S=w.LS.store;
@@ -170,7 +225,7 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(chips.length>=12&&chips[chips.length-1].dataset.month===new Date(Date.now()+2*3600*1000).toISOString().slice(0,7),'the window runs to the current month in Kigali');
   ok(chips[chips.length-1].dataset.state==='awaiting'&&/Awaiting report/.test(chips[chips.length-1].textContent),'the current month is awaiting, not missing');
   ok(chips.filter(c=>c.dataset.state==='not_reported').length===0,'no month is called “not reported” while the workbook copy is not on this device');
-  ok(chips.some(c=>c.dataset.state==='unchecked'&&/Sign in to check/.test(c.textContent)),'months past their deadline ask for the workbook copy instead');
+  ok(chips.some(c=>c.dataset.state==='unchecked'&&/Check source/.test(c.textContent)),'months past their deadline ask for the workbook copy instead of claiming “not reported”');
   /* with a session the copy loads on open, and the same place offers a refresh */
   w.LS.privateNames.connected=()=>true;
   const reviewedMonths=JSON.parse(JSON.stringify(snap.months));
@@ -189,10 +244,21 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   const select=page.querySelector('#repMonth');
   ok(select&&JSON.stringify(Array.from(select.options).map(o=>o.value).filter(k=>k>='2026-11'))===JSON.stringify(['2027-02','2027-01','2026-12','2026-11']),'the Return-for list offers the workbook months, newest first');
   chips=Array.from(page.querySelectorAll('[data-report-window] [data-month]'));
-  ok(chips.some(c=>c.dataset.month==='2026-11'&&c.dataset.state==='recorded')&&chips.some(c=>c.dataset.month==='2026-12'&&c.dataset.state==='recorded'),'the reporting window shows the workbook months as recorded');
+  ok(chips.some(c=>c.dataset.month==='2026-11'&&c.dataset.state==='needs_review')&&chips.some(c=>c.dataset.month==='2026-12'&&c.dataset.state==='recorded'),'the partial workbook month is Needs review while a complete workbook month is Recorded');
+  ok(page.querySelector('[role="tablist"][aria-label="Monthly report views"]')&&
+    Array.from(page.querySelectorAll('.rep-tab[role="tab"]')).map(button=>button.textContent.trim()).includes('The return')&&
+    page.querySelector('#rep-tab-return[aria-selected="true"]'),'report views use visible labels and accessible tab state');
   const imported=reader.matchSheet(tab('Jan 28',{month:'January',year:'2027/2028',population:120000}).rows);
   const importedPopulation={value:imported.population.value,sourceCell:imported.population.sourceCell,tab:'Jan 28',status:'stated'};
   ok(S.reportImportMonth('2028-01',imported.values,{meta:{catchment:imported.catchment,workbookTab:'Jan 28',monthIdentitySource:'identification',yearCell:'F12',monthCell:'F13'},population:importedPopulation,blood:imported.blood})&&S.reportMonth('2028-01').meta.catchment===120000&&S.reportPopulation('2028-01').sourceCell==='B14'&&S.reportPopulation('2028-01').tab==='Jan 28','app import retains a stated population together with its B14 and tab provenance');
+  const reviewPopulation={value:115897,sourceCell:'B14',tab:'Nov 26',status:'stated'};
+  ok(S.reportImportMonth('2028-04',novParsed.values,{meta:{source:'District workbook · sheet “Nov 26”',workbookTab:'Nov 26',sourceStatus:'partial',
+      sourceWarningCount:0,unmappedCount:novParsed.unmatched.length,unclearCount:novParsed.unclear},population:reviewPopulation,blood:novParsed.blood,unclearRows:novParsed.unclearRows})&&
+    S.reportMonth('2028-04').unclearRows.length===15&&S.reportMonth('2028-04').meta.unclearCount===15,
+    'a local workbook import retains the incomplete-row count and cell-level review details');
+  S.reportStashUnmatched('2028-04',novParsed.unmatched);
+  ok(S.reportUnmatched('2028-04').length===1&&S.reportUnmatched('2028-04')[0].figures[2].cell==='AQ73',
+    'unmapped row labels and source-cell evidence remain separate until manually placed');
   const olderRecord={month:'2028-02',meta:{catchment:'120,000'},values:{},blood:{},notes:''};
   S.commit(db=>{db.reporting.months['2028-02']=olderRecord;},{action:'test.legacy.population',entity:'reporting'});
   ok(S.reportPopulation('2028-02').value===120000&&S.reportPopulation('2028-02').status==='stated'&&S.reportPopulation('2028-02').sourceCell===null,'legacy locally stored population values without source-cell provenance remain readable');
@@ -206,6 +272,22 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(S.reportImportMonth('2028-13',manualItem.match.values,{})===false,'month import rejects an invalid manually entered month number');
   const nov=chips.find(c=>c.dataset.month==='2026-11'); nov.click();
   ok(page.querySelector('[data-report-window] [data-month].on')&&page.querySelector('[data-report-window] [data-month].on').dataset.month==='2026-11','tapping a chip opens that month');
+  ok(page.querySelector('[data-report-status]')?.dataset.reportStatus==='needs_review'&&
+    page.querySelector('[data-report-status]').textContent.includes('Needs review'),'the selected-month status chip matches its unresolved source review');
+  const populationCard=page.querySelector('.rep-pop-card');
+  ok(populationCard&&populationCard.querySelector('[data-population-source-cell]')?.textContent==='B14'&&
+    populationCard.textContent.includes('Nov 26'),'the population card shows the workbook cell and source tab beside its real figure');
+  const compactView=page.querySelector('[data-return-sections]'),showAll=page.querySelector('[data-toggle-examinations]');
+  const expectedRows=S.reportSummary('2026-11').sections.reduce((sum,section)=>sum+section.rows.filter(row=>!row.band).length,0);
+  ok(compactView?.dataset.view==='compact'&&showAll?.textContent.includes('Show all examinations')&&
+    page.querySelector('[data-examination-summary]')?.textContent.includes('Section totals include every line'),
+    'the return starts compact while explaining that its totals include all form lines',JSON.stringify({view:compactView?.dataset.view,button:showAll?.textContent,summary:page.querySelector('[data-examination-summary]')?.textContent}));
+  showAll.click();
+  ok(page.querySelector('[data-return-sections]')?.dataset.view==='all'&&
+    page.querySelectorAll('[data-return-sections] .rep-row').length>=expectedRows&&
+    page.querySelector('[data-toggle-examinations]')?.textContent.includes('Show fewer examinations'),
+    'Show all examinations expands the complete source-ordered form',JSON.stringify({view:page.querySelector('[data-return-sections]')?.dataset.view,rows:page.querySelectorAll('[data-return-sections] .rep-row').length,expectedRows,button:page.querySelector('[data-toggle-examinations]')?.textContent}));
+  page.querySelector('[data-toggle-examinations]').click();
   const unclearNotice=page.querySelector('.rep-card [role="status"]');
   ok(unclearNotice&&unclearNotice.textContent.includes('2 rows have fewer figures than the form expects'),'the read-only month view explains parser-reported unclear rows');
   page.querySelector('[data-tab="analysis"]').click(); await new Promise(r=>setTimeout(r,90));
@@ -215,6 +297,30 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   const annualPopulation=page.querySelector('[data-population-year="2027"]');
   ok(annualPopulation&&annualPopulation.cells[1].textContent.includes('117,000')&&annualPopulation.cells[2].textContent.includes('+1,103')&&annualPopulation.cells[3].textContent.includes('+0.95%')&&annualPopulation.cells[4].textContent.includes('Jan 27')&&annualPopulation.cells[4].textContent.includes('B14'),'annual history compares first stated calendar-year values and keeps source tab/cell provenance');
   ok(page.querySelector('.rep-data-health')&&/changed between workbook reads/.test(page.querySelector('.rep-data-health').textContent),'population data health renders missing, carried, month changes, identity decisions, and same-month source conflicts');
+  const monthSelect=page.querySelector('#repMonth');monthSelect.value='2028-04';monthSelect.dispatchEvent(new w.Event('change'));
+  page.querySelector('[data-tab="return"]').click();
+  const localReview=page.querySelector('[data-report-review]'),sourceDetails=page.querySelector('[data-review-source-rows]');
+  ok(localReview&&localReview.textContent.includes('15 rows have fewer figures')&&sourceDetails&&sourceDetails.textContent.includes('K14')&&
+    sourceDetails.textContent.includes('Q14')&&sourceDetails.textContent.includes('not recorded / not numeric')&&
+    sourceDetails.textContent.includes('positives (derived from age groups) = 3 from P22 + Q22 + R22'),
+    'the imported month review shows source cells, true blanks, and age-derived positive totals');
+  page.querySelector('[data-tab="analysis"]').click();await new Promise(r=>setTimeout(r,50));
+  const unmatchedCard=page.querySelector('.rep-map');
+  ok(unmatchedCard&&unmatchedCard.textContent.includes('AJ73')&&unmatchedCard.textContent.includes('AO73')&&unmatchedCard.textContent.includes('AQ73')&&page.querySelector('[data-map-rows]'),
+    'the analysis mapping card keeps the unmapped label, figure cells and workbook total visible');
+  page.querySelector('[data-map-rows]').click();await new Promise(r=>setTimeout(r,30));
+  let mapModal=w.document.querySelector('#layer .modal');
+  ok(mapModal&&mapModal.textContent.includes('Label cell AJ73')&&mapModal.textContent.includes('AQ73')&&mapModal.querySelector('[data-add-new]'),
+    'the mapping dialog exposes source cells and an Add new option');
+  mapModal.querySelector('[data-add-new]').click();await new Promise(r=>setTimeout(r,220));
+  let addModal=w.document.querySelector('#layer .modal');
+  ok(addModal&&addModal.textContent.includes('AO73')&&addModal.textContent.includes('AP73')&&addModal.textContent.includes('AQ73'),
+    'the new-line form carries every unmapped source-cell reference');
+  addModal.querySelector('#newUnmatchedLabel').value='Serum amylase check';
+  addModal.querySelector('[data-save]').click();await new Promise(r=>setTimeout(r,230));
+  const addedLine=S.reportLines().find(line=>line.label==='Serum amylase check');
+  ok(addedLine&&S.reportMonth('2028-04').values[addedLine.id].pos===0&&S.reportMonth('2028-04').values[addedLine.id].neg===31&&
+    S.reportUnmatched('2028-04').length===0,'confirming Add new places the figures locally and removes only that unmapped row');
   w.LS.privateNames.connected=()=>false;
   S.clearReportSource();
   /* ——— stale copies: the service worker and the browser must not cache the sheet data ——— */

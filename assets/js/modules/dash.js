@@ -403,10 +403,18 @@ function catchmentBody(){
     ?current.populationStatus==='carried'?'Carried · not an annual baseline':'Not recorded'
     :U.fmtNum(current.population);
   const currentCaption=current.population===null?'January report · '+current.year:'people · '+current.year;
+  const currentSource=current.populationTab||current.populationCell
+    ?[current.populationTab?'Tab '+populationSourceTab(current.populationTab):'',current.populationCell?'Cell '+current.populationCell:''].filter(Boolean).join(' · ')
+    :current.populationStatus==='carried'
+      ?'Carried · '+(current.populationSourceMonth||'source month not recorded')
+      :current.hasJanuaryReport
+        ?current.populationOrigin==='cloud'?'Source cell not included in official aggregate':'Source cell not recorded'
+        :'No January report on file';
   const chart=rows.some(row=>row.population!==null)
     ?'<div class="cc-pop-chart" data-catchment-chart></div>'
     :'<div class="chart-empty">No January population values are available to chart.</div>';
-  return '<div class="cc-pop-overview"><div class="cc-pop-stat"><span>Most recent January</span><b>'+currentPopulation+'</b><small>'+currentCaption+'</small></div>'
+  return '<div class="cc-pop-overview"><div class="cc-pop-stat cc-pop-current" data-population-current><span>Most recent January</span><b>'+currentPopulation+'</b><small>'+currentCaption+'</small>'
+    +'<small class="cc-pop-source" data-population-source'+(current.populationCell?' data-population-source-cell="'+esc(current.populationCell)+'"':'')+'>'+esc(currentSource)+'</small></div>'
     +'<div class="cc-pop-stat cc-pop-change"><span>Change from prior year</span>'+change+'</div></div>'
     +chart
     +'<div class="dt-scroll"><table class="cc-table cc-pop-table" aria-label="Annual January catchment population"><thead><tr><th scope="col">Report</th><th scope="col" class="num">Population</th><th scope="col" class="num">Change</th><th scope="col">Source tab / cell</th></tr></thead><tbody>'+table+'</tbody></table></div>'
