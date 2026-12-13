@@ -18,7 +18,7 @@
 'use strict';
 const U=window.LSU, UI=LS.ui, C=LS.charts, S=LS.store;
 const M={}; LS.modules.reports=M;
-let rootEl=null, monthKey=null, lastParams={}, tab='return', trendId=null, cmpOpen=false;
+let rootEl=null, monthKey=null, lastParams={}, tab='return', trendId=null, cmpOpen=false, expandedReturnMonth=null;
 let bloodTrendGroup='O+', compareTests=['x67','x64'], compareYearA=null, compareYearB=null;
 const HIV_FEED='https://lab-hiv-timeliness.smhnklvn.workers.dev/';
 const HIV_CENTRES=['Coko HC','Minazi HC','Muhondo HC','Muyongwe HC','Nyange HC','Ruli HC','Rushashi HC','Rwankuba HC'];
@@ -78,8 +78,12 @@ function rowHTML(r){
     +(canEdit()&&line.custom?'<td class="rep-del"><button class="icon-btn" data-del-line="'+U.esc(line.id)+'" title="Remove this examination from the report">'+UI.ic('x',12)+'</button></td>':'<td class="rep-del"></td>')
     +'</tr>';
 }
-function sectionHTML(sec){
+function sectionHTML(sec,showAll){
   const counted=sec.rows.filter(r=>!r.band);
+  const evidenced=counted.filter(r=>r.any||(r.review||[]).length);
+  if(!showAll&&!evidenced.length)return '';
+  const compactRows=evidenced.slice(0,3);
+  const rowsToRender=showAll?sec.rows:sec.rows.filter(r=>!r.band&&compactRows.indexOf(r)>=0);
   const spec=(function(){
     const l=counted.find(r=>r.line.mode!=='band'&&r.line.mode!=='quant');
     return MODES[l?l.line.mode:'pn2'];
@@ -95,7 +99,7 @@ function sectionHTML(sec){
       +'<th class="rep-th-exam">Exams</th>'
       +spec.heads.map(h=>'<th>'+h+'</th>').join('')
       +'<th class="rep-th-total">Total</th><th class="rep-th-del"></th>'
-    +'</tr></thead><tbody>'+sec.rows.map(rowHTML).join('')
+    +'</tr></thead><tbody>'+rowsToRender.map(rowHTML).join('')
       +(function(){
         if(!counted.length) return '';
         const rowsIn=counted.filter(r=>!r.line.breakdown);
@@ -109,28 +113,49 @@ function sectionHTML(sec){
     +(hasAges?'':'')
     +'</div>';
 }
+function reviewRowsHTML(rows){
+  if(!rows.length)return '';
+  return '<details class="rep-source-review-rows" data-review-source-rows>'
+    +'<summary>Show '+rows.length+' row-by-row source reference'+(rows.length===1?'':'s')+'</summary>'
+    +'<div class="rep-map-list">'+rows.map(row=>{
+      const figures=sourceFigureEvidence(row);
+      return '<div class="rep-map-row rep-review-source-row"><div class="rep-map-lbl"><b>'+U.esc(row.label||'Unclear source row')+'</b>'
+        +'<span class="mono xs faint">'+(row.sourceCell?'Label cell '+U.esc(row.sourceCell):'Label cell not recorded')
+          +(row.sourceRow?' · Excel row '+U.esc(row.sourceRow):'')+'</span>'
+        +(figures?'<span class="xs faint">'+U.esc(figures)+'</span>':'')+'</div></div>';
+    }).join('')+'</div></details>';
+}
 function reviewCard(key){
   const month=S.reportMonth(key), review=month.sourceReview||[], meta=month.meta||{};
   const pending=review.map((item,index)=>({item,index})).filter(x=>!x.item.reviewedAt);
-  const sourceView=month._sourceView==='workbook-copy', sourceGroups=month._sourceViewGroups||[];
+  const sourceView=month._sourceView==='workbook-copy', readOnlySource=!!(S.hasReportSourceMonth&&S.hasReportSourceMonth(key));
+  const sourceGroups=month._sourceViewGroups||[], unclearRows=Array.isArray(month.unclearRows)?month.unclearRows:[];
   const details=[];
   if(sourceGroups.length){
     const reason=month._sourceViewLocalState==='zero-only'
       ?'the saved device month contains only zero figures'
       :'the device has no recorded figures';
-    details.push('online workbook values are shown for '+sourceGroups.join(' and ')+' because '+reason);
+    details.push('official workbook values are shown for '+sourceGroups.join(' and ')+' because '+reason);
   }
   if(month._deviceConflictCount>0)details.push(month._deviceConflictCount+' local field difference'+(month._deviceConflictCount===1?'':'s')+'; saved device values were left unchanged');
   if(meta.unclearCount>0)details.push(meta.unclearCount+' row'+(meta.unclearCount===1?' has':'s have')+' fewer figures than the form expects');
   if(meta.sourceWarningCount>0)details.push(meta.sourceWarningCount+' printed total mismatch'+(meta.sourceWarningCount===1?'':'es'));
-  if(meta.unmappedCount>0)details.push(meta.unmappedCount+' unmapped aggregate row'+(meta.unmappedCount===1?'':'s')+' (labels are not shown)');
+  if(meta.unmappedCount>0)details.push(meta.unmappedCount+' unmapped aggregate row'+(meta.unmappedCount===1?'':'s')+' (labels are not shown in the aggregate)');
   if(meta.duplicateTabs>0)details.push(meta.duplicateTabs+' duplicate month tab'+(meta.duplicateTabs===1?'':'s'));
+  if(readOnlySource&&meta.unclearCount>0&&!unclearRows.length)
+    details.push('this read-only aggregate does not include row labels or source-cell references');
   if(meta.sourceStatus==='partial'&&!details.length)details.push('the source month is marked partial');
-  if(!pending.length&&!details.length)return '';
-  return '<div role="status" data-report-source-view="'+(sourceView?'online':'')+'" style="border:1px solid #b42318;color:#b42318;padding:12px;margin:12px 0;border-radius:8px">'
+  if(!pending.length&&!details.length&&!unclearRows.length)return '';
+  const note=sourceView
+    ?'Your saved device month has not been overwritten or cleared. The official workbook values shown are read-only; this source month cannot be edited from the report.'
+    :readOnlySource
+      ?'Official aggregate values are read-only. Refreshing them did not change the shared register or the saved device month.'
+      :'Imported figures remain as read. Row-level source cells below preserve missing values as missing; unmapped rows stay separate until placed.';
+  return '<div role="status" data-report-source-view="'+(sourceView?'online':'')+'" data-report-review style="border:1px solid #b42318;color:#b42318;padding:12px;margin:12px 0;border-radius:8px">'
     +'<b>'+(sourceView?'Showing a read-only workbook copy':pending.length?'Needs your review · '+pending.length+' source '+(pending.length===1?'item':'items'):'Workbook figures need review')+'</b>'
     +(details.length?'<p class="xs">'+U.esc(details.join('; '))+'.</p>':'')
-    +(sourceView?'<p class="xs">Your saved device month has not been overwritten or cleared. The workbook values shown are read-only; this source month cannot be edited from the report.</p>':'<p class="xs">The aggregate figures remain recorded. Compare them with the original workbook; source-month editing is not available here.</p>')
+    +reviewRowsHTML(unclearRows)
+    +'<p class="xs">'+U.esc(note)+'</p>'
     +pending.map(({item:x,index})=>'<div style="padding:8px 0;border-top:1px solid #b42318">'
       +'<b>'+U.esc(x.label||(x.group==='blood'?'Blood group ':'')+(x.id||'Source item'))+'</b>'+(x.sourceRow?' · Excel row '+U.esc(x.sourceRow):'')+'<br>'
       +(x.kind==='device-conflict'?'Workbook '+U.esc(x.field)+': '+U.esc(x.sourceValue)+'; device value: '+U.esc(x.deviceValue)
@@ -139,18 +164,32 @@ function reviewCard(key){
         :x.kind==='total-mismatch'?'Workbook: positive '+U.esc(x.pos)+', negative-column '+U.esc(x.neg)+', total '+U.esc(x.sourceTotal)+'; sum '+U.esc(x.calculated)
         :'A source figure needs review.')
       +(x.formulas&&Object.keys(x.formulas).length?'<div class="xs">Workbook formulas: '+U.esc(Object.values(x.formulas).join(' · '))+'</div>':'')
-      +(canEdit()&&!(S.hasReportSourceMonth&&S.hasReportSourceMonth(key))?'<button class="btn xs" data-review-item="'+index+'">Mark reviewed</button>':'')+'</div>').join('')+'</div>';
+      +(canEdit()&&!readOnlySource?'<button class="btn xs" data-review-item="'+index+'">Mark reviewed</button>':'')+'</div>').join('')+'</div>';
 }
 function tableCard(sm){
-  return UI.card({title:'The return, filled in',sub:monthLabel(sm.key)+' · '+sm.totals.examinations+' examinations on the form · every total is computed, never typed twice',icon:'clipboard-list',
+  const expanded=expandedReturnMonth===sm.key;
+  const allCount=(sm.sections||[]).reduce((total,section)=>total+section.rows.filter(row=>!row.band).length,0);
+  const previewCount=(sm.sections||[]).reduce((total,section)=>total+section.rows.filter(row=>!row.band&&(row.any||(row.review||[]).length)).slice(0,3).length,0);
+  const shown=expanded?allCount:previewCount;
+  const sectionMarkup=(sm.sections||[]).map(section=>sectionHTML(section,expanded)).join('');
+  const viewNote=expanded
+    ?'All '+U.fmtNum(allCount)+' examination lines are shown. Blank cells remain blank; recorded zeroes remain zero.'
+    :shown
+      ?'Showing '+U.fmtNum(shown)+' of '+U.fmtNum(allCount)+' examination lines with recorded figures. Section totals include every line; blank lines are hidden in this compact view.'
+      :'No examination figures are recorded for this month yet. Section totals are not estimates.';
+  const toggle=allCount>shown||expanded
+    ?'<button class="btn xs rep-exam-toggle" type="button" data-toggle-examinations aria-expanded="'+(expanded?'true':'false')+'" aria-controls="repReturnSections">'
+      +UI.ic(expanded?'chevron-up':'list',13)+(expanded?'Show fewer examinations':'Show all examinations')+'</button>':'';
+  return UI.card({title:'The return, filled in',sub:monthLabel(sm.key)+' · '+U.fmtNum(sm.totals.examinations)+' examinations on the form · every total is computed, never typed twice',icon:'clipboard-list',
     cls:'rep-card',
-    tools:'<button class="btn xs" data-add-line>'+UI.ic('plus',12)+'Add examination</button>'
-      +'<button class="btn xs" data-export>'+UI.ic('download',12)+'Export the return</button>',
-    body:reviewCard(sm.key)+'<div class="rep-legend"><span><i class="rep-dot"></i>typed here</span><span><b class="mono">—</b> computed</span>'
+    tools:toggle+'<button class="btn xs" data-add-line>'+UI.ic('plus',12)+'Add examination</button>',
+    body:reviewCard(sm.key)+'<div class="rep-compact-note" data-examination-summary data-view="'+(expanded?'all':'compact')+'" aria-live="polite">'
+      +'<span class="rep-compact-mark" aria-hidden="true">'+UI.ic(expanded?'list-checks':'list',14)+'</span><span>'+U.esc(viewNote)+'</span></div>'
+      +'<div class="rep-legend"><span><i class="rep-dot"></i>typed here</span><span><b class="mono">—</b>computed</span>'
       +'<span><i class="rep-dot auto"></i>new test, added from the menu</span>'
-      +'<span class="grow"></span><span class="xs faint">The form grows with the laboratory: a test added in Settings → Test menu appears here by itself.</span></div>'
-      +sm.sections.map(sectionHTML).join(''),
-    foot:'<span>Positives, negatives and the age split are what the district receives · blood supply is on its own table below</span>'
+      +'<span class="grow"></span><span class="xs faint">A test added in Settings → Test menu appears here automatically.</span></div>'
+      +'<div class="rep-return-sections" id="repReturnSections" data-return-sections data-view="'+(expanded?'all':'compact')+'">'+sectionMarkup+'</div>',
+    foot:'<span>Positives, negatives and age splits are what the district receives · blood supply is on its own table below</span>'
       +'<span class="mono strong" data-page-tests>'+U.fmtNum(sm.totals.tests)+' tests</span>'});
 }
 /* Which figures of a blood group the return actually carries — 0 counts, blank does not. */
@@ -198,10 +237,34 @@ function populationProvenance(population){
   return 'Missing'+(tab?' · '+tab:'')+(cell?' · '+cell:'');
 }
 function populationField(key){
-  const population=populationForMonth(key),missing=population.value===null;
-  return '<div class="rep-id rep-id-pop"><label>Catchment population</label>'
-    +'<div class="rep-pop-value" data-population-status="'+U.esc(population.status||'missing')+'"><b>'+(missing?'No population on file.':U.fmtNum(population.value))+'</b>'
-    +'<small>'+U.esc(populationProvenance(population))+'</small></div></div>';
+  const population=populationForMonth(key),missing=population.value==null;
+  const source=S.reportMonthSource?S.reportMonthSource(key):'local';
+  const state=population.status||'missing';
+  const stateLabel=state==='stated'?'Stated':state==='carried'?'Carried':'Missing';
+  const sourceCell=population.sourceCell||'';
+  const sourceTitle=population.tab?populationTabLabel(population.tab):'';
+  const missingNote=source==='cloud'
+    ?'Population metadata is not included in this official aggregate; no denominator is used.'
+    :source==='protected'
+      ?'No population figure is recorded in the protected workbook copy; no denominator is used.'
+      :'No population denominator is recorded for this month.';
+  const provenance=missing
+    ?missingNote+(sourceTitle?' Source tab: '+sourceTitle+'.':'')+(sourceCell?' Cell '+sourceCell+' is blank.':'')
+    :populationProvenance(population);
+  const sourceValue=sourceCell?U.esc(sourceCell):source==='cloud'?'Not included':'Not recorded';
+  const sourceNote=sourceCell
+    ?(sourceTitle?'Workbook tab · '+U.esc(sourceTitle):'Workbook source cell')
+    :source==='cloud'?'The official aggregate has no source-cell metadata.'
+      :source==='protected'?'The protected workbook copy has no saved source-cell reference.'
+      :'No source-cell reference was saved.';
+  return '<section class="rep-pop-card" data-population-status="'+U.esc(state)+'" data-source-cell="'+U.esc(sourceCell)+'"'
+    +' aria-label="Catchment population and source provenance">'
+    +'<div class="rep-pop-main"><div class="rep-pop-heading"><span class="rep-pop-label">Catchment population</span>'
+      +'<span class="rep-pop-state" data-tone="'+(state==='missing'?'warn':state==='carried'?'info':'ok')+'">'+U.esc(stateLabel)+'</span></div>'
+      +'<b class="rep-pop-number">'+(missing?'Not recorded':U.fmtNum(population.value)+' <small>people</small>')+'</b>'
+      +'<small class="rep-pop-provenance">'+U.esc(provenance)+'</small></div>'
+    +'<div class="rep-pop-source"><span>Source cell</span><code'+(sourceCell?' data-population-source-cell="'+U.esc(sourceCell)+'"':'')+'>'+sourceValue+'</code>'
+      +'<small>'+sourceNote+'</small></div></section>';
 }
 function identCard(sm){
   const m=sm.meta||{};
@@ -320,7 +383,44 @@ function showReportFigures(root){
   });
   root.querySelectorAll('.reveal').forEach(el=>el.classList.add('in'));
 }
+function reportStatusIconFor(state){
+  return state==='recorded'?'circle-check':state==='needs_review'?'alert-triangle'
+    :state==='draft'?'file-text':state==='awaiting'?'clock':'circle-help';
+}
+function updateReportStatus(root,sm){
+  const info=reportMonthWindowInfo(sm.key,Date.now(),reportSourceChecked());
+  const text=info.label+(info.detail?' · '+info.detail:'');
+  const badge=root.querySelector('[data-report-status]');
+  if(badge){
+    badge.dataset.reportStatus=info.state;badge.dataset.tone=info.tone;
+    badge.setAttribute('aria-label','Report status: '+text);
+    badge.innerHTML=UI.ic(reportStatusIconFor(info.state),13)+U.esc(info.label)
+      +(info.detail?'<small>'+U.esc(info.detail)+'</small>':'');
+  }
+  const chip=root.querySelector('[data-report-window] [data-month="'+sm.key+'"]');
+  if(!chip)return;
+  chip.dataset.state=info.state;chip.title=text;
+  chip.setAttribute('aria-label',monthLabel(sm.key)+', '+text);
+  const state=chip.querySelector('.rep-win-state');
+  if(state){
+    state.dataset.tone=info.tone;state.textContent='';
+    const dot=document.createElement('i');dot.setAttribute('aria-hidden','true');
+    state.appendChild(dot);state.appendChild(document.createTextNode(info.label));
+  }
+  const top=chip.querySelector('.rep-win-top');
+  if(top){
+    const oldBadge=top.querySelector('.rep-source-badge'),sourceBadge=info.hasRecord?monthSourceBadge(sm.key):'';
+    if(oldBadge)oldBadge.remove();
+    if(sourceBadge)top.insertAdjacentHTML('beforeend',sourceBadge);
+  }
+  const detail=chip.querySelector('.rep-win-detail');
+  if(info.detail){
+    if(detail)detail.textContent=info.detail;
+    else chip.insertAdjacentHTML('beforeend','<span class="rep-win-detail">'+U.esc(info.detail)+'</span>');
+  }else if(detail)detail.remove();
+}
 function refreshReturnFigures(root,sm){
+  updateReportStatus(root,sm);
   const k=root.querySelector('#repKpis'), glance=root.querySelector('#repGlance');
   if(k) k.innerHTML=kpis(sm);
   if(glance) glance.innerHTML=analysis(sm);
@@ -392,14 +492,17 @@ function wire(root){
     inp.addEventListener('change',()=>{ if(canEdit()) S.reportMeta(pickMonth(),inp.dataset.meta,inp.value); });
   });
   const add=root.querySelector('[data-add-line]'); if(add) add.onclick=addLineModal;
-  /* The export engine (sheets.js) is fetched on demand since 6.9.211: the tap asks the
-     shell for it, and only a load that failed leaves the button without an export. */
-  const exp=root.querySelector('[data-export]'); if(exp) exp.onclick=()=>{
+  const expand=root.querySelector('[data-toggle-examinations]'); if(expand) expand.onclick=()=>{
+    expandedReturnMonth=expandedReturnMonth===pickMonth()?null:pickMonth();renderInner(root);
+  };
+  /* The export engine (sheets.js) is fetched on demand since 6.9.211: every export
+     action asks the shell for it, and a failed load leaves the source data untouched. */
+  root.querySelectorAll('[data-export]').forEach(exp=>exp.onclick=()=>{
     const offer=()=>{ if(!LS.sheets||!LS.sheets.offerReport) return UI.toast('The export is not available yet',{type:'warn'});
       LS.sheets.offerReport(summary(),{actor:LS.auth.user.name}); };
     if(LS.sheets&&LS.sheets.offerReport) return offer();
     LS.shell.ensureCore('sheets').then(offer,e=>UI.toast((e&&e.message)||'The export could not be loaded — check the connection and try again.',{type:'err',duration:7000}));
-  };
+  });
   root.querySelectorAll('[data-del-line]').forEach(b=>b.onclick=()=>{
     if(!canEdit()) return;
     const id=b.dataset.delLine;
@@ -439,42 +542,57 @@ function addLineModal(){
 function head(sm){
   const list=S.reportMonths();
   const opts=(list.length?list:[pickMonth()]).map(k=>'<option value="'+k+'"'+(k===pickMonth()?' selected':'')+'>'+monthLabel(k)+'</option>').join('');
-  const status=sm.meta&&sm.meta.source?'<span class="pill gold">'+UI.ic('file-check',11)+'on file</span>':'<span class="pill amber">draft</span>';
-  return '<div class="page-head"><div><h1>Monthly reports</h1>'
+  const onFile=list.filter(key=>reportMonthHasRecord(key,S.reportMonth(key),S.reportMonthSource?S.reportMonthSource(key):'local'));
+  const drafts=Math.max(0,list.length-onFile.length);
+  const monthsMeta=onFile.length
+    ?onFile.length+' report'+(onFile.length===1?'':'s')+' on file · since '+monthLabel(onFile.slice().sort()[0])
+      +(drafts?' · '+drafts+' draft'+(drafts===1?'':'s'):'')
+    :drafts?drafts+' draft month'+(drafts===1?'':'s')+' · no report on file':'No report history yet';
+  const status=reportMonthWindowInfo(sm.key,Date.now(),reportSourceChecked());
+  const statusIcon=status.state==='recorded'?'circle-check':status.state==='needs_review'?'alert-triangle'
+    :status.state==='draft'?'file-text':status.state==='awaiting'?'clock':'circle-help';
+  const statusChip='<span class="rep-status-chip" data-report-status="'+U.esc(status.state)+'" data-tone="'+U.esc(status.tone)+'"'
+    +' aria-label="Report status: '+U.esc(status.label+(status.detail?' · '+status.detail:''))+'">'
+    +UI.ic(statusIcon,13)+U.esc(status.label)+(status.detail?'<small>'+U.esc(status.detail)+'</small>':'')+'</span>';
+  const more='<details class="rep-more"><summary class="btn" aria-label="More monthly report actions">'
+    +UI.ic('more-horizontal',14)+'More actions'+UI.ic('chevron-down',12)+'</summary><div class="rep-more-menu">'
+    +(S.reportSourceSheets&&S.reportSourceSheets().length?'<button type="button" class="btn xs" data-original-sheets>'+UI.ic('table-2',13)+'Original sheet values</button>':'')
+    +'<a class="btn xs" data-report-source-link href="https://docs.google.com/spreadsheets/d/1KHAK1Wsd-xAuIgP3mNcd9100qaf0h15u/edit" target="_blank" rel="noopener noreferrer">'
+      +UI.ic('external-link',13)+'Original Drive workbook</a>'
+    +'<button type="button" class="btn xs" data-delete-month="'+U.esc(pickMonth())+'"'+(canEdit()?'':' disabled')
+      +' title="Remove '+(canEdit()?'this month from the record':'')+'">'+UI.ic('trash-2',13)+'Delete month</button>'
+    +'</div></details>';
+  return '<div class="page-head rep-page-head"><div class="rep-page-copy"><h1>Monthly reports</h1>'
    +'<div class="sub">The laboratory\u2019s HMIS return to Gakenke District — the form the district receives, the analysis behind it, and an export laid out like the paper sheet.</div></div>'
-   +'<div class="actions">'
-     +'<div class="rep-month"><label class="xs faint">Return for</label><select class="select mono" id="repMonth">'+opts+'</select></div>'
+   +'<div class="actions rep-head-actions">'
+     +'<div class="rep-month"><label class="xs faint" for="repMonth">Return for</label><select class="select mono" id="repMonth">'+opts+'</select></div>'
      +workbookButton()
-     +(S.reportSourceSheets&&S.reportSourceSheets().length?'<button class="btn" data-original-sheets>Original sheet values</button>':'')
-     +'<a class="btn" data-report-source-link href="https://docs.google.com/spreadsheets/d/1KHAK1Wsd-xAuIgP3mNcd9100qaf0h15u/edit" target="_blank" rel="noopener noreferrer">Original Drive workbook</a>'
-     +'<button class="btn" data-new-month>'+UI.ic('calendar-days',15)+'New month</button>'
-     +'<button class="btn" data-import>'+UI.ic('upload',15)+'Load a past month</button>'
-     +'<button class="btn" data-delete-month="'+U.esc(pickMonth())+'"'+(canEdit()?'':' disabled')
-       +' title="Remove '+(canEdit()?'this month from the record':'')+'">'+UI.ic('trash-2',15)+'Delete month</button>'
-     +'<button class="btn primary" data-export>'+UI.ic('download',15)+'Export the return</button>'
+     +'<button class="btn" type="button" data-new-month>'+UI.ic('calendar-days',15)+'New month</button>'
+     +'<button class="btn" type="button" data-import>'+UI.ic('upload',15)+'Load a past month</button>'
+     +'<button class="btn primary" type="button" data-export>'+UI.ic('download',15)+'Export return</button>'
+     +more
    +'</div></div>'
-   +'<div class="rep-tabs">'
-     +'<button class="rep-tab'+(tab==='return'?' on':'')+'" data-tab="return">'+UI.ic('clipboard-list',13)+' The return</button>'
-     +'<button class="rep-tab'+(tab==='analysis'?' on':'')+'" data-tab="analysis">'+UI.ic('chart-line',13)+' Analysis & history</button>'
-     +'<button class="rep-tab'+(tab==='hiv'?' on':'')+'" data-tab="hiv">HIV report timeliness</button>'
-     +'<span class="grow"></span>'
-     +'<span class="xs faint">'+(S.reportMonths().length)+' month'+(S.reportMonths().length===1?'':'s')+' on file · '+(S.reportMonths().length?'since '+monthLabel(S.reportMonths().slice().sort()[0]):'no history yet')+'</span>'
+   +'<div class="rep-tabs" role="tablist" aria-label="Monthly report views">'
+     +'<button class="rep-tab'+(tab==='return'?' on':'')+'" type="button" role="tab" id="rep-tab-return" aria-selected="'+(tab==='return'?'true':'false')+'" tabindex="'+(tab==='return'?'0':'-1')+'" aria-controls="rep-current-panel" data-tab="return">'+UI.ic('clipboard-list',14)+'<span>The return</span></button>'
+     +'<button class="rep-tab'+(tab==='analysis'?' on':'')+'" type="button" role="tab" id="rep-tab-analysis" aria-selected="'+(tab==='analysis'?'true':'false')+'" tabindex="'+(tab==='analysis'?'0':'-1')+'" aria-controls="rep-current-panel" data-tab="analysis">'+UI.ic('chart-line',14)+'<span>Analysis &amp; history</span></button>'
+     +'<button class="rep-tab'+(tab==='hiv'?' on':'')+'" type="button" role="tab" id="rep-tab-hiv" aria-selected="'+(tab==='hiv'?'true':'false')+'" tabindex="'+(tab==='hiv'?'0':'-1')+'" aria-controls="rep-current-panel" data-tab="hiv"><span>HIV report timeliness</span></button>'
    +'</div>'
-   +'<div class="rep-strip">'+status
-     +(S.hasReportSourceMonth&&S.hasReportSourceMonth(sm.key)?'<span class="pill amber">'
-       +(S.hasProtectedReportMonth&&S.hasProtectedReportMonth(sm.key)?'Protected workbook source':'Shared workbook copy')
+   +'<div class="rep-tabs-meta xs faint">'+U.esc(monthsMeta)+'</div>'
+   +'<div class="rep-strip" aria-label="Selected month summary">'+statusChip
+     +(S.hasReportSourceMonth&&S.hasReportSourceMonth(sm.key)?'<span class="pill amber" data-report-source-readonly>'
+       +(S.hasProtectedReportMonth&&S.hasProtectedReportMonth(sm.key)?'Protected workbook source':'Official workbook aggregate')
        +' · read-only · saved device figures are unchanged</span>':'')
      +'<span class="pill slate mono" data-strip-tests>'+U.fmtNum(sm.totals.tests)+' tests</span>'
      +'<span class="pill slate mono" data-strip-positives>'+U.fmtNum(sm.totals.qualPositives)+' positives</span>'
-     +'<span class="pill slate mono" data-strip-blood>'+sm.bloodTotals.used+' packs transfused</span>'
-     +'<span class="grow"></span><span class="xs faint">Section IX laboratory · section VIII blood supply · the same order every month</span></div>'
+     +'<span class="pill slate mono" data-strip-blood>'+U.fmtNum(sm.bloodTotals.used)+' packs transfused</span>'
+     +'<span class="grow"></span><span class="xs faint">Section IX laboratory · section VIII blood supply</span></div>'
     +fetchedLine();
 }
 function renderInner(root){
   const sm=summary();
-  root.innerHTML=head(sm)
-    +(tab==='return'?windowStrip(sm):'')
+  const panel=(tab==='return'?windowStrip(sm):'')
     +(tab==='analysis'?analysisTab(sm):tab==='hiv'?hivTab():returnTab(sm));
+  root.innerHTML=head(sm)+'<div class="rep-panel" id="rep-current-panel" role="tabpanel" tabindex="0" aria-labelledby="rep-tab-'+tab+'">'+panel+'</div>';
   root.querySelectorAll('[data-report-window] [data-month]').forEach(b=>b.onclick=()=>{ monthKey=b.dataset.month; renderInner(root); });
   const sel=root.querySelector('#repMonth');
   if(sel) sel.onchange=()=>{ monthKey=sel.value; renderInner(root); };
@@ -482,6 +600,7 @@ function renderInner(root){
      there is no session the same place offers to open one — the copy never loads
      without it, and the screen says so instead of showing an empty month. */
   const refresh=root.querySelector('[data-report-refresh]'); if(refresh) refresh.onclick=()=>refreshProtectedHistory(true);
+  const cloudRefresh=root.querySelector('[data-report-cloud-refresh]'); if(cloudRefresh) cloudRefresh.onclick=()=>refreshCloudReports(cloudRefresh);
   const signin=root.querySelector('[data-report-signin]'); if(signin) signin.onclick=async()=>{
     signin.disabled=true;
     try{
@@ -517,7 +636,18 @@ function renderInner(root){
   root.querySelectorAll('.rep-hist tr[data-month]').forEach(tr=>tr.onclick=()=>{
     monthKey=tr.dataset.month; tab='return'; renderInner(root);
   });
-  root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ tab=b.dataset.tab; renderInner(root); if(tab==='analysis') startHistoryRefresh(); if(tab==='hiv'&&!hivData&&!hivLoading)loadHiv(); });
+  const reportTabs=Array.from(root.querySelectorAll('.rep-tab[data-tab]'));
+  reportTabs.forEach(b=>b.onclick=()=>{ tab=b.dataset.tab; renderInner(root); if(tab==='analysis') startHistoryRefresh(); if(tab==='hiv'&&!hivData&&!hivLoading)loadHiv(); });
+  const tablist=root.querySelector('[role="tablist"]');
+  if(tablist)tablist.onkeydown=event=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    const current=reportTabs.indexOf(document.activeElement);
+    if(current<0||!reportTabs.length)return;
+    event.preventDefault();
+    const next=event.key==='Home'?0:event.key==='End'?reportTabs.length-1
+      :(current+(event.key==='ArrowRight'?1:-1)+reportTabs.length)%reportTabs.length;
+    reportTabs[next].focus();reportTabs[next].click();
+  };
   const refreshHistory=root.querySelector('[data-history-refresh]'); if(refreshHistory) refreshHistory.onclick=()=>refreshProtectedHistory(true);
   const hp=root.querySelector('#hivPeriod'); if(hp) hp.onchange=()=>{hivPeriod=hp.value;renderInner(root);};
   const hr=root.querySelector('[data-hiv-refresh]'); if(hr) hr.onclick=loadHiv;
@@ -1169,6 +1299,9 @@ function drawHistoryCharts(root,sm){
    register that was started again. One press, once — and from then on the record is
    fetched wherever the console is opened. */
 function vaultCard(){
+  /* BFF history is an authenticated read-only source; do not offer the legacy
+     direct-REST Save/Fetch controls in this build. */
+  if(window.LS&&LS.sync&&LS.sync.vaultReadOnly&&LS.sync.vaultReadOnly())return '';
   const v=(window.LS&&LS.sync&&LS.sync.vaultStatus)?LS.sync.vaultStatus():null;
   if(!v||!v.configured) return '';
   const months=S.reportMonths();
@@ -1221,18 +1354,66 @@ function sourceSheetModal(){
    Every sheet has a few rows written in words the form does not use. They carry
    figures, so they are kept and listed here rather than dropped: the reader picks the
    line each one belongs to, once, and that wording is remembered for every month after. */
+function sourceFigureEvidence(row){
+  return (row&&Array.isArray(row.figures)?row.figures:[]).map(item=>{
+    const field=item.field?item.field+' = ':'';
+    if(Array.isArray(item.derivedFrom))return field+(item.value==null?'not calculable':U.fmtNum(item.value))
+      +' from '+item.derivedFrom.join(' + ');
+    return (item.field?item.field+' · ':'')+(item.cell||'cell not recorded')+' = '
+      +(item.value==null?'not recorded / not numeric':U.fmtNum(item.value));
+  }).join(' · ');
+}
 function mapCard(key){
-  const rows=S.reportUnmatched(key);
+  const rows=S.reportUnmatched(key)||[];
   if(!rows.length) return '';
+  const readOnly=!!(S.hasReportSourceMonth&&S.hasReportSourceMonth(key));
   return '<div class="rep-map">'
     +'<div class="rep-map-ic">'+UI.ic('circle-help',16)+'</div>'
     +'<div class="rep-map-body"><div class="rep-map-t">'+rows.length+' row'+(rows.length===1?'':'s')+' on the '+monthLabel(key)+' sheet carried figures but matched no line of the form</div>'
     +'<div class="xs faint" style="margin-top:2px">'
-      +rows.slice(0,4).map(r=>U.esc(r.label)+' <span class="mono">'+r.nums.join('·')+'</span>').join(' &nbsp;·&nbsp; ')
-      +(rows.length>4?' …':'')+'</div>'
-    +'<div class="xs faint" style="margin-top:4px">'+(S.hasReportSourceMonth&&S.hasReportSourceMonth(key)?'This workbook source is retained separately and is not counted. Editing source months is not available here.':'This row is retained separately and not counted until placed.')+'</div></div>'
-    +(S.hasReportSourceMonth&&S.hasReportSourceMonth(key)?'':'<button class="btn sm" data-map-rows="'+U.esc(key)+'">'+UI.ic('check',13)+'Place them</button>')
+      +rows.slice(0,4).map(r=>U.esc(r.label)+(r.sourceCell?' <span class="mono">'+U.esc(r.sourceCell)+'</span>':'')+' <span class="mono">'+r.nums.map(x=>x==null?'—':U.fmtNum(x)).join(' · ')+'</span>')
+        .join(' &nbsp;·&nbsp; ')+(rows.length>4?' …':'')+'</div>'
+    +(rows.slice(0,4).some(r=>r.figures&&r.figures.length)?'<div class="xs faint" style="margin-top:4px">'
+      +rows.slice(0,4).map(r=>sourceFigureEvidence(r)?U.esc(r.label)+': '+U.esc(sourceFigureEvidence(r)):'').filter(Boolean).join(' · ')
+      +(rows.length>4?' …':'')+'</div>':'')
+    +'<div class="xs faint" style="margin-top:4px">'+(readOnly
+      ?'The official aggregate is read-only and retains review counts, not row labels or cell references; this view cannot map its source rows.'
+      :'This row is retained separately and is not included in the mapped totals until placed. You can map it to an existing examination or add a new one.')+'</div></div>'
+    +(readOnly?'':'<button class="btn sm" data-map-rows="'+U.esc(key)+'">'+UI.ic('check',13)+'Place them</button>')
   +'</div>';
+}
+function addUnmatchedAsNew(key,row){
+  if(!canEdit()||S.hasReportSourceMonth&&S.hasReportSourceMonth(key))
+    return UI.toast('This workbook source is read-only; make a local import before changing its mappings',{type:'warn'});
+  if(!row||!row.label)return;
+  const count=(row.nums||[]).filter(value=>value!=null).length;
+  const mode=count>=4?'pn2':count===3?'posage3':count===2?'pn':'quant';
+  const sectionOptions=S.REPORT_SECTIONS.map(section=>'<option value="'+U.esc(section.key)+'"'+(section.key==='other'?' selected':'')+'>'
+    +U.esc(section.no+'. '+section.title)+'</option>').join('');
+  UI.modal({title:'Add an examination from the unmapped row',
+    sub:'The source row will remain separate from the mapped totals until you confirm this new line. Its original wording is retained for this month.',
+    width:'min(520px,100%)',
+    body:'<div class="field"><label>Examination name</label><input class="input" id="newUnmatchedLabel" value="'+U.esc(row.label)+'"></div>'
+      +'<div class="form-grid" style="margin-top:10px"><div class="field"><label>Report section</label><select class="select" id="newUnmatchedSection">'+sectionOptions+'</select></div>'
+      +'<div class="field"><label>Figure type</label><select class="select" id="newUnmatchedMode">'
+        +'<option value="pn"'+(mode==='pn'?' selected':'')+'>Positives and negatives</option>'
+        +'<option value="pn2"'+(mode==='pn2'?' selected':'')+'>Positives, negatives and age split</option>'
+        +'<option value="posage3"'+(mode==='posage3'?' selected':'')+'>Age groups; positives are summed</option>'
+        +'<option value="quant"'+(mode==='quant'?' selected':'')+'>Single total</option></select></div></div>'
+      +'<p class="xs faint">Workbook label cell '+U.esc(row.sourceCell||'not recorded')+' · '+U.esc(sourceFigureEvidence(row)||'figures '+(row.nums||[]).map(n=>n==null?'—':U.fmtNum(n)).join(' · '))+'.</p>',
+    foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>Add the line and place this row</button>',
+    onMount:(el,close)=>{
+      el.querySelector('[data-save]').onclick=()=>{
+        const label=(el.querySelector('#newUnmatchedLabel').value||'').trim();
+        if(!label)return UI.toast('Name the examination',{type:'warn'});
+        const lineId=S.reportAddLine({label,section:el.querySelector('#newUnmatchedSection').value,
+          mode:el.querySelector('#newUnmatchedMode').value,indent:1});
+        if(!lineId)return UI.toast('The new examination could not be added',{type:'warn'});
+        const placed=S.reportPlaceRows(key,[{label:row.label,lineId,nums:row.nums,source:row.source}]);
+        if(!placed){S.reportRemoveLine(lineId);return UI.toast('The row was not placed; the saved month has not been changed',{type:'warn',duration:8000});}
+        close();UI.toast('“'+label+'” added and the row placed in '+monthLabel(key),{type:'ok'});renderInner(rootEl);
+      };
+    }});
 }
 function mapModal(key){
   if(!canEdit()) return UI.toast('Sign in to change a month',{type:'warn'});
@@ -1251,10 +1432,17 @@ function mapModal(key){
     sub:'The wording on the sheet, the figures it carried, and the line of the form it belongs to. Chosen once, remembered for every month after.',
     width:'min(720px,100%)',
     body:'<div class="rep-map-list">'+rows.map((r,i)=>
-        '<div class="rep-map-row"><div class="rep-map-lbl"><b>'+U.esc(r.label)+'</b><span class="mono xs faint">'+r.nums.join(' · ')+'</span></div>'
-        +'<select class="select" data-place="'+i+'">'+options+'</select></div>').join('')+'</div>',
+        '<div class="rep-map-row"><div class="rep-map-lbl"><b>'+U.esc(r.label)+'</b><span class="mono xs faint">'
+          +(r.sourceCell?'Label cell '+U.esc(r.sourceCell)+' · ':'')+r.nums.map(n=>n==null?'—':U.fmtNum(n)).join(' · ')+'</span>'
+          +(sourceFigureEvidence(r)?'<span class="xs faint">'+U.esc(sourceFigureEvidence(r))+'</span>':'')+'</div>'
+        +'<select class="select" data-place="'+i+'">'+options+'</select>'
+        +'<button class="btn xs" type="button" data-add-new="'+i+'">Add new…</button></div>').join('')+'</div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>'+UI.ic('check',14)+'Place the rows</button>',
     onMount:(el,close)=>{
+      el.querySelectorAll('[data-add-new]').forEach(button=>button.onclick=()=>{
+        const row=rows[+button.dataset.addNew];
+        close();addUnmatchedAsNew(key,row);
+      });
       el.querySelector('[data-save]').onclick=()=>{
         const places=[];
         el.querySelectorAll('[data-place]').forEach(sel=>{
@@ -1391,21 +1579,63 @@ function monthAdd(key,delta){
 }
 function reportWindowState(key,now,opts){
   const o=opts||{}, has=!!o.hasData;
+  if(o.needsReview) return 'needs_review';
+  if(o.draft) return 'draft';
   if(has) return 'recorded';
   const deadline=reportDeadline(key);
   if(!deadline) return 'unknown';
   const t=now==null?Date.now():(now instanceof Date?now.getTime():now);
   if(t<=deadline.getTime()) return 'awaiting';
-  /* past the deadline: only a device that has the workbook copy may say “not reported” */
+  /* Past the deadline, only a loaded source can confirm that no return was recorded. */
   return o.sourceChecked?'not_reported':'unchecked';
 }
 const WINDOW_TEXT={
   recorded:['Recorded','ok'],
-  awaiting:key=>{const next=monthAdd(key,1);return ['Awaiting report · due 5 '+(U.M3?U.M3[+next.slice(5,7)-1]:'')+' '+next.slice(0,4),'slate'];},
-  not_reported:['Not reported','warn'],
-  unchecked:['Sign in to check the district workbook','slate'],
+  needs_review:['Needs review','warn'],
+  awaiting:key=>{const next=monthAdd(key,1);return ['Awaiting report','info','Due 5 '+(U.M3?U.M3[+next.slice(5,7)-1]:'')+' '+next.slice(0,4)];},
+  draft:['Draft','slate'],
+  not_reported:['Not reported','warn','Official workbook checked'],
+  unchecked:['Check source','slate','Past the due date · source not checked'],
   unknown:['—','slate']
 };
+function reportMapHasFigures(map){
+  return Object.values(map||{}).some(row=>Object.values(row||{}).some(value=>
+    (typeof value==='number'||typeof value==='string')&&String(value).trim()!==''&&Number.isFinite(Number(value))));
+}
+function reportMonthHasRecord(key,month,source){
+  const meta=month&&month.meta||{};
+  const hasSourceMetadata=!!(meta.source||meta.workbookTab||meta.tab||meta.sourceStatus||meta.rowCount!=null);
+  const hasReviewEvidence=!!((month&&Array.isArray(month.sourceReview)&&month.sourceReview.length)
+    ||(month&&Array.isArray(month.unclearRows)&&month.unclearRows.length)
+    ||Number(meta.unclearCount)>0||Number(meta.unmappedCount)>0||Number(meta.sourceWarningCount)>0);
+  return source==='cloud'||source==='protected'||hasSourceMetadata||hasReviewEvidence
+    ||reportMapHasFigures(month&&month.values)||reportMapHasFigures(month&&month.blood);
+}
+function reportMonthNeedsReview(key,month,source){
+  const meta=month&&month.meta||{}, reviews=month&&Array.isArray(month.sourceReview)?month.sourceReview:[];
+  const population=S.reportPopulation?S.reportPopulation(key):month&&month.population;
+  const missingOfficialPopulation=(source==='cloud'||source==='protected')&&(!population||population.value==null);
+  return meta.sourceStatus==='partial'||meta.sourceStatus==='review'||meta.monthIdentitySource==='manual'
+    ||Number(meta.unclearCount)>0||Number(meta.unmappedCount)>0||Number(meta.sourceWarningCount)>0
+    ||Number(meta.duplicateTabs)>0||Number(meta.populationChangeCount)>0||meta.populationAmbiguous===true
+    ||Number(month&&month._deviceConflictCount)>0||(month&&Array.isArray(month.unclearRows)&&month.unclearRows.length>0)
+    ||reviews.some(item=>!item.reviewedAt)||missingOfficialPopulation;
+}
+function reportSourceChecked(){
+  const connected=!!(LS.privateNames&&LS.privateNames.connected&&LS.privateNames.connected());
+  const cloudLoaded=!!(S.reportVaultSourceMonths&&S.reportVaultSourceMonths().length);
+  return (connected&&!!historyChecked)||cloudLoaded;
+}
+function reportMonthWindowInfo(key,now,sourceChecked){
+  const month=S.reportMonth(key)||{},source=S.reportMonthSource?S.reportMonthSource(key):'missing';
+  const hasRecord=reportMonthHasRecord(key,month,source);
+  const monthExists=S.reportMonths().indexOf(key)>=0;
+  const draft=monthExists&&source==='local'&&!hasRecord;
+  const state=reportWindowState(key,now,{hasData:hasRecord,draft,
+    needsReview:hasRecord&&reportMonthNeedsReview(key,month,source),sourceChecked:!!sourceChecked});
+  const entry=WINDOW_TEXT[state],parts=typeof entry==='function'?entry(key):entry;
+  return {state,label:parts[0],tone:parts[1],detail:parts[2]||'',source,hasRecord};
+}
 /* The district prints its sheet with the form's numbering inside the label —
    “6.4 Full Blood Count”, “5.1.a Fresh”, “1. Blood Smears Plasmodium”. The number is
    the most reliable thing on the row, so it is tried first, then the wording with the
@@ -1598,9 +1828,11 @@ function matchSheet(rows){
       const total=c<=12?cell(16):c<=24?cell(27):cell(41+(districtOther?1:0));
       if(total!=null) out.total=total;
     } else if(hit.mode==='posage3'){
-      // The first four stool species show three age columns, not a separate total.
-      if(p!=null && n!=null && a!=null){out.pos=p+n+a;out.a0=p;out.a1=n;out.a2=a;}
-      else if(p!=null) out.pos=p;
+      // The district sheet gives three age cells, not a separate positive total.
+      // Show every entered age value in its own column; calculate positives only
+      // when all three age cells are present, never by treating 0–4 as the total.
+      if(p!=null)out.a0=p;if(n!=null)out.a1=n;if(a!=null)out.a2=a;
+      if(p!=null&&n!=null&&a!=null)out.pos=p+n+a;
     } else if(hit.mode==='pn'||hit.mode==='pn2'){
       if(p!=null) out.pos=p; if(n!=null) out.neg=n;
       if(hit.mode==='pn2'){if(a!=null) out.a0=a;if(b!=null) out.a1=b;}
@@ -1608,7 +1840,7 @@ function matchSheet(rows){
     return Object.keys(out).length?out:null;
   }
 
-  const values={}, detail={}, seen={}, unmatched=[], sourceWarnings=[];
+  const values={}, detail={}, seen={}, unmatched=[], sourceWarnings=[], unclearRows=[];
   const blood={}, bloodDetail=[];
   let rowsWithFigures=0, unclear=0;
   /* The sheet is built in blocks side by side — 5.1 Vaginal swab, 5.2 Urethral,
@@ -1630,7 +1862,7 @@ function matchSheet(rows){
     if(alt.id===hit.id||!agrees(rest,alt.label)) return hit;
     return alt;
   };
-  (rows||[]).forEach(row=>{
+  (rows||[]).forEach((row,rowIndex)=>{
     if(!row||!row.length) return;
     if(district && normLabel(row[35])==='8otherlabtests' && normLabel(row[40])==='positive' && normLabel(row[41])==='negative') districtOther=true;
     if(district && districtOther){
@@ -1670,14 +1902,41 @@ function matchSheet(rows){
         // Keep every unrecognised or duplicate other-test row for human review.
         // The two positions remain separate; a blank is not invented as zero.
         const pair=[num(row[40]),num(row[41])];
-        if(pair.some(n=>n!=null)) unmatched.push({label:String(cell).trim(),nums:pair,source:'district-other'});
+        if(pair.some(n=>n!=null)) unmatched.push({label:String(cell).trim(),nums:pair,source:'district-other',
+          sourceRow:Number(row._sourceRow)||rowIndex+1,sourceCell:sourceCell(rows,rowIndex,c),
+          figures:[{field:'positive',column:40},{field:'negative',column:41},{field:'workbook total',column:42}]
+            .map(item=>({field:item.field,cell:sourceCell(rows,rowIndex,item.column),value:num(row[item.column])}))});
       }
       if(!hit) continue;
       const v=district?districtValues(row,c,hit):figuresFor(hit.mode,nums);
       if(!v) continue;
       if(seen[hit.id]){ c=Math.max(c,0); continue; }
-      const want=hit.mode==='quant'?1:(hit.mode==='pn'?2:4);
-      if(hit.mode!=='quant'&&nums.length<want) unclear++;
+      const want=hit.mode==='quant'?1:hit.mode==='pn'?2:4;
+      const fieldNames=hit.mode==='pn2'?['positives','negatives','under 5','5 and over']
+        :hit.mode==='posage3'?['positives','0–4 years','5–15 years','16+ years']
+        :hit.mode==='pn'?['positives','negatives']:['total'];
+      let expectedCells=[];
+      if(district){
+        const columns=c>=10&&c<=12?[15,16,17,18]
+          :c>=22&&c<=24?[27,28,29,30]
+          :c===35?(districtOther?[40,41,42]:[39,40,41,42]):[];
+        if(hit.mode==='posage3'){
+          const ageColumns=c>=10&&c<=12?[15,16,17]:c>=22&&c<=24?[27,28,29]:districtOther&&c===35?[40,41,42]:[];
+          const ages=ageColumns.map((column,index)=>({field:['0–4 years','5–15 years','16+ years'][index],
+            cell:sourceCell(rows,rowIndex,column),value:num(row[column])}));
+          const complete=ages.length===3&&ages.every(item=>item.value!==null);
+          expectedCells=[{field:'positives (derived from age groups)',cell:null,
+            value:complete?ages.reduce((sum,item)=>sum+item.value,0):null,derivedFrom:ages.map(item=>item.cell)}].concat(ages);
+        }else expectedCells=columns.slice(0,want).map((column,i)=>({field:fieldNames[i],cell:sourceCell(rows,rowIndex,column),value:num(row[column])}));
+      }
+      const presentCount=district?expectedCells.filter(item=>item.cell!==null&&item.value!==null).length:nums.length;
+      if(hit.mode!=='quant'&&presentCount<want){
+        unclear++;
+        unclearRows.push({label:String(cell).trim(),mode:hit.mode,sourceRow:Number(row._sourceRow)||rowIndex+1,
+          sourceCell:sourceCell(rows,rowIndex,c),expected:want,present:presentCount,
+          figures:district?expectedCells:nums.map((value,i)=>({field:fieldNames[i]||'figure '+(i+1),cell:null,value})),
+          missing:district?expectedCells.filter(item=>item.cell===null||item.value===null).map(item=>item.field):[]});
+      }
       seen[hit.id]=1; values[hit.id]=v;
       detail[hit.id]={id:hit.id,label:hit.label,mode:hit.mode,v,nums};
       /* the sheet lays several blocks across one row, so the rest of the row is read
@@ -1696,20 +1955,21 @@ function matchSheet(rows){
       })();
       if(placed) rowsWithFigures++;
       else {
-        const label=(function(){
-          for(let c=0;c<row.length;c++){
-            const cell=row[c];
-            if(typeof cell==='string'&&cell.trim().length>=3&&!num(cell)) return cell.trim();
-          }
-          return '';
-        })();
-        if(label) unmatched.push({label,nums:nums.slice(0,6)});
+        let label='',labelColumn=-1;
+        for(let c=0;c<row.length;c++){
+          const cell=row[c];
+          if(typeof cell==='string'&&cell.trim().length>=3&&!num(cell)){label=cell.trim();labelColumn=c;break;}
+        }
+        if(label) unmatched.push({label,nums:nums.slice(0,6),sourceRow:Number(row._sourceRow)||rowIndex+1,
+          sourceCell:sourceCell(rows,rowIndex,labelColumn),
+          figures:row.map((value,column)=>({cell:sourceCell(rows,rowIndex,column),value:num(value)}))
+            .filter(item=>item.value!==null).slice(0,6)});
       }
     }
   });
   const matched=Object.keys(values).length;
   const population=populationFromRows(rows);
-  return {values,blood,bloodDetail,detail:Object.keys(detail).map(k=>detail[k]),matched,unmatched,unclear,sourceWarnings,
+  return {values,blood,bloodDetail,detail:Object.keys(detail).map(k=>detail[k]),matched,unmatched,unclear,unclearRows,sourceWarnings,
     population,catchment:population.value,
     skipped:Math.max(0,(rows||[]).length-rowsWithFigures-unmatched.length)};
 }
@@ -1734,7 +1994,10 @@ function previewHTML(r){
   }).join('');
   const bloodRows=(r.bloodDetail||[]).map(b=>'<div class="rep-imp-row"><span>'+U.esc('Blood group '+b.group)+'</span><span class="mono">'+
       S.REPORT_BLOOD_FIELDS.map((f,i)=>b.nums[i]!=null?f[0]+' '+b.nums[i]:'').filter(Boolean).join(' · ')+'</span></div>').join('');
-  const left=(r.unmatched||[]).map(x=>'<div class="rep-imp-row"><span class="rep-miss">'+U.esc(x.label)+'</span><span class="mono">'+x.nums.join(' · ')+'</span></div>').join('');
+  const left=(r.unmatched||[]).map(x=>'<div class="rep-imp-row"><span class="rep-miss">'+U.esc(x.label)+(x.sourceCell?' · '+U.esc(x.sourceCell):'')+'</span><span class="mono">'+x.nums.map(n=>n==null?'—':U.fmtNum(n)).join(' · ')+'</span>'
+    +(sourceFigureEvidence(x)?'<span class="xs faint">'+U.esc(sourceFigureEvidence(x))+'</span>':'')+'</div>').join('');
+  const unclearRows=(r.unclearRows||[]).map(x=>'<div class="rep-imp-row rep-imp-review"><span>'+U.esc(x.label||'Unclear source row')+(x.sourceCell?' · label '+U.esc(x.sourceCell):'')+'</span>'
+    +'<span class="mono">'+U.esc(sourceFigureEvidence(x))+'</span></div>').join('');
   const warnings=(r.sourceWarnings||[]).map(x=>'<div class="rep-imp-row" style="color:#b42318"><span>'+U.esc(x.label)+' · review'+(x.sourceRow?' · row '+x.sourceRow:'')+'</span><span class="mono">'
     +(x.kind==='total-mismatch'?'positive '+x.pos+' · negative '+x.neg+' · workbook total '+x.sourceTotal+' · sum '+x.calculated:'negative-column value '+x.neg+' · confirm whether this is a total')+'</span></div>').join('');
   return '<div class="small" style="margin-top:10px"><b>'+r.matched+'</b> examination'+(r.matched===1?'':'s')+' placed'
@@ -1742,6 +2005,7 @@ function previewHTML(r){
     +((r.unmatched||[]).length?' · <b>'+(r.unmatched||[]).length+'</b> row'+(r.unmatched.length===1?'':'s')+' with figures that found no line (kept, and listed for mapping)':'')+'</div>'
     +'<div class="rep-imp-list">'+(rows||'<p class="xs faint">Nothing matched yet — check that the sheet has its examination names in a column of their own.</p>')
       +(bloodRows?'<div class="rep-imp-sep">Section VIII · blood supply</div>'+bloodRows:'')
+      +(unclearRows?'<div class="rep-imp-sep">Incomplete source fields · labels and cell references retained</div>'+unclearRows:'')
       +(left?'<div class="rep-imp-sep">Not placed — the wording does not match the form</div>'+left:'')
       +(warnings?'<div class="rep-imp-sep">Needs review</div>'+warnings:'')+'</div>';
 }
@@ -1841,11 +2105,13 @@ function workbookModal(){
         let left=0;
         ready.slice().sort((a,b)=>a.key<b.key?-1:1).forEach(f=>{
           const identity=f.identity||{},identitySource=f.manualMonthOverride||identity.source==='missing'?'manual':identity.source==='identification'?'identification':'tab-name';
+          const sourceWarningCount=(f.match.sourceWarnings||[]).length,unmappedCount=(f.match.unmatched||[]).length,unclearCount=f.match.unclear||0;
           if(S.reportImportMonth(f.key,f.match.values,{meta:{source:'District workbook · sheet “'+f.name+'”',monthName:monthLabel(f.key).split(' ')[0],
             catchment:f.population&&f.population.value!==null?f.population.value:undefined,workbookTab:f.name,
             monthIdentitySource:identitySource,yearCell:identity.yearCell||null,monthCell:identity.monthCell||null,tabMonth:identity.tabMonth||null,
+            sourceStatus:sourceWarningCount||unmappedCount||unclearCount?'partial':'ok',sourceWarningCount,unmappedCount,unclearCount,
             ...(f.match.population&&f.match.population.ambiguous?{populationAmbiguous:true}:{})},
-            population:f.population,blood:f.match.blood,sourceReview:f.match.sourceWarnings})) { loaded++; ex+=f.match.matched; }
+            population:f.population,blood:f.match.blood,sourceReview:f.match.sourceWarnings,unclearRows:f.match.unclearRows})) { loaded++; ex+=f.match.matched; }
           S.reportStashUnmatched(f.key,f.match.unmatched||[]);
           left+=(f.match.unmatched||[]).length;
         });
@@ -1888,8 +2154,11 @@ function importModal(){
         const src=(el.querySelector('#impSrc').value||'').trim(),populationCell=r.population||{value:null,sourceCell:null};
         if(populationCell.ambiguous)return UI.toast('Nothing imported: the sheet has conflicting population cells. Review it in Excel first.',{type:'warn',duration:9000});
         const population={value:populationCell.value,sourceCell:populationCell.sourceCell||null,tab:src||'Pasted sheet',status:populationCell.value===null?'missing':'stated'};
+        const sourceWarningCount=(r.sourceWarnings||[]).length,unmappedCount=(r.unmatched||[]).length,unclearCount=r.unclear||0;
         if(!S.reportImportMonth(key,r.values,{meta:{source:src||('Loaded from the district workbook'),monthName:monthLabel(key).split(' ')[0],year:U.fyLabel?U.fyLabel():'',
-          catchment:population.value===null?undefined:population.value,workbookTab:src||'Pasted sheet'},population,blood:r.blood,sourceReview:r.sourceWarnings}))
+          catchment:population.value===null?undefined:population.value,workbookTab:src||'Pasted sheet',
+          sourceStatus:sourceWarningCount||unmappedCount||unclearCount?'partial':'ok',sourceWarningCount,unmappedCount,unclearCount},
+          population,blood:r.blood,sourceReview:r.sourceWarnings,unclearRows:r.unclearRows}))
           return UI.toast('Nothing imported: existing figures or population differ, or this device cannot edit.',{type:'warn',duration:9000});
         S.reportStashUnmatched(key,r.unmatched||[]);
         monthKey=key; close(); UI.toast(r.matched+' examinations loaded on this device; online storage not yet verified.',{type:'warn'}); renderInner(rootEl);
@@ -1995,25 +2264,65 @@ M.render=async function(root,params){
 /* The workbook is a protected snapshot, not a live connection to Excel. Refresh it
    only with an authorised private session; never copy it into the shared register. */
 function workbookButton(){
-  const P=LS.privateNames, allowed=!!(LS.auth.user&&LS.auth.user.id==='u1');
+  const P=LS.privateNames, adapter=LS.authAdapter;
+  if(adapter&&adapter.provider==='supabase-bff'){
+    const admin=!!(LS.auth.user&&LS.auth.user.role==='Admin'&&adapter.hasServerSession&&adapter.hasServerSession());
+    if(!admin)return '';
+    return '<button class="btn" data-report-cloud-refresh '+(historyLoading?'disabled':'')+' title="Read the official monthly rows through the server-backed session">'
+      +UI.ic('refresh-cw',15)+(historyLoading?'Reading…':'Refresh official months')+'</button>';
+  }
+  const allowed=!!(LS.auth.user&&LS.auth.user.id==='u1');
   if(!allowed) return '';
   if(P&&P.connected()) return '<button class="btn" data-private-reports data-report-refresh '+(historyLoading?'disabled':'')+' title="Read the district workbook copy again">'+UI.ic('refresh-cw',15)+(historyLoading?'Reading…':'Refresh data')+'</button>';
   return '<button class="btn" data-report-signin title="The district workbook copy loads during a private session">'+UI.ic('lock',15)+'Load district workbook</button>';
+}
+async function refreshCloudReports(button){
+  const adapter=LS.authAdapter;
+  if(!adapter||adapter.provider!=='supabase-bff'||!adapter.hasServerSession||!adapter.hasServerSession())
+    return UI.toast('Sign in to the server-backed account before refreshing official months',{type:'warn'});
+  if(!LS.auth.user||LS.auth.user.role!=='Admin')
+    return UI.toast('Official monthly history is available to Admin accounts only',{type:'warn'});
+  if(historyLoading)return;
+  historyLoading=true;historyError='';
+  if(button){button.disabled=true;button.textContent='Reading…';}
+  try{
+    const result=await LS.sync.vaultMerge();historyChecked=Date.now();
+    const loaded=S.reportVaultSourceMonths?S.reportVaultSourceMonths().length:0;
+    UI.toast(loaded+' official month'+(loaded===1?'':'s')+' loaded read-only; the shared register was not changed',
+      {type:result.conflicts&&result.conflicts.length?'warn':'ok',duration:7000});
+  }catch(error){
+    historyError=error&&error.message||'The server could not read the official monthly rows';
+    UI.toast('Official monthly history could not be refreshed: '+historyError,{type:'warn',duration:9000});
+  }finally{
+    historyLoading=false;
+    if(historyActive())renderInner(rootEl);
+  }
 }
 /* Where the months on screen come from, and when the workbook copy was last read —
    said plainly, in both states, so a month that is absent is never mistaken for a
    month that was never reported. */
 function fetchedLine(){
-  const P=LS.privateNames, connected=!!(P&&P.connected()), allowed=!!(LS.auth.user&&LS.auth.user.id==='u1');
+  const P=LS.privateNames, connected=!!(P&&P.connected()), adapter=LS.authAdapter;
   let text;
-  if(!allowed) text='Showing the months recorded on this device.';
-  else if(!connected) text='Showing the months recorded on this device. The district workbook copy — every tab of “Laboratory Monthly Reports” — loads after you sign in to the private project.';
-  else if(historyLoading) text='Reading the district workbook copy…';
-  else if(historyError) text='The district workbook copy could not be refreshed: '+historyError+' The months already loaded are unchanged.';
-  else{
-    const meta=P.reportMeta?P.reportMeta():null;
-    const copy=meta&&meta.fetchedAt?meta.fetchedAt:(meta&&meta.created_at?meta.created_at:null);
-    text='District workbook copy: '+(copy?'read from Drive '+U.relTime(copy):'time unknown')+(historyChecked?' · loaded on this device '+U.relTime(new Date(historyChecked).toISOString()):'')+'. A new tab appears here after the hourly refresh reads it.';
+  if(adapter&&adapter.provider==='supabase-bff'){
+    const admin=!!(LS.auth.user&&LS.auth.user.role==='Admin'&&adapter.hasServerSession&&adapter.hasServerSession());
+    const loaded=S.reportVaultSourceMonths?S.reportVaultSourceMonths().length:0;
+    if(!admin)text='Showing the months recorded on this device. Official workbook history requires a signed-in Admin account.';
+    else if(historyLoading)text='Reading official monthly rows through the server-backed session…';
+    else if(historyError)text='The official workbook rows could not be refreshed: '+historyError+' The local register is unchanged.';
+    else if(loaded)text='Official monthly workbook: '+loaded+' months read through the server-backed session · read-only · the shared register is unchanged.';
+    else text='Official monthly workbook rows have not been loaded in this session. Use “Refresh official months” to read them without changing the register.';
+  }else{
+    const allowed=!!(LS.auth.user&&LS.auth.user.id==='u1');
+    if(!allowed) text='Showing the months recorded on this device.';
+    else if(!connected) text='Showing the months recorded on this device. The district workbook copy — every tab of “Laboratory Monthly Reports” — loads after you sign in to the private project.';
+    else if(historyLoading) text='Reading the district workbook copy…';
+    else if(historyError) text='The district workbook copy could not be refreshed: '+historyError+' The months already loaded are unchanged.';
+    else{
+      const meta=P.reportMeta?P.reportMeta():null;
+      const copy=meta&&meta.fetchedAt?meta.fetchedAt:(meta&&meta.created_at?meta.created_at:null);
+      text='District workbook copy: '+(copy?'read from Drive '+U.relTime(copy):'time unknown')+(historyChecked?' · loaded on this device '+U.relTime(new Date(historyChecked).toISOString()):'')+'. A new tab appears here after the hourly refresh reads it.';
+    }
   }
   return '<p class="xs faint rep-fetched" data-report-fetched role="status">'+U.esc(text)+'</p>';
 }
@@ -2027,22 +2336,28 @@ function kigaliMonth(now){
 }
 function windowStrip(sm){
   const P=LS.privateNames, connected=!!(P&&P.connected());
-  const checked=connected&&!!historyChecked;
+  const cloudLoaded=!!(S.reportVaultSourceMonths&&S.reportVaultSourceMonths().length);
+  const checked=reportSourceChecked();
   const known=S.reportMonths().slice().sort(), current=kigaliMonth();
   const first=known.length?known[0]:current;
   let start=monthAdd(current,-11); if(first<start) start=first;
   if(sm.key<start) start=sm.key;
   const chips=[], end=sm.key>current?sm.key:current;
   for(let k=start;k<=end;k=monthAdd(k,1)){
-    const has=known.indexOf(k)>=0;
-    const state=reportWindowState(k,Date.now(),{hasData:has,sourceChecked:checked});
-    const entry=WINDOW_TEXT[state], pair=typeof entry==='function'?entry(k):entry;
-    const label=typeof pair[0]==='function'?pair[0](k):pair[0];
-    chips.push('<button type="button" class="rep-win-chip'+(k===sm.key?' on':'')+'" data-month="'+k+'" data-state="'+state+'" title="'+U.esc(label)+'">'
-      +'<span class="mono xs">'+U.esc(monthLabel(k))+'</span>'+(has?monthSourceBadge(k):'')+'<span class="pill '+pair[1]+'">'+U.esc(label)+'</span></button>');
+    const info=reportMonthWindowInfo(k,Date.now(),checked);
+    const sourceBadge=info.hasRecord?monthSourceBadge(k):'';
+    const title=info.label+(info.detail?' · '+info.detail:'');
+    chips.push('<button type="button" class="rep-win-chip'+(k===sm.key?' on':'')+'" data-month="'+k+'" data-state="'+U.esc(info.state)+'"'
+      +' aria-pressed="'+(k===sm.key?'true':'false')+'" aria-label="'+U.esc(monthLabel(k)+', '+title)+'" title="'+U.esc(title)+'">'
+      +'<span class="rep-win-top"><span class="rep-win-month mono">'+U.esc(monthLabel(k))+'</span>'+sourceBadge+'</span>'
+      +'<span class="rep-win-state" data-tone="'+U.esc(info.tone)+'"><i aria-hidden="true"></i>'+U.esc(info.label)+'</span>'
+      +(info.detail?'<span class="rep-win-detail">'+U.esc(info.detail)+'</span>':'')+'</button>');
   }
-  return '<div class="rep-win" data-report-window><div class="rep-win-head xs faint">Reporting window'+(connected?'':' — district workbook copy not loaded on this device')+'</div>'
-    +'<div class="rep-win-row">'+chips.join('')+'</div></div>';
+  const sourceNote=cloudLoaded?' · official workbook rows loaded read-only'
+    :connected?' · protected workbook history available after refresh':' · official workbook history not loaded on this device';
+  return '<div class="rep-win" data-report-window><div class="rep-win-heading"><div><b>Reporting window</b>'
+    +'<span class="rep-win-head-note">Choose a month to open its return</span></div><span class="rep-win-source xs faint">'+U.esc(sourceNote)+'</span></div>'
+    +'<div class="rep-win-row" role="group" aria-label="Monthly reporting status">'+chips.join('')+'</div></div>';
 }
 function historyStatus(){
   const connected=!!(LS.privateNames&&LS.privateNames.connected());
@@ -2097,5 +2412,5 @@ M.month=()=>pickMonth();
 /* Test seams — the reader and the matcher are the one place a workbook can be
    misread, so they are reachable from the harness without going through the DOM. */
 M.__read={monthFromName,monthFromRows,monthFromIdentification,monthIdentity,identificationFields,matchSheet,parsePasted,figureText,districtSchema,catchmentPopulation,populationFromRows,resolvePopulationRecords,populationWarningsForItems};
-M.__window={reportDeadline,reportWindowState,monthAdd,WINDOW_TEXT};
+M.__window={reportDeadline,reportWindowState,reportMonthWindowInfo,monthAdd,WINDOW_TEXT};
 })();

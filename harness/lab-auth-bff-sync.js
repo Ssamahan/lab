@@ -16,8 +16,10 @@ const {boot,ok,done}=require('./env');
  S.settings().cloud.password='legacy-password-must-not-be-sent';
  w.sessionStorage.setItem('labSystems.names.open.v1',JSON.stringify({until:Date.now()+60000,by:'kelvin'}));
  w.fetch=async(url,options)=>{direct.push({url:String(url),options});throw Error('unexpected direct network call');};
+ const reportMonth={month:'2026-11',meta:{source:'District monthly workbook',tab:'month:2026-11',sourceStatus:'partial',rowCount:77,sourceWarningCount:0,unmappedCount:1,unclearCount:15},values:{x64:{total:1364}},blood:{},sourceReview:[]};
  w.LSBff={base:()=>'/api/lab-auth',signIn:async()=>({ok:true,user:{username:'kelvin',name:'Server Kelvin',role:'Admin'},expires_at:new Date(Date.now()+3600000).toISOString()}),signOut:async()=>({ok:true}),rest:async(path,options)=>{
   calls.push({path,options});
+  if(String(path).startsWith('lab_report_months?'))return {ok:true,status:200,json:async()=>[{ym:'2026-11',data:reportMonth,updated_at:'2026-12-10T19:05:40Z'}],text:async()=>''};
   return {ok:true,status:200,json:async()=>[{id:'ruli-dh',data:S.db(),revision:42,updated_at:'2026-10-20T00:00:00Z'}],text:async()=>''};
  }};
  const authenticated=await serverSignIn('kelvin','test-password',{remember:false});
@@ -25,22 +27,33 @@ const {boot,ok,done}=require('./env');
  ok(!('passHash' in w.LS.auth.user)&&!('totpSecret' in w.LS.auth.user),'BFF identity does not inherit local password or TOTP material');
  ok(!w.LS.auth.namesOpen()&&w.sessionStorage.getItem('labSystems.names.open.v1')===null,'BFF sign-in closes an old device-local patient-name unlock');
  ok(serverHasSession(),'the verified server login activates the guarded BFF sync capability');
+ const registerBeforeReports=JSON.stringify(S.db()),queueBeforeReports=S.pendingChanges();
+ const reportMerge=await SY.vaultMerge();
+ ok(reportMerge.readOnly&&reportMerge.added===0&&reportMerge.updated===0,'server-backed report history is exposed only as a read-only overlay');
+ ok(calls.some(call=>call.path==='lab_report_months?select=ym,data,updated_at,updated_by&order=ym.asc&limit=100'),
+  'the official monthly report is requested through the strict BFF projection');
+ ok(S.reportMonthSource('2026-11')==='cloud'&&S.reportMonth('2026-11').values.x64.total===1364,
+  'a partial workbook row is displayed with its mapped figures');
+ ok(S.reportMonth('2026-11').meta.unmappedCount===1&&S.reportMonth('2026-11').meta.unclearCount===15,
+  'review counts remain visible alongside the mapped source month');
+ ok(JSON.stringify(S.db())===registerBeforeReports&&S.pendingChanges()===queueBeforeReports,
+  'the read-only source fetch changes neither the shared register nor its pending queue');
  SY.startLive();
  ok(SY.liveState().on,'background polling can start after the server session is verified');
  SY.stopLive();
  const config=SY.config();
  ok(config.email===''&&config.password==='', 'BFF sync config never exposes legacy browser email/password values');
- ok(SY.vaultConfigured()===false,'the Phase 1 BFF explicitly disables legacy direct-REST monthly report vault access');
- ok(SY.vaultStatus().configured===false,'reports cannot display direct-REST vault availability from unrelated sync configuration');
- await SY.vaultMerge().then(()=>{throw Error('BFF mode unexpectedly allowed direct monthly-vault REST access');},error=>ok(/Phase 2/.test(error.message),'report-vault fetch fails closed with the Phase 2 deferral notice'));
+ ok(SY.vaultConfigured()===true,'the server-backed report table is available only through the authenticated BFF route');
+ ok(SY.vaultStatus().configured===true,'the report UI can distinguish its BFF source from direct-REST settings');
  const vaultSave=await SY.vaultPushAll();
  ok(vaultSave.ok===false&&/Phase 2/.test(vaultSave.reason),'report-vault save fails closed without a BFF route');
  const ping=await SY.ping();
  ok(ping.ok&&ping.remote.revision===42,'connection test uses the guarded BFF register route');
- ok(calls[0].path.includes('id=eq.ruli-dh')&&calls[0].path.includes('select=id,revision,updated_at'),'BFF version-check request matches the Edge Function route contract');
+ ok(calls.some(call=>call.path.includes('id=eq.ruli-dh')&&call.path.includes('select=id,revision,updated_at')),'BFF version-check request matches the Edge Function route contract');
  const diagnosed=await SY.diagnose();
  ok(diagnosed.some(row=>row.label==='Verified sign-in'&&row.ok)&&diagnosed.some(row=>row.label==='Register endpoint'&&row.ok),'BFF setup check verifies the server session and register route');
  w.LS.authAdapter.hasServerSession=()=>false;
+ await SY.vaultMerge().then(()=>{throw Error('BFF report refresh unexpectedly worked without a server session');},error=>ok(/Phase 2/.test(error.message),'report-vault fetch still fails closed until the server session is verified'));
  const noSession=await SY.diagnose();
  ok(noSession.some(row=>row.label==='Verified sign-in'&&!row.ok),'BFF diagnostics refuse register access without a verified server session');
  w.LS.authAdapter=null;

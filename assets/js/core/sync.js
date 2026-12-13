@@ -1614,8 +1614,14 @@ SY.recoverPbf=async function(row){
    new phone, and a register that was started again. */
 const VAULT='lab_report_months';
 const VAULT_DISABLED='Online monthly report history is disabled in the Phase 1 server-backed build. Local months remain on this device; report-table access is deferred to Phase 2 pending a reviewed server authorization path.';
-SY.vaultConfigured=()=>!serverAuthMode()&&SY.configured();
+SY.vaultConfigured=()=>SY.configured()&&(!serverAuthMode()||bffAuthMode());
+SY.vaultReadOnly=()=>serverAuthMode();
 function requireVaultAccess(){ if(serverAuthMode()) throw new Error(VAULT_DISABLED); }
+function requireVaultReadAccess(){
+  if(serverAuthMode()&&(!bffAuthMode()||!LS.authAdapter||
+     !(LS.authAdapter.hasServerSession&&LS.authAdapter.hasServerSession())))
+    throw new Error(VAULT_DISABLED);
+}
 SY.vaultPushMonth=async function(ym,doc){
   requireVaultAccess();
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
@@ -1640,6 +1646,19 @@ SY.vaultPushMonth=async function(ym,doc){
   return true;
 };
 SY.vaultPull=async function(){
+  if(serverAuthMode()){
+    requireVaultReadAccess();
+    if(!window.LSBff||typeof window.LSBff.rest!=='function') throw new Error(VAULT_DISABLED);
+    const path=VAULT+'?select=ym,data,updated_at,updated_by&order=ym.asc&limit=100';
+    const response=await window.LSBff.rest(path,{method:'GET'});
+    if(!response||!response.ok){
+      const status=Number(response&&response.status)||0;
+      throw new Error(status===401||status===403?'The server did not authorize the monthly workbook read.':'Vault read failed ('+status+')');
+    }
+    const rows=await response.json();
+    if(!Array.isArray(rows)||rows.length>100) throw new Error('Vault returned an invalid monthly workbook response.');
+    return rows;
+  }
   requireVaultAccess();
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
   const q=VAULT+'?select=ym,data,updated_at,updated_by&order=ym.asc';
@@ -1666,7 +1685,8 @@ SY.vaultPushAll=async function(){
 };
 /* Add months this device does not have. Different existing documents require review. */
 SY.vaultMerge=async function(){
-  requireVaultAccess();
+  const serverReadOnly=serverAuthMode();
+  if(serverReadOnly&&!bffAuthMode()) throw new Error(VAULT_DISABLED);
   const rows=await SY.vaultPull();
   /* Keep shape-checked workbook-tagged rows available as a read-only in-memory
      preview. A differing local month stays intact; the view can then show the online
@@ -1678,6 +1698,18 @@ SY.vaultMerge=async function(){
   });
   if(S.setReportVaultSource) S.setReportVaultSource(workbook);
   const localMonths=S.reportLocalMonths?S.reportLocalMonths():S.reportMonths();
+  if(serverReadOnly){
+    /* The Phase 1 BFF route is read-only. Show the signed-in Admin the workbook row
+       as an in-memory overlay, but never copy a month into the shared register or
+       schedule a register write from this refresh. */
+    const conflicts=[];
+    rows.forEach(row=>{
+      if(!row||typeof row.ym!=='string'||!row.data||localMonths.indexOf(row.ym)<0)return;
+      const local=S.reportLocalMonth?S.reportLocalMonth(row.ym):S.reportMonth(row.ym);
+      if(JSON.stringify(local)!==JSON.stringify(row.data))conflicts.push(row.ym);
+    });
+    return {ok:true,added:0,updated:0,conflicts,total:rows.length,readOnly:true};
+  }
   const have=S.reportMonths();
   const add=[], newer=[];
   rows.forEach(row=>{

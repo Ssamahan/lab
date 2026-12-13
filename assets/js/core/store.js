@@ -2991,6 +2991,7 @@ S.reportImportMonth=function(key, values, extra){
     db.reporting=db.reporting||{lines:[],months:{}};
     const m=db.reporting.months[key]||(db.reporting.months[key]=reportBlank(key));
     m.meta=Object.assign({},m.meta||{},ex.meta||{});
+    if(Array.isArray(ex.unclearRows))m.unclearRows=JSON.parse(JSON.stringify(ex.unclearRows));
     if(ex.population){
       m.population=JSON.parse(JSON.stringify(ex.population));
       if(ex.population.value===null)delete m.meta.catchment;

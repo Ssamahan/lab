@@ -136,11 +136,15 @@ async function signOut(){
 }
 function rest(path,options){
   const route=String(path||'').replace(/^\/+/, '');
-  if(!/^lab_registers(?:\?|$)/.test(route)||/[\\\r\n]/.test(route))
+  options=options||{};
+  const method=String(options.method||'GET').toUpperCase();
+  const reportQuery='lab_report_months?select=ym,data,updated_at,updated_by&order=ym.asc&limit=100';
+  const isRegister=/^lab_registers(?:\?|$)/.test(route);
+  const isReportRead=route===reportQuery&&method==='GET'&&options.body===undefined;
+  if((!isRegister&&!isReportRead)||/[\\\r\n]/.test(route))
     return Promise.reject(new Error('The secure sync endpoint refused this request.'));
   const rootUrl=base();
   if(!rootUrl) return Promise.reject(new Error('Secure sync is not configured.'));
-  options=options||{};
   const headers={'apikey':String(shared.key||''),'Content-Type':'application/json'};
   const extra=options.extra||{};
   /* The BFF accepts only the optimistic-lock header from callers. Supabase's REST
@@ -149,7 +153,7 @@ function rest(path,options){
   const ifMatch=extra['If-Match']||extra['if-match'];
   if(ifMatch)headers['If-Match']=String(ifMatch);
   return timedFetch(rootUrl+'/rest/v1/'+route,{
-    method:options.method||'GET',
+    method,
     headers,
     body:options.body,
     cache:'no-store',

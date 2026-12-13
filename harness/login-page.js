@@ -3,6 +3,7 @@
    credential is ever logged, persisted, or echoed in a result. */
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{JSDOM,VirtualConsole}=require('jsdom');
 const ROOT=path.resolve(__dirname,'..');
+const VERSION=require(path.join(ROOT,'package.json')).version;
 const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
 (async()=>{
   const errors=[];const vc=new VirtualConsole();
@@ -37,7 +38,7 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   assert(/--lab-canvas:#FAFAF9/.test(tokens)&&/--lab-accent:#0F5FA8/.test(tokens)&&/--lab-ok:#15803D/.test(tokens)&&/--lab-ink:#1C1917/.test(tokens),'shared design tokens');
   assert(/\[data-theme="ink"\]/.test(tokens),'dark theme through tokens');
   /* the Command Center sheet is requested by css-late.js (same ?v= as the page), after the first paint */
-  assert(/assets\/css\/lab-tokens\.css\?v=6\.9\.213/.test(read('index.html'))&&/assets\/css\/command-center\.css'\+suffix/.test(read('assets/js/core/css-late.js')),'both pages load the shared tokens');
+  assert(new RegExp(`assets\\/css\\/lab-tokens\\.css\\?v=${VERSION}`).test(read('index.html'))&&/assets\/css\/command-center\.css'\+suffix/.test(read('assets/js/core/css-late.js')),'both pages load the shared tokens');
   assert(/\.login-submit\{[^}]*height:48px!important/.test(css),'48px primary button');assert(/font-size:16px/.test(css),'sign-in inputs avoid mobile browser zoom');
   assert(/@media\(max-width:1023px\)/.test(css)&&/\.auth-trust\{display:none\}/.test(css),'single-column sign-in and hidden trust card below 1024px');
   assert(/prefers-reduced-motion/.test(css),'reduced motion');
@@ -65,7 +66,7 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   assert.match(d.querySelector('#auth .login-standard').textContent,/Offline-first\s*·\s*ISO 15189 aligned/);
   assert.match(d.querySelector('#auth .login-help').textContent,/Need account help or a password reset\? Contact the laboratory manager/);
   assert.doesNotMatch(d.querySelector('#auth .login-help').innerHTML,/email-login|staff-password-reset|sysadmin-preview|staff-catalog/);
-  assert.match(d.querySelector('#auth .login-foot').textContent,/v6\.9\.213/);
+  assert.match(d.querySelector('#auth .login-foot').textContent,new RegExp(`v${VERSION}`));
   assert.equal(d.getElementById('authSessionExpired').hidden,true);assert.equal(d.getElementById('authOffline').hidden,true);
 
   /* Double submit is suppressed at the form boundary until the pending auth result settles. */

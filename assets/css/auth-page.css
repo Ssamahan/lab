@@ -13,9 +13,12 @@
 #auth.auth-refresh .login-main{width:min(100%,400px);margin:0 auto}
 #auth.auth-refresh .login-status-slot{min-height:0;margin-bottom:0;display:grid;align-content:start;gap:6px}
 #auth.auth-refresh .login-status-slot:has(.login-status:not([hidden])){margin-bottom:10px}
-#auth.auth-refresh .login-status{padding:11px 13px;border:1px solid var(--lab-border);border-radius:9px;background:var(--lab-surface);font:var(--lab-caption)}
+#auth.auth-refresh .login-status{display:flex;align-items:flex-start;gap:9px;padding:10px 13px;border:1px solid var(--lab-border);border-radius:9px;background:var(--lab-surface);font:var(--lab-caption)}
+#auth.auth-refresh .login-status::before{content:"";flex:0 0 8px;width:8px;height:8px;margin-top:4px;border-radius:50%;background:var(--lab-muted)}
 #auth.auth-refresh .login-offline{color:var(--lab-info);border-color:color-mix(in srgb,var(--lab-info) 35%,var(--lab-border))}
+#auth.auth-refresh .login-offline::before{background:var(--lab-info)}
 #auth.auth-refresh .login-expired{color:var(--lab-warn);border-color:color-mix(in srgb,var(--lab-warn) 35%,var(--lab-border))}
+#auth.auth-refresh .login-expired::before{background:var(--lab-warn)}
 #auth.auth-refresh .auth-card{width:100%;padding:clamp(22px,4vw,34px);border:1px solid var(--lab-border);border-radius:var(--lab-card-radius);background:var(--lab-surface);box-shadow:var(--lab-shadow);color:var(--lab-ink);box-sizing:border-box;animation:none}
 #auth.auth-refresh .login-eyebrow{margin:0 0 9px;color:var(--lab-accent);font:650 11px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.1em;text-transform:uppercase}
 #auth.auth-refresh .auth-card h1{margin:0;color:var(--lab-ink);font:var(--lab-display);letter-spacing:-.025em}

@@ -1,3 +1,8 @@
+# v6.9.214
+
+- Add Admin-only, read-only monthly report history with source-first provenance and a compact report view.
+- Remove the Command Center's red sync freshness panel and stop polling its status every second; keep the compact badge and retry action without layout flicker.
+
 # v6.9.178
 
 Security corrective actions (see docs/elevation-plan.md for the audit they answer):

@@ -467,6 +467,26 @@ export function createHandler(config) {
       return cookieResponse(503, { ok: false, error: 'logout_unconfirmed' }, clearSessionCookies());
     return cookieResponse(200, { ok: true }, clearSessionCookies());
   }
+  async function handleReportMonths(request, url) {
+    if (request.method !== 'GET') return fail(405, 'method_not_allowed');
+    const session = await authorize(request);
+    if (session.error) return session.error;
+    if (session.role !== 'Admin') return fail(403, 'not_authorized');
+    const expected = { select: 'ym,data,updated_at,updated_by', order: 'ym.asc', limit: '100' };
+    const params = [...url.searchParams.entries()];
+    if (params.length !== Object.keys(expected).length ||
+        Object.entries(expected).some(([key, value]) => url.searchParams.get(key) !== value))
+      return fail(400, 'invalid_request');
+    try {
+      const query = new URLSearchParams(expected);
+      const rows = await call(`/rest/v1/lab_report_months?${query}`, { token: session.token });
+      if (!Array.isArray(rows) || rows.length > 100) return fail(502, 'report_read_failed');
+      return json(200, rows);
+    } catch (error) {
+      return fail(Number(error && error.status) === 401 ? 401 : Number(error && error.status) === 403 ? 403 : 502,
+        'report_read_failed');
+    }
+  }
   async function handleRegister(request, url) {
     const session = await authorize(request);
     if (session.error) return session.error;
@@ -535,6 +555,7 @@ export function createHandler(config) {
       if (routePath === '/session' && request.method === 'GET') return handleSession(request);
       if (routePath === '/logout' && request.method === 'POST') return handleLogout(request);
       if (routePath === '/rest/v1/lab_registers') return handleRegister(request, url);
+      if (routePath === '/rest/v1/lab_report_months') return handleReportMonths(request, url);
       return fail(404, 'not_found');
     } catch (_) {
       return fail(503, 'auth_service_unavailable');

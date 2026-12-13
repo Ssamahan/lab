@@ -100,49 +100,45 @@ function header(){
    +'<p class="cc-date"><span data-cc-date>'+esc(date)+'</span> · <time data-cc-clock>—:—</time> <small>Africa/Kigali</small></p></div>'
    +'<div class="cc-head-actions"><span class="cc-sync" data-cc-sync data-tone="local" role="status" aria-live="polite"><span class="cc-dot" aria-hidden="true"></span><span data-cc-sync-label>On this device</span></span>'
    +'<button type="button" class="cc-search" data-cc-search title="Search screens, samples and actions"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button></div>'
-   /* the cause, in plain words, and when this device last exchanged something with the shared copy */
-   +'<p class="cc-sync-line" data-cc-sync-line role="status" aria-live="polite" hidden></p>'
    +'</header>';
 }
-/* One badge, the same four words everywhere (LS.sync.badge): Offline / Syncing / Synced /
-   Failed, with "N to sync" while work is queued and nothing is wrong. On failure the cause
-   is in the badge's title and a Retry now button sits beside it; the line under it says
-   when this device last exchanged something with the shared copy. */
+/* One badge, the same words everywhere. A failure stays red until the retry succeeds,
+   so the Command Center does not flash between its error and syncing colours. */
 function syncBadge(){
   const SY=LS.sync;
   if(!SY||!SY.badge) return navigator.onLine===false?{tone:'offline',label:'Offline'}:{tone:'local',label:'On this device'};
   try{ return SY.badge(); }catch(e){ return {tone:'local',label:'Not synced yet'}; }
 }
-function syncLine(b){
-  if(!b) return '';
-  if(b.tone==='synced') return b.lastSyncedAt?('Last synced '+LSU.relTime(b.lastSyncedAt)):'';
-  if(b.tone==='failed') return (b.cause?b.cause+' ':'')+(b.lastSyncedAt?('Last synced '+LSU.relTime(b.lastSyncedAt)+'.'):'Nothing has been exchanged with the shared copy from this device yet.');
-  if(b.tone==='offline') return 'Everything you record is kept on this device and goes to the shared copy when the connection returns.';
-  if(b.tone==='pending') return b.queued===1?'1 change is waiting to go to the shared copy.':(b.queued||0)+' changes are waiting to go to the shared copy.';
-  return '';
-}
 function paintSync(root){
   const el=root.querySelector('[data-cc-sync]'); if(!el) return;
-  const b=syncBadge(); el.setAttribute('data-tone',b.tone);
-  el.title=b.cause||('Shared copy: '+b.label);
-  const l=el.querySelector('[data-cc-sync-label]'); if(l) l.textContent=b.label;
+  const b=syncBadge();
+  const unresolvedError=!!(b.cause&&b.tone==='syncing');
+  const tone=unresolvedError?'failed':String(b.tone||'local');
+  const label=unresolvedError?'Failed':b.label;
+  if(el.getAttribute('data-tone')!==tone) el.setAttribute('data-tone',tone);
+  const title=b.cause||('Shared copy: '+b.label);
+  if(el.title!==title) el.title=title;
+  const l=el.querySelector('[data-cc-sync-label]'); if(l&&l.textContent!==label) l.textContent=label;
   let retry=el.parentElement.querySelector('[data-cc-retry]');
-  if(b.tone==='failed'||b.tone==='offline'){
+  if(tone==='failed'||tone==='offline'){
     if(!retry){ retry=document.createElement('button'); retry.type='button'; retry.className='cc-retry'; retry.setAttribute('data-cc-retry',''); retry.textContent='Retry now';
       retry.onclick=()=>{ if(LS.sync&&LS.sync.retryNow) LS.sync.retryNow(); };
       el.insertAdjacentElement('afterend',retry); }
-    retry.hidden=false;
-  } else if(retry) retry.hidden=true;
-  const line=el.closest('.cc-header')&&el.closest('.cc-header').querySelector('[data-cc-sync-line]');
-  if(line){ const t=syncLine(b); line.textContent=t; line.hidden=!t; }
+    if(retry.hidden) retry.hidden=false;
+  } else if(retry&&!retry.hidden) retry.hidden=true;
 }
 function paintClock(root){
   const c=root.querySelector('[data-cc-clock]'); if(!c) return;
   const now=new Date();
-  c.textContent=now.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Africa/Kigali'});
-  c.setAttribute('datetime',now.toISOString());
+  const time=now.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Africa/Kigali'});
+  if(c.textContent!==time){
+    c.textContent=time;
+    const minute=new Date(now); minute.setSeconds(0,0);
+    c.setAttribute('datetime',minute.toISOString());
+  }
   const d=root.querySelector('[data-cc-date]');
-  if(d) d.textContent=now.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',timeZone:'Africa/Kigali'});
+  const date=now.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',timeZone:'Africa/Kigali'});
+  if(d&&d.textContent!==date) d.textContent=date;
 }
 
 /* ——— Needs attention ———————————————————————————————— */
@@ -403,10 +399,18 @@ function catchmentBody(){
     ?current.populationStatus==='carried'?'Carried · not an annual baseline':'Not recorded'
     :U.fmtNum(current.population);
   const currentCaption=current.population===null?'January report · '+current.year:'people · '+current.year;
+  const currentSource=current.populationTab||current.populationCell
+    ?[current.populationTab?'Tab '+populationSourceTab(current.populationTab):'',current.populationCell?'Cell '+current.populationCell:''].filter(Boolean).join(' · ')
+    :current.populationStatus==='carried'
+      ?'Carried · '+(current.populationSourceMonth||'source month not recorded')
+      :current.hasJanuaryReport
+        ?current.populationOrigin==='cloud'?'Source cell not included in official aggregate':'Source cell not recorded'
+        :'No January report on file';
   const chart=rows.some(row=>row.population!==null)
     ?'<div class="cc-pop-chart" data-catchment-chart></div>'
     :'<div class="chart-empty">No January population values are available to chart.</div>';
-  return '<div class="cc-pop-overview"><div class="cc-pop-stat"><span>Most recent January</span><b>'+currentPopulation+'</b><small>'+currentCaption+'</small></div>'
+  return '<div class="cc-pop-overview"><div class="cc-pop-stat cc-pop-current" data-population-current><span>Most recent January</span><b>'+currentPopulation+'</b><small>'+currentCaption+'</small>'
+    +'<small class="cc-pop-source" data-population-source'+(current.populationCell?' data-population-source-cell="'+esc(current.populationCell)+'"':'')+'>'+esc(currentSource)+'</small></div>'
     +'<div class="cc-pop-stat cc-pop-change"><span>Change from prior year</span>'+change+'</div></div>'
     +chart
     +'<div class="dt-scroll"><table class="cc-table cc-pop-table" aria-label="Annual January catchment population"><thead><tr><th scope="col">Report</th><th scope="col" class="num">Population</th><th scope="col" class="num">Change</th><th scope="col">Source tab / cell</th></tr></thead><tbody>'+table+'</tbody></table></div>'
@@ -702,8 +706,10 @@ M.layout=layoutDash;
 function wireLive(root){
   paintClock(root); paintSync(root);
   timers.push(setInterval(()=>{ if(document.body.contains(root)) paintClock(root); },1000));
-  timers.push(setInterval(()=>{ if(!document.body.contains(root)) return; const b=syncBadge(); if(b.tone==='syncing'||b.tone==='failed'||b.tone==='offline'||b.retryIn) paintSync(root); },1000));
-  timers.push(setInterval(()=>{ if(document.body.contains(root)) paintSync(root); },30000));
+  /* Status paints are event-driven; a per-second poll made retries flash in the header. */
+  const repaintSync=()=>{ if(document.body.contains(root)) paintSync(root); };
+  window.addEventListener('ls:changed',repaintSync); window.addEventListener('ls:saved',repaintSync);
+  timers.push({clear(){ window.removeEventListener('ls:changed',repaintSync); window.removeEventListener('ls:saved',repaintSync); }});
   const online=()=>{ if(!document.body.contains(root)) return; paintSync(root); const o=root.querySelector('[data-cc-offline]'); if(o){ o.hidden=navigator.onLine!==false; o.innerHTML='You\'re offline'+offlineTime()+'. Everything you record is kept on this device and syncs when the network returns.'; } root.querySelectorAll('.cc-block').forEach(b=>b.setAttribute('data-offline',navigator.onLine===false?'true':'false')); };
   window.addEventListener('online',online); window.addEventListener('offline',online);
   timers.push({clear(){ window.removeEventListener('online',online); window.removeEventListener('offline',online); }});
@@ -724,7 +730,7 @@ function wireLive(root){
   timers.push(setInterval(()=>{ if(document.body.contains(root)) maybeLoadCatchmentSource(root); },60000));
 }
 /* "Updated … ago" captions follow the clock; they never move the layout. */
-function paintStamps(root){ root.querySelectorAll('[data-stamp]').forEach(el=>{ el.textContent='Updated '+ago(el.getAttribute('data-stamp')); }); }
+function paintStamps(root){ root.querySelectorAll('[data-stamp]').forEach(el=>{ const text='Updated '+ago(el.getAttribute('data-stamp')); if(el.textContent!==text) el.textContent=text; }); }
 M.render=function(root,params){
   catchmentRoot=root;
   clearTimers();

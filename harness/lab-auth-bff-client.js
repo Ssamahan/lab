@@ -40,10 +40,15 @@ async function clientAt(origin){
  assert.equal(calls[2].options.headers.Authorization,undefined,'browser bearer credentials cannot bypass the opaque session cookie');
  assert.equal(calls[2].options.headers.apikey,'public-test-key');
  assert.equal(calls[2].options.credentials,'include');
+ await w.LSBff.rest('lab_report_months?select=ym,data,updated_at,updated_by&order=ym.asc&limit=100');
+ assert.equal(calls[3].url,'/api/lab-auth/rest/v1/lab_report_months?select=ym,data,updated_at,updated_by&order=ym.asc&limit=100',
+  'the browser can request only the fixed official monthly-report projection');
+ assert.equal(calls[3].options.method,'GET');
+ await assert.rejects(()=>w.LSBff.rest('lab_report_months?select=ym,data,updated_at,updated_by&order=ym.asc&limit=100',{method:'POST',body:'[]'}),/refused/);
+ await assert.rejects(()=>w.LSBff.rest('lab_report_months?select=ym,data'),/refused/);
  const logout=await w.LSBff.signOut();
  assert.equal(logout.ok,true,'successful BFF logout is distinguishable from a network failure');
- assert.equal(calls[3].url,'/api/lab-auth/logout');
- await assert.rejects(()=>w.LSBff.rest('lab_report_months?select=ym,data'),/refused/);
+ assert.equal(calls[4].url,'/api/lab-auth/logout');
  await assert.rejects(()=>w.LSBff.rest('rpc/lab_admin_write_register'),/refused/);
  dom.window.close();
  const cookieRejected=await clientAt('https://lab.smhnklvn.workers.dev/');

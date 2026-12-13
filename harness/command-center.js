@@ -13,6 +13,8 @@ const assert=require('node:assert/strict'),{boot}=require('./env');
   assert.match(root.querySelector('.cc-eyebrow').textContent,/Admin/,'role shown in header');
   assert.match(root.querySelector('[data-cc-clock]').textContent,/^\d\d:\d\d$/,'Kigali clock');
   assert(root.querySelector('[data-cc-search]'),'search button');
+  assert.equal(root.querySelectorAll('[data-cc-sync]').length,1,'Command Center renders one sync indicator');
+  const globalSync=d.getElementById('syncChip');assert(!globalSync||globalSync.hidden,'the shared shell sync chip is hidden on the Command Center');
   assert.equal(state('attention'),'ready');assert.equal(state('kpis'),'ready');assert.equal(state('today'),'ready');assert.equal(state('network'),'ready');
   assert.equal(root.querySelectorAll('.cc-kpi').length,6,'six KPI cards');
   const today=block('today').textContent;assert(/On duty by post/.test(today)&&/Night duty/.test(today)&&/Scheduled today/.test(today),'today panel sections');
@@ -65,17 +67,22 @@ const assert=require('node:assert/strict'),{boot}=require('./env');
   const badge=b=>{ SY.configured=()=>true; SY.badge=()=>Object.assign({tone:'synced',label:'Synced',cause:null,retryIn:null,queued:0,lastSyncedAt:null},b); w.dispatchEvent(new w.Event('online')); };
   badge({tone:'syncing',label:'Syncing…'});w.LS.modules.dash.render(root,{});await new Promise(r=>setTimeout(r,80));
   assert.match(root.querySelector('[data-cc-sync-label]').textContent,/Syncing/);
+  assert(!root.querySelector('.cc-sync-line'),'there is no secondary red sync detail block');
   badge({tone:'pending',label:'2 to sync',queued:2});assert.match(root.querySelector('[data-cc-sync-label]').textContent,/2 to sync/);
-  assert.match(root.querySelector('[data-cc-sync-line]').textContent,/2 changes are waiting/);
   badge({tone:'synced',label:'Synced',lastSyncedAt:new Date().toISOString()});assert.match(root.querySelector('[data-cc-sync-label]').textContent,/^Synced$/);
-  assert.match(root.querySelector('[data-cc-sync-line]').textContent,/^Last synced /);
-  /* Failed: the cause is on the line, Retry now is a button beside the badge */
-  badge({tone:'failed',label:'Failed',cause:'The shared copy did not answer within 10 seconds.',lastSyncedAt:new Date(Date.now()-3600e3).toISOString(),gaveUp:true});
+  assert(!root.querySelector('.cc-sync-line'),'healthy freshness never adds a flashing status block');
+  /* Failed: keep the actionable cause in the badge tooltip and Retry now action. */
+  const reason='The shared copy did not answer within 10 seconds.';
+  badge({tone:'failed',label:'Failed',cause:reason,lastSyncedAt:new Date(Date.now()-3600e3).toISOString(),gaveUp:true});
   assert.equal(root.querySelector('[data-cc-sync]').getAttribute('data-tone'),'failed');
   assert.match(root.querySelector('[data-cc-sync-label]').textContent,/^Failed$/);
-  assert.match(root.querySelector('[data-cc-sync-line]').textContent,/did not answer within 10 seconds/);
-  assert.match(root.querySelector('[data-cc-sync-line]').textContent,/Last synced /);
+  assert.match(root.querySelector('[data-cc-sync]').title,/did not answer within 10 seconds/);
+  assert(!root.querySelector('.cc-sync-line'),'failure state does not insert a red detail block');
   const retry=root.querySelector('[data-cc-retry]');assert(retry&&!retry.hidden,'Retry now is offered when the sync has failed');
+  badge({tone:'syncing',label:'Syncing…',cause:reason});
+  assert.equal(root.querySelector('[data-cc-sync]').getAttribute('data-tone'),'failed','an automatic retry does not flash the badge to a different colour');
+  assert.match(root.querySelector('[data-cc-sync-label]').textContent,/^Failed$/,'the unresolved failure label stays steady while retrying');
+  assert(retry&&!retry.hidden,'the retry action does not blink out during an automatic retry');
   let retried=false;SY.retryNow=()=>{retried=true;return Promise.resolve({ok:true});};retry.click();assert(retried,'Retry now calls LS.sync.retryNow');
   badge({tone:'synced',label:'Synced'});assert(root.querySelector('[data-cc-retry]').hidden,'and hides again once synced');
   Object.assign(SY,saved);
@@ -90,5 +97,26 @@ const assert=require('node:assert/strict'),{boot}=require('./env');
   assert.equal(root.querySelectorAll('.cc-quick-btn').length,4,'technologist quick actions');
   assert(!d.querySelector('.nav-item[data-tab="revenue"]'),'technologist rail hides training revenue');
   A.user=admin;w.LS.shell.build();
-  console.log('command-center: header, attention strip, honest KPI/empty/error/offline states, trends with two periods, sync badge and role-aware navigation pass');
+  /* Catchment figures stay source-first. A missing BFF denominator must not be
+     borrowed from another month or dressed up as a current population. */
+  const reportFns={months:S.reportMonths,month:S.reportMonth,population:S.reportPopulation,source:S.reportMonthSource};
+  const privateConnected=w.LS.privateNames&&w.LS.privateNames.connected;
+  if(w.LS.privateNames)w.LS.privateNames.connected=()=>false;
+  S.reportMonths=()=>['2027-01','2026-01'];
+  S.reportMonth=key=>({month:key,meta:{}});
+  S.reportPopulation=key=>key==='2026-01'
+    ?{value:115897,sourceCell:'B14',tab:'Jan 26',status:'stated'}
+    :{value:null,sourceCell:null,tab:null,status:'missing'};
+  S.reportMonthSource=key=>key==='2027-01'?'cloud':'local';
+  await render();
+  const population=root.querySelector('[data-population-card] .cc-pop-current');
+  const populationRows=root.querySelectorAll('.cc-pop-table tbody tr');
+  assert(populationRows.length===2&&/Jan 26/.test(populationRows[0].cells[3].textContent)&&/B14/.test(populationRows[0].cells[3].textContent),
+    'population history retains the tab and source cell beside its real figure');
+  assert.match(population.textContent,/Not recorded/,'missing official population is not replaced with a prior denominator');
+  assert.match(population.querySelector('[data-population-source]').textContent,/not included in official aggregate/,
+    'missing aggregate provenance is reported as absent rather than invented');
+  S.reportMonths=reportFns.months;S.reportMonth=reportFns.month;S.reportPopulation=reportFns.population;S.reportMonthSource=reportFns.source;
+  if(w.LS.privateNames)w.LS.privateNames.connected=privateConnected;
+  console.log('command-center: header, attention strip, honest KPI/empty/error/offline states, trends with two periods, one sync indicator, population provenance and role-aware navigation pass');
  }finally{await new Promise(r=>setTimeout(r,100));dom.window.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
