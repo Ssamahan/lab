@@ -70,13 +70,14 @@ const assert=require('node:assert/strict'),{boot}=require('./env');
   badge({tone:'pending',label:'2 to sync',queued:2});assert.match(root.querySelector('[data-cc-sync-label]').textContent,/2 to sync/);
   assert.match(root.querySelector('[data-cc-sync-line]').textContent,/2 changes are waiting/);
   badge({tone:'synced',label:'Synced',lastSyncedAt:new Date().toISOString()});assert.match(root.querySelector('[data-cc-sync-label]').textContent,/^Synced$/);
-  assert.match(root.querySelector('[data-cc-sync-line]').textContent,/^Last synced /);
-  /* Failed: the cause is on the line, Retry now is a button beside the badge */
+  assert(root.querySelector('[data-cc-sync-line]').hidden,'healthy sync hides the noisy red freshness block');
+  assert.doesNotMatch(root.querySelector('[data-cc-sync-line]').textContent,/Last synced/,'healthy header does not print a relative sync timestamp');
+  /* Failed: keep the actionable cause, without a ticking freshness timestamp. */
   badge({tone:'failed',label:'Failed',cause:'The shared copy did not answer within 10 seconds.',lastSyncedAt:new Date(Date.now()-3600e3).toISOString(),gaveUp:true});
   assert.equal(root.querySelector('[data-cc-sync]').getAttribute('data-tone'),'failed');
   assert.match(root.querySelector('[data-cc-sync-label]').textContent,/^Failed$/);
   assert.match(root.querySelector('[data-cc-sync-line]').textContent,/did not answer within 10 seconds/);
-  assert.match(root.querySelector('[data-cc-sync-line]').textContent,/Last synced /);
+  assert.doesNotMatch(root.querySelector('[data-cc-sync-line]').textContent,/Last synced /);
   const retry=root.querySelector('[data-cc-retry]');assert(retry&&!retry.hidden,'Retry now is offered when the sync has failed');
   let retried=false;SY.retryNow=()=>{retried=true;return Promise.resolve({ok:true});};retry.click();assert(retried,'Retry now calls LS.sync.retryNow');
   badge({tone:'synced',label:'Synced'});assert(root.querySelector('[data-cc-retry]').hidden,'and hides again once synced');
