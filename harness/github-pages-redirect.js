@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const ROOT=path.resolve(__dirname,'..');
+const VERSION=require(path.join(ROOT,'package.json')).version;
 const source=fs.readFileSync(path.join(ROOT,'assets/js/core/github-pages-redirect.js'),'utf8');
 function redirects(url,isOnline=true){
  const destinations=[];
@@ -35,7 +36,7 @@ const index=fs.readFileSync(path.join(ROOT,'index.html'),'utf8');
 assert(index.indexOf('assets/js/core/github-pages-redirect.js')<index.indexOf('assets/js/core/css-late.js'),
  'the redirect runs before the console boot scripts');
 const sw=fs.readFileSync(path.join(ROOT,'sw.js'),'utf8');
-assert(sw.includes("'./assets/js/core/github-pages-redirect.js?v=6.9.214'"),
+assert(sw.includes(`'./assets/js/core/github-pages-redirect.js?v=${VERSION}'`),
  'the offline shell caches the redirect decision script');
 const reset=fs.readFileSync(path.join(ROOT,'reset.html'),'utf8');
 assert(reset.includes('id="backup"')&&reset.includes('localStorage.getItem'),
