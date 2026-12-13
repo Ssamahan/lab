@@ -712,6 +712,10 @@ function normaliseAssessors(){
   (db.pbfSchedule||[]).forEach(fix); (db.pbfVisits||[]).forEach(fix);
 }
 function ensureSeeded(){
+  /* The baseline migration is a register write, not part of rendering. A public or
+     reviewer session must see the saved copy as-is and must not be shown a write
+     denial for an automatic migration it cannot approve. */
+  if(!LS.auth||!LS.auth.can||!LS.auth.can('edit'))return;
   const db=S.db();
   /* One-time: the seeded plan and the confirmed visits carried a placeholder
      assessor (“District PBF team”). There is a real person behind it — whoever is

@@ -1,15 +1,10 @@
 /* ============================================================================
-   LAB SYSTEMS · SHARED REGISTER — the coordinates a visitor reads from
+   LAB SYSTEMS · DEPLOYMENT COORDINATES
    ----------------------------------------------------------------------------
-   These are NOT secrets. A Supabase publishable key is designed to be public: it
-   identifies the project, and row-level security decides what it may touch. It is
-   safe in a repository and safe in a browser; the secret key (`sb_secret_…`) is the
-   one that must never appear here.
-
-   Used for exactly one purpose: when somebody opens the app as a visitor, the
-   console reads the shared register from this project — read-only, pull-only, never
-   a write. Leave `endpoint` empty to switch that off, and a visitor sees only the
-   sample register stored in their own browser.
+   These are NOT secrets. A Supabase publishable key identifies the project; row-level
+   security decides what it may touch. Register traffic in this build goes through the
+   authenticated same-origin BFF. Anonymous visitor reads are retired; the browser must
+   not use this key to fetch the register directly.
    ========================================================================== */
 window.LS_SHARED = {
   endpoint: 'https://lkjwztvhmzhasclmlocx.supabase.co',

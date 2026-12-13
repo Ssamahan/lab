@@ -82,6 +82,12 @@ assert.equal(deploy.assets.run_worker_first,true,'Cloudflare must run the route 
  const assets={fetch:async request=>{staticCalls++;return new Response('static:'+new URL(request.url).pathname,{status:200});}};
  const staticResponse=await handler(new Request(origin+'/'),{ASSETS:assets});
  assert.equal(await staticResponse.text(),'static:/');
+ const visitorPage=await handler(new Request(origin+'/visitor-view.html'),{ASSETS:assets});
+ assert.equal(visitorPage.status,302,'the standalone visitor page is redirected before the asset binding');
+ assert.equal(visitorPage.headers.get('location'),origin+'/#/signin');
+ assert.match(visitorPage.headers.get('cache-control')||'',/no-store/);
+ const visitorAlias=await handler(new Request(origin+'/VISITOR-VIEW%2EHTML'),{ASSETS:assets});
+ assert.equal(visitorAlias.status,302,'encoded and case-varied visitor routes also redirect');
  const retired=['email-login.html','invite.html','staff-access.html','staff-catalog.html','staff-password-reset.html','sysadmin-preview.html'];
  for(const file of retired){
   const deniedPage=await handler(new Request(origin+'/'+file),{ASSETS:assets});

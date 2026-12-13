@@ -191,6 +191,10 @@ self.addEventListener('fetch', event => {
   // including offline fallback. Never serve another user's cached response.
   if (req.headers.has('authorization') || /(?:^|\/)(?:api|auth\/v1|rest\/v1|functions\/v1)(?:\/|$)/i.test(url.pathname)) return;
   if (url.pathname.endsWith('/sw.js')) return;
+  if (/\/visitor-view(?:\.html)?$/i.test(url.pathname)) {
+    event.respondWith(Promise.resolve(Response.redirect(new URL('./#/signin',url).toString(),302)));
+    return;
+  }
 
   // Navigations: network first, fall back to cached shell (deep links included)
   if (req.mode === 'navigate') {

@@ -6,6 +6,12 @@ const {boot,ok,done}=require('./env');
  }});
  const SY=w.LS.sync,S=w.LS.store,calls=[],direct=[];
  const authAdapter=w.LS.authAdapter;
+ ok(w.document.getElementById('app').hidden&&w.document.getElementById('auth').hidden&&
+  !w.document.getElementById('landing').hidden,
+  'an unauthenticated BFF boot remains on the static landing');
+ let bootReadDenied=false;
+ try{await SY.pull();}catch(error){bootReadDenied=/authorised account/.test(error.message);}
+ ok(bootReadDenied,'an unauthenticated BFF boot cannot read register data');
  const serverSignIn=authAdapter.signIn.bind(authAdapter);
  const serverHasSession=authAdapter.hasServerSession.bind(authAdapter);
  SY.stopLive();
@@ -65,8 +71,8 @@ const {boot,ok,done}=require('./env');
  const directMfa=await SY.secureMfaAdminSync('legacy-browser-token');
  ok(!directAdmin.ok&&/Direct Supabase admin sync is disabled/.test(directAdmin.reason),'staged admin sync cannot bypass the BFF through a browser-held Supabase token');
  ok(!directMfa.ok&&/Direct Supabase admin sync is disabled/.test(directMfa.reason),'staged strict-MFA sync cannot bypass the BFF in the server-auth build');
- let staffBareDenied=false;
- try{await SY.pullBare();}catch(error){staffBareDenied=/Direct Supabase reads are disabled/.test(error.message);}
+  let staffBareDenied=false;
+  try{await SY.pullBare();}catch(error){staffBareDenied=/Anonymous register reads are disabled/.test(error.message);}
  ok(staffBareDenied,'staff cannot fall back to an anonymous direct register read in BFF mode');
  ok(direct.length===0,'blocked staged admin transports and staff bare reads make no direct network calls');
  const tally=await SY.remoteTally();
@@ -116,22 +122,38 @@ const {boot,ok,done}=require('./env');
  const missingClientResult=await missingClientLogout;
  ok(missingClientResult.ok===false&&!serverHasSession(),'logout without the BFF client fails visibly and immediately clears the local server-session capability');
  w.LSBff=savedClient;
- await serverSignIn('kelvin','test-password',{remember:false});
- w.LS.auth.enterAsVisitor();
- ok(w.LS.auth.isVisitor()&&!serverHasSession(),'switching to visitor mode clears the staff server capability');
- let visitorFetch=null;
- w.fetch=async(url,options)=>{
-  direct.push({url:String(url),options});visitorFetch=options;
-  return new Response(JSON.stringify([{id:'ruli-dh',data:S.db(),revision:42,updated_at:'2026-10-20T00:00:00Z'}]),{status:200,headers:{'content-type':'application/json'}});
- };
- const visitorRead=await SY.pullBare();
- ok(visitorRead&&visitorRead.revision===42,'visitor mode retains its read-only key-based register read');
- ok(visitorFetch.headers.apikey===w.LS_SHARED.key&&!visitorFetch.headers.Authorization,'visitor reads use only the publishable key, never the staff session token');
- let visitorWriteDenied=false;
- try{await SY.push();}catch(error){visitorWriteDenied=/read-only visitor/.test(error.message);}
- ok(visitorWriteDenied,'visitor mode remains unable to publish through the BFF or direct REST');
- w.fetch=async(url,options)=>{direct.push({url:String(url),options});throw Error('unexpected direct network call');};
- await serverSignIn('kelvin','test-password',{remember:false});
+  await serverSignIn('kelvin','test-password',{remember:false});
+  const verifiedUser=w.LS.auth.user;
+  const refusedGuestEntry=w.LS.auth.enterAsVisitor();
+  ok(refusedGuestEntry.ok===false&&w.LS.auth.user===verifiedUser&&!w.LS.auth.isVisitor()&&serverHasSession(),
+    'the legacy guest action cannot discard or weaken a verified staff session');
+  const directBeforeGuestAttempts=direct.length;
+  const deniedVisitorRead=await SY.visitorRead();
+  const deniedVisitorPoll=await SY.visitorSync();
+  let bareReadDenied=false;
+  try{await SY.pullBare();}catch(error){bareReadDenied=/Anonymous register reads are disabled/.test(error.message);}
+  ok(!deniedVisitorRead.ok&&!deniedVisitorPoll.ok&&bareReadDenied,
+    'anonymous register reads and polling are retired even for a verified staff session');
+  const verifiedCheck=authAdapter.hasServerSession;
+  authAdapter.hasServerSession=()=>false;
+  w.LS.auth.user={id:'u1',username:'kelvin',name:'Local seed owner',role:'Admin'};
+  w.location.hash='#/samples';
+  await w.LS.shell.route();
+  let localUserReadDenied=false;
+  try{await SY.pull();}catch(error){localUserReadDenied=/Sign in to the shared sync service first/.test(error.message);}
+  ok(w.document.getElementById('app').hidden&&w.document.getElementById('auth').hidden&&
+    !w.document.getElementById('landing').hidden,
+    'an unverified device-local Admin cannot open a BFF deep link and is returned to the static landing');
+  w.LS.auth.user=Object.assign({},w.LS.auth.VISITOR,{visitor:true});
+  await w.LS.shell.route();
+  let spoofedReadDenied=false;
+  try{await SY.pull();}catch(error){spoofedReadDenied=/authorised account/.test(error.message);}
+  authAdapter.hasServerSession=verifiedCheck;
+  w.LS.auth.user=verifiedUser;
+  await go('#/samples');
+  ok(localUserReadDenied&&spoofedReadDenied&&direct.length===directBeforeGuestAttempts,
+    'a device-local Admin or legacy visitor marker cannot bypass BFF authentication or trigger direct Supabase traffic');
+  w.fetch=async(url,options)=>{direct.push({url:String(url),options});throw Error('unexpected direct network call');};
  let failedPollCalls=0;
  w.LSBff.rest=async(path,options)=>{
   failedPollCalls++;

@@ -8,7 +8,7 @@ const {chromium}=require('playwright-core'),binary=require('@sparticuz/chromium'
   await page.goto('http://127.0.0.1:8000/#/staff?tab=data');
   await page.waitForFunction(()=>window.__lsBooted&&window.LS&&LS.store&&LS.shell);
   await page.evaluate(()=>{
-   LS.sync.stopLive();LS.auth.user={id:'u1',username:'test',name:'Test',role:'Admin'};
+   LS.sync.stopLive();LS.authAdapter.hasServerSession=()=>true;LS.auth.user={id:'u1',username:'test',name:'Test',role:'Admin'};
    ['auth','landing'].forEach(id=>document.getElementById(id).hidden=true);document.getElementById('app').hidden=false;
    LS.store.setPatientName('backup-sample','test private name');LS.store.db().trainings.push({id:'test-backup',title:'test private training'});
    localStorage.setItem('labSystems.travelClearances.local.v1',JSON.stringify([{id:'mission'}]));

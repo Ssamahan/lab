@@ -16,7 +16,7 @@ const OUT=path.resolve(__dirname,'../deliverables/login-redesign');fs.mkdirSync(
     for(const theme of ['porcelain','ink']){
       for(const width of [360,768,1280]){
         await page.setViewportSize({width,height:width<768?780:width===768?1024:900});
-        await page.goto('http://127.0.0.1:8000/#/login');await page.locator('#authUser').waitFor({state:'visible'});
+        await page.goto('http://127.0.0.1:8000/#/login');await page.locator('#landSignIn').waitFor({state:'visible'});await page.locator('#landSignIn').click();await page.locator('#authUser').waitFor({state:'visible'});
         await page.evaluate(t=>{LS.store.settings().theme=t;LS.store.save();LS.shell.applyTheme();},theme);
         await page.waitForTimeout(350);
         const facts=await page.evaluate(()=>{
@@ -37,7 +37,7 @@ const OUT=path.resolve(__dirname,'../deliverables/login-redesign');fs.mkdirSync(
     }
     /* States on a phone. */
     await page.setViewportSize({width:360,height:780});
-    await page.goto('http://127.0.0.1:8000/#/login');await page.locator('#authUser').waitFor({state:'visible'});
+    await page.goto('http://127.0.0.1:8000/#/login');await page.locator('#landSignIn').waitFor({state:'visible'});await page.locator('#landSignIn').click();await page.locator('#authUser').waitFor({state:'visible'});
     await page.evaluate(()=>{LS.store.settings().theme='porcelain';LS.store.save();LS.shell.applyTheme();});
     await page.locator('#authUser').fill('nobody');await page.locator('#authPass').fill('not-the-password');
     await page.evaluate(()=>{const f=document.getElementById('authForm');f.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});

@@ -104,17 +104,13 @@ async function init(){
       try{if(window.LS.sync&&LS.sync.restart)LS.sync.restart();}catch(e){console.warn('sync restart',e);}
     }
     /* Read the session at the moment the splash ends, not when it starts: a
-       sign-in that completes during the animation must not be overruled. */
-    const sessionUser=()=>LS.auth.user;
-    /* Where the address bar points decides the first screen.
-       - no session and a console route in the hash → the sign-in screen
-       - #/signin or #/welcome                             → those screens
-       - anything else, including a bare address           → the public overview
-       A visitor therefore never meets a login wall to read about the department. */
+       sign-in that completes during the animation must not be overruled. Legacy
+       visitor sessions are not authenticated sessions and never open the console. */
+    const sessionUser=()=>!!(LS.shell&&typeof LS.shell.isAuthenticated==='function'&&LS.shell.isAuthenticated());
     const hash=(location.hash||'').replace(/^#\/?/,'').split('?')[0];
-    const wantsSignIn=/^(signin|login)$/i.test(hash);
     const wantsOverview=/^(welcome|overview|home)$/i.test(hash);
-    const consoleRoute=!!(LS.shell&&LS.shell.ROUTES&&LS.shell.ROUTES[hash]);
+    /* A signed-out deep link may keep its hash so that the requested destination is
+       available after sign-in, but it never renders the register or a public snapshot. */
     /* The splash is lifted when the first screen is on, whoever draws it: the shell is
        told to call finish() once it has drawn (the console waits for its sheets first),
        and this watcher catches any other path that shows a screen. */
@@ -132,20 +128,13 @@ async function init(){
              the splash stays until they are applied and the first screen is on. */
           if(wantsOverview&&LS.landing) whenCss(()=>{ LS.landing.show(); finish(); });
           else LS.shell.afterAuth(finish);
-        }
-        else if(consoleRoute){
-          /* A console link with no session opens the same page as a visitor: read-only,
-             with the strip offering Sign in. Nobody meets a wall. The splash stays until
-             the read-only console is on screen (see above). */
-          if(LS.landing) LS.landing.enterAsVisitor(finish);
-          else { LS.auth.enterAsVisitor(); LS.shell.afterAuth(finish); }
-        }
-        /* Signed out, the device opens the sign-in page (also at #/login). The public
-           overview stays one tap away — “Overview” on the sign-in page, or #/welcome. */
-        else{
+        }else{
+          /* Every signed-out URL, including a console deep link, shows only the static
+             landing. Its explicit Sign in button opens auth; the hash remains available
+             so staff can continue to their requested destination after authentication. */
           finish();
-          if(LS.landing) LS.landing.signIn();
-          else { document.getElementById('auth').hidden=false; LS.auth.mount(()=>LS.shell.afterAuth()); }
+          if(LS.landing) LS.landing.show();
+          else { document.getElementById('auth').hidden=true; document.getElementById('app').hidden=true; }
         }
       }, wait);
     };

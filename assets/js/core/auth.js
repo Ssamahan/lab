@@ -79,27 +79,18 @@ const USERS=[
   {id:'u5', name:'Gakenke Review Panel', role:'Reviewer', username:'reviewer', passHash:'pbkdf2$310000$ad36d71e4eff6be157cb362a28df70d7$e291679730b4d74a644511951bf6b9e8e18031766558d910f2ce8f280224fb3a', email:'', staffId:null, title:'District review panel', twoFactor:false}
 ];
 A.users=USERS;
-/* A VISITOR is a real Viewer, not an account: the register opens read-only with
-   export and download, and three surfaces are never mounted — Training Revenue,
-   the Settings tab and the Data & sync tab. No password, no write, no cloud —
-   and the register this role reads is redacted first (see store.js). */
+/* Legacy visitor marker retained only so old tabs/sessions can be identified and
+   rejected. A signed-out browser must not enter the register as an anonymous reader. */
 A.VISITOR={id:'u0', name:'Visitor', role:'Viewer', username:'visitor', email:'', staffId:null,
-  title:'Public visitor · read only', twoFactor:false, visitor:true};
+  title:'Unauthenticated legacy session', twoFactor:false, visitor:true};
 A.isVisitor=function(){ return !!(A.user && A.user.visitor); };
 A.enterAsVisitor=function(){
-  let logoutResult=null;
-  if(LS.authAdapter&&LS.authAdapter.provider==='supabase-bff'&&A.user&&!A.isVisitor())
-    logoutResult=A.logout();
-  else if(A.closeNames)A.closeNames();
-  A.user=A.VISITOR;
-  A.session={userId:'u0', visitor:true, started:Date.now(), last:Date.now(),
-    expires:Date.now()+1000*60*60*8, persist:false, method:'visitor'};
-  try{ sessionStorage.setItem(SESSION_KEY, JSON.stringify(A.session)); }catch(e){}
-  if(logoutResult&&typeof logoutResult.then==='function')logoutResult.then(result=>{
-    if(result&&result.ok===false&&LS.ui&&LS.ui.toast)
-      LS.ui.toast('Visitor view is open, but the server could not confirm staff sign-out. Reconnect and sign out before leaving this device.',{type:'warn',duration:10000});
-  }).catch(()=>{if(LS.ui&&LS.ui.toast)LS.ui.toast('Visitor view is open, but server sign-out could not be confirmed.',{type:'warn',duration:10000});});
-  return A.user;
+  if(A.user&&A.user.visitor){
+    A.user=null;A.session=null;
+    try{localStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(SESSION_KEY);}catch(_){}
+  }
+  if(!A.user&&LS.landing&&LS.landing.show)LS.landing.show();
+  return {ok:false,reason:'Sign in with an authorised account to open the register.'};
 };
 A.ROLES=['Admin','Manager','Technologist','Reviewer','Viewer'];
 A.user=null;
@@ -181,9 +172,15 @@ A.init=function(){
   A.applySavedRoles();
   let s=null;
   try{ s=JSON.parse(localStorage.getItem(SESSION_KEY)||sessionStorage.getItem(SESSION_KEY)||'null'); }catch(e){}
+  if(s&&s.visitor){
+    /* A visitor session from an older public build is not authentication. Remove both
+       possible copies before sync starts so it cannot trigger an anonymous data read. */
+    try{localStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(SESSION_KEY);}catch(_){}
+    s=null;
+  }
   if(s && s.expires && s.expires>Date.now()){
     A.session=s;
-    A.user=s.visitor?A.VISITOR:(USERS.find(u=>u.id===s.userId)||null);
+    A.user=USERS.find(u=>u.id===s.userId)||null;
     if(A.user) A.touch();
   } else { A.session=null; A.user=null; }
   return A.user;

@@ -90,7 +90,7 @@ function expireServerSession(){
   try{document.dispatchEvent(new CustomEvent('lab:auth-expired'));}catch(_){}
   try{if(LS.ui&&LS.ui.toast)LS.ui.toast('Server sign-in expired. Your local records and queued changes are still here; sign in again before syncing.',{type:'warn',duration:9000});}catch(_){}
   let routed=false;
-  try{if(LS.landing&&LS.landing.signIn){LS.landing.signIn();routed=true;}}catch(_){}
+  try{if(LS.landing&&LS.landing.show){LS.landing.show();routed=true;}}catch(_){}
   if(!routed)try{if(LS.shell&&LS.shell.refresh)LS.shell.refresh();}catch(_){}
   return true;
 }

@@ -23,24 +23,37 @@ async function boot(hash, opts){
   const dom=new JSDOM(html,{
     url:'http://localhost/'+(hash||''), runScripts:'dangerously', resources:new Loader(),
     pretendToBeVisual:true, virtualConsole:vc,
-    beforeParse(window){ if(opts.seed) opts.seed(window); } });
+    beforeParse(window){
+      if(provider==='supabase-bff')window.fetch=async()=>({ok:false,status:401,
+        json:async()=>({ok:false,error:'signed_out'}),text:async()=>'{"ok":false,"error":"signed_out"}'});
+      if(opts.seed) opts.seed(window);
+    } });
   const w=dom.window;
   w.matchMedia=w.matchMedia||(()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}}));
   w.ResizeObserver=w.ResizeObserver||class{observe(){} unobserve(){} disconnect(){}};
   await new Promise(r=>setTimeout(r,700));
-  const ready=()=>w.LSU&&w.LS&&w.LS.auth&&w.LS.shell&&w.document.querySelector('#app h1, #app .page-head h1');
+  const ready=()=>w.LSU&&w.LS&&w.LS.auth&&w.LS.shell&&w.document.querySelector(
+    '#app h1, #app .page-head h1, #auth:not([hidden]), #landing:not([hidden])');
   for(let i=0;i<120 && !ready();i++) await new Promise(r=>setTimeout(r,100));
   if(!ready()) throw new Error('app did not boot: '+errors.join(' | '));
-  /* the tests exercise the console, not the sign-in form */
-  w.eval("LS.auth.user={id:'u1',username:'kelvin',name:'Kelvin SAMAHANI',role:'Admin'};");
-  ['auth','landing'].forEach(id=>{const e=w.document.getElementById(id); if(e) e.hidden=true;});
-  const app=w.document.getElementById('app'); if(app) app.hidden=false;
-  w.LS.shell.route();
-  await new Promise(r=>setTimeout(r,250));
-  /* The export engine (sheets.js) is fetched on demand since 6.9.211; suites that read
-     LS.sheets directly are testing its output, not the loader, so hand it to them. */
-  if(w.LS.shell&&w.LS.shell.ensureCore&&!(w.LS&&w.LS.sheets)){ try{ await w.LS.shell.ensureCore('sheets'); }catch(e){} }
-  return {dom,w,errors,go:async(h)=>{ w.location.hash=h; w.LS.shell.route(); await new Promise(r=>setTimeout(r,350)); }};
+  /* Most suites exercise the local console, not the sign-in form. A BFF fixture must
+     remain signed out until the test explicitly stubs a verified server session. */
+  if(provider==='local'){
+    w.eval("LS.auth.user={id:'u1',username:'kelvin',name:'Kelvin SAMAHANI',role:'Admin'};");
+    ['auth','landing'].forEach(id=>{const e=w.document.getElementById(id); if(e) e.hidden=true;});
+    w.LS.shell.afterAuth();
+    await new Promise(r=>setTimeout(r,250));
+    /* The export engine (sheets.js) is fetched on demand since 6.9.211; suites that read
+       LS.sheets directly are testing its output, not the loader, so hand it to them. */
+    if(w.LS.shell&&w.LS.shell.ensureCore&&!(w.LS&&w.LS.sheets)){ try{ await w.LS.shell.ensureCore('sheets'); }catch(e){} }
+  }
+  return {dom,w,errors,go:async(h)=>{
+    w.location.hash=h;
+    const app=w.document.getElementById('app');
+    if(app&&app.hidden&&w.LS.shell.isAuthenticated&&w.LS.shell.isAuthenticated())w.LS.shell.afterAuth();
+    else w.LS.shell.route();
+    await new Promise(r=>setTimeout(r,350));
+  }};
 }
 let pass=0, fail=0; const fails=[];
 function ok(cond,label,extra){ if(cond){ pass++; console.log('  ✓ '+label); } else { fail++; fails.push(label); console.log('  ✗ '+label+(extra!==undefined?'  → '+extra:'')); } }

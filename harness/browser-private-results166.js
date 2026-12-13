@@ -10,7 +10,7 @@ const binary=require('@sparticuz/chromium');
   await page.goto('http://127.0.0.1:8000/#/dash');
   await waitFor(page,()=>window.__lsBooted&&window.LS&&LS.shell);
   await page.evaluate(()=>{
-   LS.sync.stopLive(); LS.auth.user={id:'u1',name:'Test manager',role:'Admin'};
+   LS.sync.stopLive(); LS.authAdapter.hasServerSession=()=>true; LS.auth.user={id:'u1',name:'Test manager',role:'Admin'};
    ['auth','landing'].forEach(id=>document.getElementById(id).hidden=true);
    document.getElementById('app').hidden=false;
    window.__privateTestConnected=true;

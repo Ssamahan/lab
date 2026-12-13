@@ -16,17 +16,24 @@ const RETIRED_STATIC_PATHS = new Set([
   '/sysadmin-preview', '/sysadmin-preview.html'
 ]);
 
-function isRetiredStaticPath(pathname) {
+function normalizedStaticPath(pathname) {
   let decoded = String(pathname || '/');
   for (let i = 0; i < 2; i++) {
     try {
       const next = decodeURIComponent(decoded);
       if (next === decoded) break;
       decoded = next;
-    } catch (_) { return false; }
+    } catch (_) { return null; }
   }
-  const normalized = '/' + decoded.split('/').filter(Boolean).join('/').toLowerCase();
-  return RETIRED_STATIC_PATHS.has(normalized);
+  return '/' + decoded.split('/').filter(Boolean).join('/').toLowerCase();
+}
+function isRetiredStaticPath(pathname) {
+  const normalized = normalizedStaticPath(pathname);
+  return !!normalized && RETIRED_STATIC_PATHS.has(normalized);
+}
+function isPrivateVisitorRoute(pathname) {
+  const normalized = normalizedStaticPath(pathname);
+  return normalized === '/visitor-view' || normalized === '/visitor-view.html';
 }
 
 function corsHeaders(origin) {
@@ -63,6 +70,14 @@ export function createWorkerHandler(config) {
   return async function handle(request, env) {
     const url = new URL(request.url);
     if (url.pathname !== API_PREFIX && !url.pathname.startsWith(API_PREFIX + '/')) {
+      if (isPrivateVisitorRoute(url.pathname)) {
+        return new Response(null, { status: 302, headers: {
+          'location': new URL('./#/signin', url).toString(),
+          'cache-control': 'no-store, max-age=0',
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'no-referrer'
+        } });
+      }
       if (isRetiredStaticPath(url.pathname)) {
         return new Response('Not found', { status: 404, headers: {
           'cache-control': 'no-store, max-age=0',

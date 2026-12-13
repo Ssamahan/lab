@@ -4,12 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- Content-Security-Policy — GitHub Pages cannot set response headers, so this ships as
-     a meta tag. Everything the console loads is same-origin; the exceptions are listed
-     one by one: the sync and private projects, the HIV timeliness worker, and the map services.
-     The old watchdog script moved to assets/js/core/watchdog.js so scripts stay
-     external only, and 147 innerHTML sinks can no longer execute a remote origin. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' https://lab.smhnklvn.workers.dev https://lkjwztvhmzhasclmlocx.supabase.co https://lab-hiv-timeliness.smhnklvn.workers.dev https://nominatim.openstreetmap.org https://router.project-osrm.org; worker-src 'self'; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; upgrade-insecure-requests">
-<script src="assets/js/core/github-pages-redirect.js?v=6.9.214"></script>
+     a meta tag. Register reads and writes go through the authenticated same-origin BFF;
+     direct browser connections to the Supabase project are intentionally not allowed.
+     The other explicit connections are the HIV timeliness worker and map services. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' https://lab.smhnklvn.workers.dev https://lab-hiv-timeliness.smhnklvn.workers.dev https://nominatim.openstreetmap.org https://router.project-osrm.org; worker-src 'self'; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; upgrade-insecure-requests">
+<script src="assets/js/core/github-pages-redirect.js?v=6.9.216"></script>
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0B101C">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FAFAF9">
 <meta name="description" content="Lab Systems — the laboratory operating console of Ruli District Hospital. Referred samples, stock, scheduling, quality and PBF evaluation in one offline-first workspace.">
@@ -24,19 +23,19 @@
 <meta name="lab-auth-provider" content="supabase-bff">
 <link rel="preload" href="assets/fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/fraunces-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/css/tokens.css?v=6.9.214">
-<link rel="stylesheet" href="assets/css/app.css?v=6.9.214">
-<link rel="stylesheet" href="assets/css/landing.css?v=6.9.214">
+<link rel="stylesheet" href="assets/css/tokens.css?v=6.9.216">
+<link rel="stylesheet" href="assets/css/app.css?v=6.9.216">
+<link rel="stylesheet" href="assets/css/landing.css?v=6.9.216">
 <!-- The splash is the one screen every device paints first, so it has its own blocking file. -->
-<link rel="stylesheet" href="assets/css/splash.css?v=6.9.214">
+<link rel="stylesheet" href="assets/css/splash.css?v=6.9.216">
 <!-- The console surfaces (modules.css, command-center.css) are requested by
      assets/js/core/css-late.js in the same place they used to stand, without blocking the
      splash, the sign-in page or the public overview — none of which need them. Unlike the
      6.9.134 attempt, nothing draws the signed-in console until both files are applied
      (window.LS_cssReady, see shell.afterAuth), and if the loader itself did not run the
      shell loads them itself before drawing. Reliability first, still. -->
-<link rel="stylesheet" href="assets/css/lab-tokens.css?v=6.9.214" data-css-anchor>
-<link rel="stylesheet" href="assets/css/auth-page.css?v=6.9.214">
+<link rel="stylesheet" href="assets/css/lab-tokens.css?v=6.9.216" data-css-anchor>
+<link rel="stylesheet" href="assets/css/auth-page.css?v=6.9.216">
 <style>@keyframes spin{to{transform:rotate(360deg)}}</style>
 </head>
 <body>
@@ -67,7 +66,7 @@
   <div class="boot-thread"><i></i></div>
   <div class="boot-status" id="bootStatus" role="status" aria-live="polite">Preparing your workspace…</div>
   <div class="boot-skeleton" aria-hidden="true"><i></i><i></i><i></i></div>
-  <div class="boot-foot"><span>ISO 15189 aligned</span><span>·</span><span>Offline-first</span><span>·</span><span>v6.9.214</span></div>
+  <div class="boot-foot"><span>ISO 15189 aligned</span><span>·</span><span>Offline-first</span><span>·</span><span>v6.9.216</span></div>
 </div>
 
 
@@ -87,11 +86,11 @@
     </button>
     <nav class="land-nav" aria-label="Page sections">
       <button type="button" data-land-go="landCover">What it runs</button>
-      <button type="button" data-land-go="landNetwork">Referral network</button>
+      <button type="button" data-land-go="landNetwork">Private workspace</button>
       <button type="button" data-land-go="landQuality">Quality</button>
-      <button type="button" data-land-go="landContact">Contact</button>
+      <button type="button" data-land-go="landContact">Sign-in</button>
     </nav>
-    <button class="land-profile" id="landProfile" type="button" aria-label="Profile">
+    <button class="land-profile" id="landProfile" type="button" aria-label="Sign in">
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="3.4"/><path d="M4.5 20c.8-4 3.9-6 7.5-6s6.7 2 7.5 6"/></svg>
     </button>
   </header>
@@ -194,14 +193,11 @@
       <div class="land-cta">
         <button class="btn primary land-signin" type="button" id="landSignIn">Sign in</button>
         <a class="land-explore" href="#landCover">What the console runs <span aria-hidden="true">↓</span></a>
-        <button class="land-visitor" type="button" id="landEnter">Continue as a visitor <span>· read only</span></button>
       </div>
       <div class="land-rule"></div>
       <div class="land-facts">
-        <div><b data-land-staff>—</b><small>Technical staff</small></div>
-        <div><b data-land-centres>—</b><small>Health centres</small></div>
-        <div><b data-land-tests>—</b><small>Referral tests</small></div>
-        <div><b>Offline</b><small>Work when disconnected</small></div>
+        <div><b>Private</b><small>Authorised staff only</small></div>
+        <div><b>Offline-first</b><small>Designed for local continuity</small></div>
       </div>
     </section>
 
@@ -229,19 +225,12 @@
     </section>
 
     <section class="land-section" id="landNetwork">
-      <h2>Referral network</h2>
-      <p class="sub">Samples leave these health centres for Ruli DH and are referred on to the
-        national reference laboratories. Every movement is timestamped at the counter.</p>
-      <div class="land-chips" id="landCentres" data-loading="true" aria-label="Referral network">
-        <span class="land-skeleton" aria-hidden="true"></span>
-        <span class="land-skeleton" aria-hidden="true"></span>
-        <span class="land-skeleton" aria-hidden="true"></span>
-        <span class="sr-only" role="status" aria-live="polite">Loading referral network</span>
-      </div>
-      <div class="land-chips" style="margin-top:12px">
-        <span class="land-chip gold">NRL · National Reference Laboratory</span>
-        <span class="land-chip gold">CHUK</span>
-        <span class="land-chip gold">Kibagabaga</span>
+      <h2>Private workspace</h2>
+      <p class="sub">Operational records, referral details, results, rosters and monthly reports are
+        available only after an authorised staff member signs in.</p>
+      <div class="land-card" role="note">
+        <h3>No register data on this page</h3>
+        <p>Sign in to continue. Signed-out links to application screens return here or to the sign-in form.</p>
       </div>
     </section>
 
@@ -262,14 +251,9 @@
     <section class="land-section" id="landContact">
       <div class="land-contact">
         <div>
-          <h2>Ruli District Hospital · Laboratory Department</h2>
-          <p>Gakenke District, Northern Province, Rwanda. Open every day; night cover by the
-            duty roster. Referral enquiries and result follow-up go through the numbers here.</p>
-        </div>
-        <div class="lines">
-          <div data-land-phone-row hidden><span>Telephone</span><b data-land-phone></b></div>
-          <div data-land-email-row hidden><span>Email</span><b data-land-email></b></div>
-          <div><span>Reference laboratories</span><b>NRL · CHUK · Kibagabaga</b></div>
+          <h2>Staff sign-in</h2>
+          <p>This private laboratory workspace is for authorised staff. Select Sign in to open the
+            register after your account has been verified.</p>
         </div>
       </div>
     </section>
@@ -279,7 +263,7 @@
     <span>© 2026 Ruli District Hospital · Laboratory Department</span>
     <span class="row" style="gap:12px">
       <button class="land-back" type="button" id="landConsole" hidden>Back to the console</button>
-      <span class="mono">Lab Systems v6.9.214</span>
+      <span class="mono">Lab Systems v6.9.216</span>
     </span>
   </footer>
 </section>
@@ -374,7 +358,7 @@
       </aside>
     </div>
 
-    <footer class="login-foot"><span>Ruli District Hospital · Laboratory Department</span><span>Lab Systems v6.9.214</span></footer>
+    <footer class="login-foot"><span>Ruli District Hospital · Laboratory Department</span><span>Lab Systems v6.9.216</span></footer>
   </div>
 </section>
 

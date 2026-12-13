@@ -34,7 +34,7 @@
 #auth.auth-refresh .login-field label{color:var(--lab-ink);font:600 13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;text-transform:none;letter-spacing:0}
 #auth.auth-refresh .login-field .input{width:100%;height:48px;padding:0 13px;border:1px solid var(--lab-border);border-radius:var(--lab-input-radius);background:var(--lab-surface);color:var(--lab-ink);font:var(--lab-body);font-size:16px;box-sizing:border-box;letter-spacing:normal}
 #auth.auth-refresh .login-field .input::placeholder{color:color-mix(in srgb,var(--lab-muted) 75%,transparent)}
-#auth.auth-refresh .login-field .input:focus{outline:3px solid color-mix(in srgb,var(--lab-accent) 28%,transparent);outline-offset:1px;border-color:var(--lab-accent)}
+#auth.auth-refresh .login-field .input:focus{outline:2px solid color-mix(in srgb,var(--lab-accent) 26%,transparent);outline-offset:1px;border-color:var(--lab-accent)}
 #auth.auth-refresh .login-field .input[aria-invalid="true"]{border-color:var(--lab-danger)}
 #auth.auth-refresh .login-password{position:relative}
 #auth.auth-refresh .login-password .input{padding-right:54px}
@@ -87,4 +87,6 @@
   #auth.auth-refresh .login-foot{margin-top:16px;padding-top:10px;flex-wrap:wrap}
   #auth.auth-refresh .login-help{margin-top:12px}
 }
+[data-theme="ink"] #auth.auth-refresh .auth-form button[type=submit].login-submit{background:#0F766E;border-color:#0F766E;color:#fff}
+[data-theme="ink"] #auth.auth-refresh .auth-form button[type=submit].login-submit:hover{background:#115E59;border-color:#115E59}
 @media(prefers-reduced-motion:reduce){#auth.auth-refresh .login-spinner{animation:none;border-top-color:#fff}#auth.auth-refresh{transition:none!important;animation:none!important}}

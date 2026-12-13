@@ -11,13 +11,13 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   vc.on('error',(...a)=>errors.push('console.error: '+a.join(' ')));
   const dom=new JSDOM(read('index.html'),{url:'http://localhost/#/login',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc});
   const w=dom.window,d=w.document;
-  /* Signed-out default: a bare address opens the sign-in page, not a wall-free overview. */
+  /* Every signed-out address opens the static landing; the visitor must explicitly choose Sign in. */
   const bootErrors=[];const bootDom=new JSDOM('<!doctype html><div id="boot"><span id="bootStatus"></span></div><div id="landing" hidden></div><div id="auth" hidden></div><div id="app" hidden></div>',{url:'http://localhost/',runScripts:'outside-only',virtualConsole:new VirtualConsole()});
   const bw=bootDom.window;let shown=0,signedIn=0;
   bw.LSU={esc:s=>String(s)};bw.localStorage.setItem('labSystems.v1','{}');
   bw.LS={store:{init(){}},i18n:{init(){}},sync:{start(){}},auth:{user:null,init(){}},ui:{toast(){}},shell:{ROUTES:{},afterAuth(){},route(){},version(){return 'test';}},landing:{show(){shown++;},signIn(){signedIn++;},enterAsVisitor(){}}};
   bw.fetch=async()=>({ok:false});bw.eval(read('assets/js/core/boot.js'));await new Promise(r=>setTimeout(r,400));
-  assert.equal(signedIn,1,'signed-out visitors open the sign-in page');assert.equal(shown,0,'the overview is no longer the signed-out default');
+  assert.equal(signedIn,0,'boot never opens the sign-in form automatically');assert.equal(shown,1,'the static landing is the signed-out default');
   bootDom.window.close();
 
   /* Adapter + page wiring, with the real modules. */
@@ -35,8 +35,8 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   assert('role' in AD,'adapter.role');assert.equal(AD.provider,'local','default provider is the local adapter');
   assert.equal(d.querySelector('meta[name="lab-auth-provider"]').content,'local','provider flag is switchable in one place');
   const css=read('assets/css/auth-page.css'),tokens=read('assets/css/lab-tokens.css');
-  assert(/--lab-canvas:#FAFAF9/.test(tokens)&&/--lab-accent:#0F5FA8/.test(tokens)&&/--lab-ok:#15803D/.test(tokens)&&/--lab-ink:#1C1917/.test(tokens),'shared design tokens');
-  assert(/\[data-theme="ink"\]/.test(tokens),'dark theme through tokens');
+  assert(/--lab-canvas:#FAFAF9/.test(tokens)&&/--lab-accent:#0F766E/.test(tokens)&&/--lab-ok:#15803D/.test(tokens)&&/--lab-ink:#1C1917/.test(tokens),'shared design tokens');
+  assert(/\[data-theme="ink"\]/.test(tokens)&&/--lab-accent:#5EEAD4/.test(tokens),'dark theme through tokens');
   /* the Command Center sheet is requested by css-late.js (same ?v= as the page), after the first paint */
   assert(new RegExp(`assets\\/css\\/lab-tokens\\.css\\?v=${VERSION}`).test(read('index.html'))&&/assets\/css\/command-center\.css'\+suffix/.test(read('assets/js/core/css-late.js')),'both pages load the shared tokens');
   assert(/\.login-submit\{[^}]*height:48px!important/.test(css),'48px primary button');assert(/font-size:16px/.test(css),'sign-in inputs avoid mobile browser zoom');
@@ -140,7 +140,7 @@ const read=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
   /* Showing the page again must not add a second submit path. */
   const before=A.login;w.LS.landing.signIn();assert.equal(A.login,before);assert.equal(screen.dataset.loginMounted,'1');
   if(errors.length) throw Error(errors.join(' | '));
-  console.log('login-page: signed-out default is the sign-in page; adapter contract, states, routing and no-credential rules hold');
+  console.log('login-page: static landing is the signed-out default; explicit sign-in adapter contract, states, routing and no-credential rules hold');
   dom.window.close();process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});
 setTimeout(()=>{console.error('login-page: timed out');process.exit(1);},20000).unref?.();

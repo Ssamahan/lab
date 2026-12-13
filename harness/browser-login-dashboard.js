@@ -5,7 +5,7 @@ const {chromium}=require('playwright-core'),binary=require('@sparticuz/chromium'
  try{
   const page=await browser.newPage({viewport:{width:360,height:640},bypassCSP:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
-  await page.goto('http://127.0.0.1:8000/#/signin');await page.locator('#authUser').waitFor({state:'visible'});
+  await page.goto('http://127.0.0.1:8000/#/signin');await page.locator('#landSignIn').waitFor({state:'visible'});await page.locator('#landSignIn').click();await page.locator('#authUser').waitFor({state:'visible'});
   for(const {width,height} of [
    {width:320,height:640},{width:360,height:640},{width:390,height:844},{width:412,height:640},
    {width:700,height:844},{width:1023,height:844},{width:1024,height:900},{width:1200,height:900},{width:1280,height:900}

@@ -12,7 +12,7 @@ const {install,ASYNC_ENTRIES,SYNC_ENTRIES}=require('../assets/js/core/legacy-syn
   w.fetch=async()=>{calls++;started();await gate;return {ok:true,status:200,json:async()=>[],text:async()=>''};};
   const fence=createFence(),adapter=install(sy,fence);
   S.commit(d=>{d.settings.fenceTest='offline work';});const pending=S.pendingChanges(),before=JSON.stringify(S.db());
-  const pull=sy.pullBare();await called;assert.equal(adapter.status().active,1);
+  const pull=sy.pull();await called;assert.equal(adapter.status().active,1);
   const drain=adapter.sealAndDrain({timeoutMs:10});
   assert.equal(adapter.status().sealed,true);
   for(const name of ASYNC_ENTRIES)await assert.rejects(sy[name](),e=>e.code==='legacy_sync_fenced',name);

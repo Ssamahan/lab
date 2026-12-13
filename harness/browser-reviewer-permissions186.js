@@ -12,12 +12,15 @@ const {chromium}=require('playwright-core'),binary=require('@sparticuz/chromium'
   await waitFor(page,()=>window.__lsBooted&&window.LS&&LS.auth&&LS.shell&&LS.store);
   await page.evaluate(()=>{
    LS.sync.stopLive();
+   LS.sync.configured=()=>false;
+   LS.authAdapter.hasServerSession=()=>true;
    LS.auth.user={id:'test',name:'Reviewer',role:'Reviewer'};
    LS.auth.session={userId:'test',expires:Date.now()+3600000};
    document.getElementById('landing').hidden=true;
    document.getElementById('auth').hidden=true;
    LS.shell.afterAuth();location.hash='#/roster';LS.shell.route();
   });
+  await page.locator('.roster-more summary').click();
   await page.locator('[data-generate]').waitFor();
   await page.locator('[data-generate]').click();
   await page.getByRole('button',{name:/^(Generate draft|Archive & regenerate)$/}).last().click();

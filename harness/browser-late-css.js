@@ -7,21 +7,23 @@
      · a screen that exports fetches the engine on tap and then exports as before.
    Also: the sign-in page is styled without either sheet, and the splash has its own. */
 const {chromium}=require('playwright-core'),binary=require('@sparticuz/chromium');
-const SESSION=JSON.stringify({userId:'u1',started:Date.now(),last:Date.now(),expires:Date.now()+86400000,persist:true,method:'password'});
 let pass=0,fail=0; const fails=[];
 const ok=(c,label,extra)=>{ if(c){ pass++; console.log('  ✓ '+label); } else { fail++; fails.push(label); console.log('  ✗ '+label+(extra!==undefined?'  → '+extra:'')); } };
 const ORIGIN='http://127.0.0.1:8000';
 (async()=>{
   const browser=await chromium.launch({executablePath:await binary.executablePath(),args:binary.args,headless:true});
   const errors=[];
+  let serverSignedIn=true;
   try{
     /* one context only: this headless build is single-process, and a second context ends it */
     const context=await browser.newContext({viewport:{width:360,height:780}});
-    await context.addInitScript(s=>{ try{ if(localStorage.getItem('late.allowSession')==='1') localStorage.setItem('labSystems.session.v2',s); }catch(e){} },SESSION);
     const page=await context.newPage();
     page.on('pageerror',e=>errors.push('pageerror: '+e.message));
     page.on('console',m=>{ if(m.type()==='error'&&!/Failed to load resource/.test(m.text())) errors.push('console: '+m.text()); });
     await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+    await page.route('**/api/lab-auth/session',route=>serverSignedIn
+      ?route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,user:{username:'test',name:'Test',role:'Admin'},expires_at:new Date(Date.now()+3600000).toISOString()})})
+      :route.fulfill({status:401,contentType:'application/json',body:'{"ok":false,"error":"signed_out"}'}));
     /* A hash-only navigation does not reload the document; leaving the origin and coming back does. */
     const visit=async(hash)=>{ await page.goto('about:blank'); await page.goto(ORIGIN+'/#'+hash); };
 
@@ -64,10 +66,13 @@ const ORIGIN='http://127.0.0.1:8000';
     ok(report.offered===1,'the monthly report export fetches the engine and offers the return');
     ok(!report.toast,'without the "not available" message');
 
-    /* ── 3 · signed out: the sign-in page is styled by its own sheets, the console sheets are late ── */
+    /* ── 3 · signed out: the static landing is first; explicit sign-in uses its own sheets ── */
+    serverSignedIn=false;
     await page.goto(ORIGIN+'/check.html');
     await page.evaluate(()=>{ localStorage.setItem('late.allowSession','0'); localStorage.removeItem('labSystems.session.v2'); });
     await visit('/login');
+    await page.locator('#landing:not([hidden])').waitFor({state:'visible',timeout:20000});
+    await page.locator('#landSignIn').click();
     await page.locator('#authForm').waitFor({state:'visible',timeout:20000});
     await page.locator('#boot').waitFor({state:'detached',timeout:5000}).catch(()=>{});
     const anon=await page.evaluate(()=>({late:document.querySelectorAll('link[data-css-late]').length,sheets:!!window.LS.sheets,
@@ -76,7 +81,7 @@ const ORIGIN='http://127.0.0.1:8000';
     ok(anon.late===2,'both console sheets are requested after the first paint');
     ok(!anon.sheets,'and the export engine is not');
     ok(anon.submit==='48px','the sign-in button is styled (48px) without waiting for them',anon.submit);
-    ok(anon.splash,'and the splash has given way to the sign-in page');
+    ok(anon.splash,'and the splash has given way to the explicitly opened sign-in form');
     ok(errors.length===0,'no page errors',errors.join(' | '));
   }catch(e){ fail++; fails.push('suite threw: '+(e&&e.message)); console.log('  ✗ suite threw: '+e.message); }
   await browser.close();

@@ -3,22 +3,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 (async()=>{
  const {w,dom}=await boot('#/dash');
  try{
-  const d=w.document,landing=w.LS.landing,box=d.getElementById('landCentres'),store=w.LS.store;
-  const originalDb=store.db;
-  const skeletonHtml='<span class="land-skeleton" aria-hidden="true"></span><span class="sr-only" role="status">Loading referral network</span>';
-  box.innerHTML=skeletonHtml;box.dataset.loading='true';
-  store.db=()=>{throw new Error('local register unavailable')};
-  const timers=[],nativeTimeout=w.setTimeout.bind(w);
-  w.setTimeout=(fn,ms,...args)=>{if(ms===6000){timers.push(fn);return timers.length;}return nativeTimeout(fn,ms,...args)};
-  landing.watchReferralNetwork();
-  assert.match(box.innerHTML,/land-skeleton/,'skeleton remains while the store is unavailable');
-  assert.equal(timers.length,1,'network timeout is scheduled at six seconds');
-  timers[0]();
-  assert.match(box.textContent,/couldn’t load the referral network/i,'friendly error replaces the skeleton');
-  const retry=box.querySelector('button');assert(retry,'retry action is available');
-  store.db=originalDb;retry.click();
-  assert.equal(box.dataset.loading,'false','successful retry resolves the loading state');
-  assert(!box.querySelector('.land-skeleton'),'successful retry removes skeletons');
+  const d=w.document,landing=w.LS.landing,store=w.LS.store;
+  const originalDb=store.db,originalSettings=store.settings;
+  store.db=()=>{throw new Error('signed-out landing must not read the register');};
+  store.settings=()=>{throw new Error('signed-out landing must not read settings');};
+  landing.show();
+  assert.equal(d.getElementById('landing').hidden,false,'static landing is visible');
+  assert.equal(d.getElementById('app').hidden,true,'the console is hidden on the public landing');
+  assert.equal(d.getElementById('landCentres'),null,'the landing has no dynamic referral directory');
+  assert.equal(d.querySelectorAll('[data-land-staff],[data-land-centres],[data-land-tests]').length,0,
+    'the landing has no data-derived register counters');
+  assert.equal(d.getElementById('landEnter'),null,'anonymous register entry is retired');
+  assert(d.getElementById('landSignIn'),'the static page keeps an explicit sign-in action');
+  store.db=originalDb;store.settings=originalSettings;
 
   const bootSource=fs.readFileSync(path.join(__dirname,'../assets/js/core/boot.js'),'utf8');
   assert.match(bootSource,/},6000\);/,'boot recovery deadline is six seconds');
@@ -29,6 +26,6 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.match(bootPanel.textContent,/trouble opening your workspace/i,'boot timeout has a friendly message');
   assert.match(bootPanel.textContent,/saved records are still on this device/i,'boot recovery reassures users data is preserved');
   assert.equal(bootPanel.querySelector('button')?.textContent,'Try again','boot recovery offers retry');
-  console.log('landing-loading: skeleton, six-second retry/error, successful recovery, and boot timeout text are verified');
+  console.log('landing-loading: public landing reads no register/settings data; boot timeout keeps its friendly recovery state');
  }finally{dom.window.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

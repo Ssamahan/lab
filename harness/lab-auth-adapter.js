@@ -7,10 +7,10 @@ const {JSDOM}=require('jsdom');
  const html='<meta name="lab-auth-provider" content="supabase-bff">';
  const dom=new JSDOM(html,{url:'https://lab.smhnklvn.workers.dev/',runScripts:'outside-only'}),w=dom.window;
  const local={id:'u1',username:'kelvin',name:'Local Admin',role:'Admin',email:'old@example.test',title:'Manager',passHash:'device-only-hash',twoFactor:true,totpSecret:'device-only-secret'};
- let namesClosed=0,landingSignIns=0,shellRefreshes=0;
+ let namesClosed=0,landingShows=0,shellRefreshes=0;
  const auth={ROLES:['Admin','Manager','Technologist','Reviewer','Viewer'],users:[local],user:local,session:{userId:'u1'},
   login:async()=>({ok:false}),canAs:()=>true,closeNames(){namesClosed++;w.sessionStorage.removeItem('labSystems.names.open.v1');},logAttempt(){},logout(){this.user=null;this.session=null;}};
- w.LS={auth,shell:{ROUTES:{},refresh(){shellRefreshes++;}},landing:{signIn(){landingSignIns++;}},store:{audit(){},save(){}}};
+ w.LS={auth,shell:{ROUTES:{},refresh(){shellRefreshes++;}},landing:{show(){landingShows++;}},store:{audit(){},save(){}}};
  w.sessionStorage.setItem('labSystems.names.open.v1',JSON.stringify({until:Date.now()+60000,by:'kelvin'}));
  let sent=null;
  w.LSBff={signIn:async value=>{sent=value;return {ok:true,user:{username:'kelvin',name:'Server Name',role:'Manager'},expires_at:new Date(Date.now()+3600000).toISOString()};},
@@ -40,7 +40,7 @@ const {JSDOM}=require('jsdom');
  assert.equal(auth.user,null,'expired BFF identity is cleared immediately');
  assert.equal(w.LS.authAdapter.hasServerSession(),false);
  assert.equal(w.localStorage.getItem('labSystems.session.v2')||w.sessionStorage.getItem('labSystems.session.v2'),null,'expired session marker is removed');
- assert.equal(landingSignIns,1,'session expiry routes directly back to server sign-in');
+ assert.equal(landingShows,1,'session expiry returns to the static landing without opening sign-in automatically');
  assert.equal(shellRefreshes,0,'the expired server identity is not left visible behind a stale shell');
  const relogin=await auth.login({username:'kelvin',password:'test-only-password'});
  assert.equal(relogin.ok,true,'a verified sign-in can establish a fresh server session');

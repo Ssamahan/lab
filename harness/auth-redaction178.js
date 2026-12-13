@@ -1,7 +1,5 @@
-/* Auth & visitor redaction — the corrective actions of v6.9.178, exercised in the real
-   boot: PBKDF2 sign-in with the rotated credentials, lockout after repeated failures,
-   the shared-password refusal, real TOTP enrolment at sign-in, and the redacted
-   register a visitor reads. Usage:  cd harness && node auth-redaction178.js */
+/* Auth security and retired visitor entry — exercised against the real booted app.
+   Usage:  cd harness && node auth-redaction178.js */
 const {boot, ok, done} = require('./env');
 const nodeCrypto = require('crypto');
 
@@ -60,26 +58,32 @@ const nodeCrypto = require('crypto');
   ok(conf.ok===true, 'the first live code confirms enrolment and opens the session', (conf||{}).reason);
   ok(w.eval("LS.auth.users[2].twoFactor===true && /^[A-Z2-7]{32}$/.test(LS.auth.users[2].totpSecret||'')")===true, 'the secret is saved with the account record');
 
-  /* ——— the visitor reads a redacted register —————————————————— */
-  w.eval("LS.auth.enterAsVisitor()");
-  const seen = JSON.parse(await w.eval(`(function(){
-    const db=LS.store.db();
-    return JSON.stringify({
-      staffNames: (db.staff||[]).map(s=>s.name).slice(0,3),
-      phones: (db.staff||[]).filter(s=>s.phone).length,
-      sampleIds: (db.samples||[]).map(s=>s.sampleId).slice(0,3),
-      audit: (db.audit||[]).length,
-      loginHistory: (db.loginHistory||[]).length,
-      planNames: Object.values(db.workingPlans||{}).flatMap(p=>((p.primary&&p.primary.staff)||[]).map(r=>r.name)).slice(0,3)
-    });
-  })()`));
-  ok(seen.staffNames.every(n=>/^([A-Z]\.\s?)+$/.test(n)), 'staff names are reduced to initials', JSON.stringify(seen.staffNames));
-  ok(seen.phones===0, 'staff phone numbers are gone');
-  ok(seen.sampleIds.every(id=>/^REF-\d{4}$/.test(id)), 'sample references are opaque', JSON.stringify(seen.sampleIds));
-  ok(seen.audit===0 && seen.loginHistory===0, 'the activity feed and sign-in history are dropped');
-  ok(seen.planNames.every(n=>/^([A-Z]\.\s?)+$/.test(n)), 'the working plan shows initials only');
-  const counts = JSON.parse(await w.eval(`(function(){ const db=LS.store.db(); return JSON.stringify({staff:(db.staff||[]).length, samples:(db.samples||[]).length, eqa:(db.eqa||[]).length}); })()`));
-  ok(counts.staff>0 && counts.samples>0, 'counts are untouched — redaction is not invention');
+  /* ——— anonymous register entry is retired ——————————————————— */
+  const activeUser=w.LS.auth.user;
+  const guestWhileSignedIn=w.LS.auth.enterAsVisitor();
+  ok(guestWhileSignedIn.ok===false&&w.LS.auth.user===activeUser&&!w.LS.auth.isVisitor(),
+    'the legacy guest action cannot replace an authenticated staff identity');
+  await w.LS.auth.logout();
+  const legacyVisitor={userId:'u0',visitor:true,started:Date.now(),last:Date.now(),expires:Date.now()+3600000};
+  w.localStorage.setItem('labSystems.session.v2',JSON.stringify(legacyVisitor));
+  w.sessionStorage.setItem('labSystems.session.v2',JSON.stringify(legacyVisitor));
+  const restored=w.LS.auth.init();
+  ok(restored===null&&!w.LS.auth.isVisitor(),'a stored legacy visitor session is not restored as authentication');
+  ok(w.localStorage.getItem('labSystems.session.v2')===null&&w.sessionStorage.getItem('labSystems.session.v2')===null,
+    'legacy visitor session markers are removed from both storage locations');
+  const beforePage=w.document.querySelector('#page')?.dataset.route;
+  const anonymousEntry=w.LS.auth.enterAsVisitor();
+  ok(anonymousEntry.ok===false&&!w.LS.auth.user,'anonymous entry fails without creating a visitor identity');
+  ok(w.document.getElementById('landing')&&!w.document.getElementById('landing').hidden&&
+    w.document.getElementById('auth').hidden&&w.document.getElementById('app').hidden,
+    'anonymous entry shows only the static landing and hides the sign-in form and register');
+  let anonymousRequests=0;
+  w.LS.sync.pull=async()=>{anonymousRequests++;throw Error('unexpected register request');};
+  const deniedRead=await w.LS.sync.visitorRead();
+  const deniedPoll=await w.LS.sync.visitorSync();
+  ok(!deniedRead.ok&&!deniedPoll.ok&&anonymousRequests===0,
+    'retired anonymous reads and polls fail without requesting register data');
+  ok(beforePage==='dash','the signed-in test had rendered the expected route before sign-out');
 
   done('auth-redaction178');
 })().catch(e=>{ console.log('  ✗ harness crashed: '+(e&&e.stack||e)); process.exit(1); });

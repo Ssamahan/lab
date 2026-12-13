@@ -3,7 +3,7 @@ const {chromium}=require('playwright-core'),binary=require('@sparticuz/chromium'
  const page=await browser.newPage({viewport:{width:390,height:844},bypassCSP:true});
  await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
  await page.goto('http://127.0.0.1:8000/#/dash');await page.waitForFunction(()=>window.__lsBooted&&window.LS&&LS.store&&LS.shell);
- await page.evaluate(()=>{LS.sync.stopLive();LS.auth.user={id:'u1',username:'test',name:'Test',role:'Admin'};['auth','landing'].forEach(id=>document.getElementById(id).hidden=true);document.getElementById('app').hidden=false;
+ await page.evaluate(()=>{LS.sync.stopLive();LS.authAdapter.hasServerSession=()=>true;LS.auth.user={id:'u1',username:'test',name:'Test',role:'Admin'};['auth','landing'].forEach(id=>document.getElementById(id).hidden=true);document.getElementById('app').hidden=false;
  LS.store.db().trainingExpenses=[{id:'revenue-test',title:'Extremely long laboratory quality training session title that should fit on the telephone screen',start:'2026-01-01',organizer:'An example organiser',expenses:[{cat:'Transport',amount:1000}],reimbursements:[{amount:500}]}];location.hash='#/revenue';LS.shell.route();});
  await page.locator('[data-finance-tab="training"]').click();
  for(const width of [320,390,700]){

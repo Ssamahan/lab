@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.214';
+const APP_VERSION='6.9.216';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -51,6 +51,21 @@ function parse(){
 }
 SH.params=()=>parse().params;
 SH.current=()=>parse().id;
+function signedIn(){
+  if(!(LS.auth&&LS.auth.user&&!(LS.auth.isVisitor&&LS.auth.isVisitor())))return false;
+  const adapter=LS.authAdapter;
+  if(adapter&&adapter.provider!=='local')
+    return adapter.provider==='supabase-bff'&&typeof adapter.hasServerSession==='function'&&adapter.hasServerSession();
+  return true;
+}
+SH.isAuthenticated=signedIn;
+function requireSignedInSurface(){
+  const app=document.getElementById('app');if(app)app.hidden=true;
+  if(LS.landing&&LS.landing.show){LS.landing.show();return;}
+  const landing=document.getElementById('landing'),auth=document.getElementById('auth');
+  if(landing)landing.hidden=false;
+  if(auth)auth.hidden=true;
+}
 
 /* ——— Module loading (code-split per route) ——————— */
 /* ——— Code that only some screens need ————————————————————————
@@ -423,6 +438,13 @@ document.addEventListener('visibilitychange',()=>{
 SH._patience=()=>(SH._guard?{visibleMs:SH._guard.visibleMs,hiddenMs:SH._guard.hiddenMs,fired:SH._guard.fired,id:SH._guard.id}:null);
 
 SH.route=async function(opts){
+  if(!signedIn()){
+    /* Hash-based deep links are not a guest mode. Keep the already-visible landing or
+       sign-in form in place, and never load the requested module while signed out. */
+    requireSignedInSurface();
+    return;
+  }
+  try{ if(LS.sync&&LS.sync.onRouteStart) LS.sync.onRouteStart(); }catch(e){}
   const sequence=++routeSequence;
   endGuard(SH._guard);
   const {id,params}=parse();
@@ -852,10 +874,10 @@ SH.logout=async function(){
   if(!ok) return;
   const result=LS.auth.logout();
   document.getElementById('app').hidden=true;
-  /* Signed out, the device returns to the sign-in page; the public overview is one
-     tap away from it. (A visitor, above, returns to the overview instead.) */
-  if(LS.landing) LS.landing.signIn();
-  else { document.getElementById('auth').hidden=false; LS.auth.mount(afterAuth); }
+  /* A signed-out device always returns to the static landing. Sign in is an explicit
+     next action; no private register or form data is rendered on the landing itself. */
+  if(LS.landing) LS.landing.show();
+  else { document.getElementById('auth').hidden=true; document.getElementById('landing').hidden=false; }
   watchLogoutResult(result);
 };
 
@@ -1178,8 +1200,8 @@ function idleLockConsole(){
     idleLocked=false; wrap.remove();
     const result=LS.auth.logout();
     const app=document.getElementById('app'); if(app)app.hidden=true;
-    if(LS.landing)LS.landing.signIn();
-    else{const screen=document.getElementById('auth');if(screen)screen.hidden=false;LS.auth.mount(afterAuth);}
+    if(LS.landing)LS.landing.show();
+    else{const screen=document.getElementById('auth');const landing=document.getElementById('landing');if(screen)screen.hidden=true;if(landing)landing.hidden=false;}
     watchLogoutResult(result);
   };
   setTimeout(()=>pass.focus(),120);
@@ -1225,6 +1247,11 @@ function lateCssFiles(){
 }
 /* onDrawn, when given, runs once the console is on screen — boot.js lifts the splash then. */
 function afterAuth(onDrawn){
+  if(!signedIn()){
+    requireSignedInSurface();
+    if(typeof onDrawn==='function')onDrawn();
+    return;
+  }
   const ready=window.LS_cssReady;
   const drawn=()=>drawConsole(onDrawn);
   if(ready&&typeof ready.then==='function'&&!ready.done){ ready.then(drawn,drawn); return; }
@@ -1232,6 +1259,11 @@ function afterAuth(onDrawn){
   drawn();
 }
 function drawConsole(onDrawn){
+  if(!signedIn()){
+    requireSignedInSurface();
+    if(typeof onDrawn==='function')onDrawn();
+    return;
+  }
   document.getElementById('auth').hidden=true;
   document.getElementById('app').hidden=false;
   LS.auth.renderUserChip();

@@ -108,16 +108,6 @@ SY.authProvidersUrl=()=>SY.dashboardUrl('auth/providers');
 SY.authUsersUrl=()=>SY.dashboardUrl('auth/users');
 SY.sqlEditorUrl=()=>SY.dashboardUrl('sql/new');
 
-/* A visitor reads the shared register with the public coordinates in shared.js —
-   no account of their own, no settings saved on their device, and a mode that can
-   only pull. That is why a fresh or incognito window shows the real PBF marks
-   instead of the built-in sample register. */
-function sharedForVisitor(){
-  const v=window.LS_SHARED;
-  if(!v||!v.endpoint||!v.key) return null;
-  if(!(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor())) return null;
-  return v;
-}
 /* A device that has never been set up still has to reach the live register: the
    deployment carries its own coordinates (shared.js), and those are what a fresh phone
    uses until somebody types something different into Settings → Cloud sync. Without
@@ -129,14 +119,6 @@ function deployment(){
   return {endpoint:v.endpoint, key:v.key, extra:v.device||{}};
 }
 function cfg(){
-  const vis=sharedForVisitor();
-  if(vis) return {url:baseUrl(vis.endpoint), raw:vis.endpoint, key:String(vis.key).trim(),
-    email:'', password:'', anonAuth:false, live:true, pollMs:15000, pushMs:700,
-    /* A visitor is a key-alone reader by design: the publishable key in the header,
-       no session, nothing signed in. Since the project closed anonymous writes, a
-       visitor session would only be refused — and the failed sign-in attempt would
-       slow the first read for nothing. Read-only is the whole mode. */
-    mode:'pull', enabled:true, visitor:true, source:'visitor'};
   const c=S.settings().cloud||{};
   const bff=serverAuthMode();
   const own=!bff&&!!(c.endpoint&&c.anonKey);
@@ -400,8 +382,9 @@ function dropDeviceKey(){
 }
 async function request(path, opts){
   opts=opts||{};
-  const visitor=!!(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor());
-  if(!visitor&&serverAuthMode()){
+  if(!(LS.auth&&LS.auth.user&&!(LS.auth.isVisitor&&LS.auth.isVisitor())))
+    throw new Error('Sign in with an authorised account to read the register.');
+  if(serverAuthMode()){
     if(!bffAuthMode()) throw new Error('The configured server sign-in provider is unavailable. Direct Supabase access is disabled.');
     if(!window.LSBff||!LS.authAdapter||!LS.authAdapter.hasServerSession||!LS.authAdapter.hasServerSession())
       throw new Error('Sign in to the shared sync service first. Local changes remain queued on this device.');
@@ -530,38 +513,16 @@ SY.pull=async function(){
   return noteRow(rows[0]||null);
 };
 
-/* A read with the key alone — no session, no bearer token. Some projects leave the
-   register readable by whoever holds the publishable key. When the sign-in route is
-   refused, this is the last honest way to put the real register in front of a visitor
-   instead of the sample copy: the key goes where Supabase says it goes and nothing is
-   invented if the answer is still a refusal. */
+/* The key-only register route is retired. Every data request in this deployment must
+   pass through the authenticated same-origin BFF. */
 SY.pullBare=async function(){
-  if(serverAuthMode()&&!(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()))
-    throw new Error('Direct Supabase reads are disabled in the server-backed sign-in build.');
-  const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
-  const q=s=>TABLE+'?id=eq.'+encodeURIComponent(ROW_ID)+'&select='+s;
-  const send=s=>syncFetch(c.url+'/rest/v1/'+q(s),{headers:{'apikey':c.key,'Content-Type':'application/json'}});
-  let r=await send(COLS_FULL), body='';
-  if(!r.ok){
-    body=(await r.text())||'';
-    if(missingColumn(r,body)){
-      r=await send(COLS_LEAN);
-      if(!r.ok){
-        const lean=(await r.text())||'';
-        const human=keyRefusal(r.status, lean);
-        throw new Error(human||('Read failed ('+r.status+') '+lean.slice(0,140)));
-      }
-      return noteRow((await r.json())[0]||null);
-    }
-    if(r.status===404) throw new Error('The lab_registers table does not exist yet');
-    throw new Error('Read failed ('+r.status+') '+body.slice(0,140));
-  }
-  return noteRow((await r.json())[0]||null);
+  throw new Error('Anonymous register reads are disabled. Sign in with an authorised account.');
 };
 
 SY.push=async function(opts){
   opts=opts||{};
-  if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()) throw new Error('This is a read-only visitor view — nothing is published from here.');
+  if(!(LS.auth&&LS.auth.user)) throw new Error('Sign in with an authorised account to publish the register.');
+  if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()) throw new Error('Anonymous register access is disabled.');
   if(serverAuthMode()&&(!bffAuthMode()||!LS.authAdapter||
      !(LS.authAdapter.hasServerSession&&LS.authAdapter.hasServerSession())))
     throw new Error(bffAuthMode()?'Sign in to the shared sync service first. Local changes remain queued on this device.':'The configured server sign-in provider is unavailable. Direct Supabase access is disabled.');
@@ -630,47 +591,9 @@ SY.schemaSQL=async function(){
   return null;
 };
 SY.diagnose=SY.diagnose; /* keep name */
-/* ——— The visitor's read —————————————————————————————
-   One pull, silent, and it reports what arrived so the strip can say it out loud.
-   Nothing is written back: the role has no `edit`, push refuses, and the mode is
-   `pull`, so three separate things would have to break before a visitor could
-   overwrite the register. */
-SY.visitorRead=async function(){
-  if(!(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor())) return {ok:false, reason:'not a visitor'};
-  const v=sharedForVisitor();
-  if(!v) return {ok:false, reason:'No shared register is configured for visitors.'};
-  try{
-    const row=await SY.pull();
-    if(!row||!row.data) return {ok:true, empty:true, counts:SY.tally(null)};
-    const before=SY.tally(S.db());
-    await applyRemote(row);
-    const after=SY.tally(S.db());
-    setState({lastPullAt:U.nowISO(), lastRevision:row.revision||null,
-      lastRemoteAt:row.updated_at||null, lastError:null});
-    return {ok:true, before:before, after:after, revision:row.revision||null,
-      updated_at:row.updated_at||null, updated_by:row.updated_by||null};
-  }catch(e){
-    /* The sign-in may be refused while the register itself is readable with the key
-       alone. Try that before falling back to the sample copy, and say in the strip
-       which of the two routes answered. */
-    const looksAuth=e&&(e.auth||e.keyRejected||/\b40[13]\b|api key|jwt|not signed in|permission denied/i.test(String(e.message||'')));
-    if(looksAuth){
-      try{
-        const row=await SY.pullBare();
-        if(row&&row.data){
-          const before=SY.tally(S.db());
-          await applyRemote(row);
-          setState({lastPullAt:U.nowISO(), lastRevision:row.revision||null,
-            lastRemoteAt:row.updated_at||null, lastError:null, plainRead:true});
-          return {ok:true, plain:true, before:before, after:SY.tally(S.db()), revision:row.revision||null,
-            updated_at:row.updated_at||null, updated_by:row.updated_by||null};
-        }
-      }catch(e2){}
-    }
-    return {ok:false, reason:(e&&e.message)||'Could not read the shared register',
-      anonymousAllowed:(e&&e.anonymousAllowed)===undefined?null:e.anonymousAllowed};
-  }
-};
+/* Anonymous register reads are disabled. Read-only access is available only to an
+   authenticated Viewer account through the same protected session as every other role. */
+SY.visitorRead=async function(){ return {ok:false,reason:'Sign in with an authorised account to read the register.'}; };
 /* One press — or one page becoming visible — asks the shared copy whether it moved and
    takes it if it did. Quiet by default; `loud` puts a toast up when the answer is
    'nothing new' too, so a phone can be checked without guessing. */
@@ -725,17 +648,10 @@ SY.freshness=function(){
   const ms=Date.now()-new Date(at).getTime();
   return {known:true, ms:ms, at:at, text:U.relTime(at)};
 };
-/* A visitor's poll: ask for the revision, pull only when it moved. Reading the whole
-   document every fifteen seconds would be wasteful and would fight the browser cache. */
 SY.visitorSync=async function(){
-  if(!(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor())) return {ok:false, reason:'not a visitor'};
-  let v=null;
-  try{ v=await SY.remoteVersion(); }catch(e){ return {ok:false, reason:(e&&e.message)||'Could not reach the shared copy'}; }
-  if(!v) return {ok:true, action:'noop'};
-  if(!remoteMoved(v)) { setState({lastCheckAt:U.nowISO()}); return {ok:true, action:'noop'}; }
-  return SY.visitorRead();
+  return {ok:false,reason:'Sign in with an authorised account to sync the register.'};
 };
-SY.visitorReady=function(){ return !!sharedForVisitor(); };
+SY.visitorReady=function(){ return false; };
 
 /* ——— What is actually in each copy ———————————————————————————
    "My PBF marks are gone on the other browser" is always one question: what does the
@@ -929,29 +845,6 @@ SY.diagnose=async function(){
     else if(r.ok){ const rows=await r.json(); row('Table lab_registers',true,rows.length?'The shared register exists and is readable.':'Empty and ready for the first push.'); }
     else row('Table lab_registers',false,'Answered '+r.status+'.');
   }catch(e){ row('Table lab_registers',false,e.auth?e.message:'Network: '+e.message); }
-
-  /* The route a fresh phone in incognito actually takes: the coordinates published in
-     shared.js, an anonymous session, then one read. It is a different key from the one
-     in Settings, so it is checked on its own line — and its answer is what the visitor
-     strip will say on that phone. */
-  const v=sharedForVisitor();
-  if(v){
-    const vu=baseUrl(v.endpoint), vk=String(v.key||'').trim();
-    row('Visitor route · key',!!vk,vk?('shared.js carries '+keyFingerprint(vk)+' for '+vu.replace(/^https?:\/\//,'')):'shared.js has no key.');
-    try{
-      const r=await syncFetch(vu+'/auth/v1/signup',{method:'POST',headers:{'apikey':vk,'Content-Type':'application/json'},body:'{}'});
-      const body=(await r.text())||'';
-      if(r.ok) row('Visitor route · anonymous session',true,'A session was created with the shared key — a phone in incognito can read the register.');
-      else if(r.status===422&&/anonymous/i.test(body)) row('Visitor route · anonymous session',false,'The project refuses the anonymous session: “'+body.slice(0,120)+'”. Turn on Authentication → Sign In / Providers → Allow anonymous sign-ins.');
-      else if(r.status===401||r.status===403) row('Visitor route · anonymous session',false,'The project rejected the shared key ('+r.status+'): “'+body.slice(0,140)+'”. '+keyFingerprint(vk)+' is not a key this project issued — compare it with Project Settings → API keys.');
-      else row('Visitor route · anonymous session',false,'Answered '+r.status+': “'+body.slice(0,140)+'”.');
-    }catch(e){ row('Visitor route · anonymous session',false,'Network: '+e.message); }
-    try{
-      const r=await syncFetch(vu+'/rest/v1/'+TABLE+'?select=id&limit=1',{headers:{'apikey':vk}});
-      if(r.ok) row('Visitor route · key-only read',true,'The register answers a request that carries only the key, so a visitor reads it even when the session route is refused.');
-      else row('Visitor route · key-only read',false,'The register answered '+r.status+' to a key-only read — the visitor depends on the anonymous session.');
-    }catch(e){}
-  }
 
   const bad=out.filter(x=>!x.ok).length;
   setState({diagnosedAt:U.nowISO()});
@@ -1367,11 +1260,10 @@ SY.sync=async function(opts){
   if(busy) return {ok:false, reason:'A sync is already running'};
   if(!SY.configured()) return {ok:false, reason:'Cloud sync is off — add the project URL and the API key.'};
   /* A visitor only ever reads — never through the staff cycle, which can push. */
-  if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()){
-    busy=true;
-    try{ return await SY.visitorSync(); }
-    finally{ busy=false; }
-  }
+  if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor())
+    return {ok:false,reason:'Sign in with an authorised account to sync the register.'};
+  if(!(LS.auth&&LS.auth.user))
+    return {ok:false,reason:'Sign in with an authorised account to sync the register.'};
   if(opts.auto && typeof navigator!=='undefined' && navigator.onLine===false) return {ok:false, reason:'Offline'};
   if(serverAuthMode()&&(!bffAuthMode()||!LS.authAdapter||
      !(LS.authAdapter.hasServerSession&&LS.authAdapter.hasServerSession())))
@@ -1878,7 +1770,7 @@ SY.flush=function(){ return false; };
    Both are silent: no toasts, no dialogs, no redrawing under a focused field. Anything
    the person needs to know is shown once, at the moment it happens. */
 SY.pushSoon=function(delay){
-  if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()) return;
+  if(!(LS.auth&&LS.auth.user)||LS.auth.isVisitor&&LS.auth.isVisitor()) return;
   const c=cfg();
   clearTimeout(timer);
   timer=setTimeout(()=>{
@@ -1890,8 +1782,8 @@ SY.schedule=function(delay){ SY.pushSoon(delay); };
 
 let liveTimer=null;
 function serverSessionReadyForPolling(){
-  const visitor=!!(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor());
-  if(!serverAuthMode()||visitor) return true;
+  if(!(LS.auth&&LS.auth.user&&!(LS.auth.isVisitor&&LS.auth.isVisitor())))return false;
+  if(!serverAuthMode()) return true;
   return !!(bffAuthMode()&&LS.authAdapter&&LS.authAdapter.hasServerSession&&LS.authAdapter.hasServerSession());
 }
 SY.liveState=function(){ return {on:!!liveTimer, busy:busy, last:state().lastCheckAt||null}; };

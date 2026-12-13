@@ -1,26 +1,20 @@
 'use strict';
-const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{JSDOM}=require('jsdom');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.resolve(__dirname,'..');
 const html=fs.readFileSync(path.join(root,'visitor-view.html'),'utf8');
 const source=fs.readFileSync(path.join(root,'assets/js/core/visitor-view.js'),'utf8');
-const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
-async function setup(data,ok=true){
- const dom=new JSDOM(html,{url:'https://site.example/visitor-view.html',runScripts:'outside-only'}),w=dom.window,calls=[];
- w.LS_SHARED={endpoint:'https://example.supabase.co',key:'public-key'};
- w.fetch=async(url,options)=>{calls.push({url,options});return {ok,json:async()=>data};};
- w.eval(source);await tick();return {w,calls,dom};
-}
-(async()=>{
- let x=await setup(null);assert.match(x.w.document.querySelector('#status').textContent,/not yet published/i);assert.equal(x.calls.length,1);x.dom.window.close();
- const data={revision:2,data:{trainings:[{title:'<img src=x onerror=alert(1)>',location:'Ruli',attendees:['private']}],equipment:[{name:'Microscope',status:'active',serial:'private'}]},reviewed_at:'2026-01-01T00:00:00Z'};
- x=await setup(data);assert.match(x.calls[0].url,/\/rpc\/lab_read_public_snapshot$/);
- assert.equal(x.calls[0].options.cache,'no-store');assert(!x.calls[0].options.headers.Authorization);
- assert.equal(x.w.document.querySelectorAll('#trainings tbody tr').length,1);
- assert.equal(x.w.document.querySelector('#trainings tbody td').textContent,'<img src=x onerror=alert(1)>');
- assert.equal(x.w.document.querySelectorAll('img').length,0);
- assert(!x.w.document.body.textContent.includes('private'));
- assert.equal(x.w.localStorage.length,0);assert.equal(x.w.sessionStorage.length,0);
- x.w.document.querySelector('[href="#equipment"]').click();await tick();assert.equal(x.w.location.hash,'#equipment');x.dom.window.close();
- x=await setup({},false);assert.match(x.w.document.querySelector('#status').textContent,/unavailable/i);assert.equal(x.w.document.querySelectorAll('tbody tr').length,0);x.dom.window.close();
- console.log('visitor-snapshot188: read-only snapshot, empty/error states and safe rendering passed');
-})().catch(e=>{console.error(e);process.exitCode=1;});
+assert.match(html,/<meta http-equiv="refresh" content="0;url=\.\/#\/signin">/i,
+  'the retired snapshot document redirects to the sign-in route without running code');
+assert.match(html,/<meta http-equiv="Content-Security-Policy" content="default-src 'none'/i,
+  'the retired page blocks network, scripts, forms and embedded objects');
+assert.match(html,/Sign-in required/i,'the document explains that authenticated access is required');
+assert.doesNotMatch(html,/LS_SHARED|supabase\.co|lab_read_public_snapshot|<script\b/i,
+  'the static retired page contains no data source, remote endpoint or script');
+
+const redirects=[];
+vm.runInNewContext(source,{location:{pathname:'/visitor-view.html',replace:target=>redirects.push(target)}});
+assert.deepEqual(redirects,['./#/signin'],'a legacy script load redirects to the sign-in surface');
+const otherPath=[];
+vm.runInNewContext(source,{location:{pathname:'/index.html',replace:target=>otherPath.push(target)}});
+assert.equal(otherPath.length,0,'the legacy guard does not redirect unrelated app routes');
+console.log('visitor-snapshot188: retired standalone visitor page performs no data fetch and redirects to staff sign-in');
