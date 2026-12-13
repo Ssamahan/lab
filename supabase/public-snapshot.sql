@@ -1,4 +1,5 @@
--- Preparation only: this does not protect or revoke access to the old register.
+-- Legacy snapshot storage is retained for authenticated review, but its public read
+-- route is retired. This is separate from the lab_registers access cutover below.
 -- Never publish unreviewed free text: even an allowlisted title can contain names.
 create table if not exists public.lab_public_snapshot (
   singleton boolean primary key default true check (singleton),
@@ -72,7 +73,7 @@ begin
   end if;
   return v_revision;
 end $$;
-revoke all on function public.lab_read_public_snapshot() from public;
+revoke all on function public.lab_read_public_snapshot() from public, anon;
 revoke all on function public.lab_publish_public_snapshot(bigint,jsonb,boolean) from public, anon;
-grant execute on function public.lab_read_public_snapshot() to anon, authenticated;
+grant execute on function public.lab_read_public_snapshot() to authenticated;
 grant execute on function public.lab_publish_public_snapshot(bigint,jsonb,boolean) to authenticated;

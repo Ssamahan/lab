@@ -7,15 +7,12 @@
 -- phone and a PC see the same work.
 --
 -- Security model
---   * Row level security is on. The publishable (anon) key may READ the register —
---     that is the public visitor view — and nothing else.
---   * Every WRITE requires a signed-in project user (Authentication → Users). Sign-ups
---     are disabled in the dashboard, so `authenticated` cannot be self-reached.
---   * Every signed-in account of the laboratory project may read and write the
---     single 'ruli-dh' register. That is deliberate: the app has its own role
---     model, and Supabase is only the transport. If you later need per-user
---     isolation, replace the policies below with a `lab_members` join table.
---   * Use the publishable key in the app. Never put the service_role key in a browser.
+--   * Row level security is on. The `anon` and PUBLIC roles have no access to the
+--     register; anonymous visitor reads are retired.
+--   * Authenticated register access is retained for the server-side BFF RPCs and
+--     existing authenticated clients. Sign-ups should remain disabled in the dashboard.
+--   * The app's register path is the authenticated same-origin BFF. Never put the
+--     service_role key in a browser.
 -- ============================================================================
 
 create extension if not exists pgcrypto;
@@ -85,43 +82,43 @@ create policy "lab register write" on public.lab_registers
 create policy "lab register update" on public.lab_registers
   for update to authenticated using (true) with check (true);
 
--- The public visitor view reads the register with the publishable key alone — that is
--- the product, and it stays. What a stranger must never do is WRITE: the policies below
--- give the anon role SELECT and nothing else. Earlier builds granted anon INSERT and
--- UPDATE here, which meant anyone who found the publishable key (it ships in a public
--- repository) could read AND overwrite the register. Writes now require a signed-in
--- project user (Authentication → Users → Add user), and sign-ups are disabled in the
--- dashboard so `authenticated` cannot be self-reached.
-drop policy if exists "lab register write anon"  on public.lab_registers;
-drop policy if exists "lab register update anon" on public.lab_registers;
-create policy "lab register read anon" on public.lab_registers
-  for select to anon using (true);
+-- Anonymous visitor reads have been retired. Remove old anon/PUBLIC policies even when
+-- they were created under a legacy name, then deny all direct table privileges to those
+-- roles. Authenticated policies and BFF RPC access remain intact.
+do $$
+declare
+  v_policy record;
+begin
+  for v_policy in
+    select policyname
+    from pg_policies
+    where schemaname='public'
+      and tablename='lab_registers'
+      and ('anon' = any(roles) or 'public' = any(roles))
+  loop
+    execute format('drop policy %I on public.lab_registers',v_policy.policyname);
+  end loop;
+end $$;
 
-grant select on public.lab_registers to anon;
+revoke all privileges on table public.lab_registers from anon, public;
+do $$
+declare
+  v_column record;
+begin
+  for v_column in
+    select attname
+    from pg_attribute
+    where attrelid='public.lab_registers'::regclass
+      and attnum > 0
+      and not attisdropped
+  loop
+    execute format(
+      'revoke all privileges (%I) on table public.lab_registers from anon, public',
+      v_column.attname
+    );
+  end loop;
+end $$;
 grant select, insert, update on public.lab_registers to authenticated;
-
-revoke insert, update, delete on public.lab_registers from anon;
-
--- ---------------------------------------------------------- hardening -------
--- Anonymous sessions are ordinary `authenticated` sessions, so the policies above already
--- let them in. If a device was set up with "Allow anonymous sign-ins" turned on, close that
--- door once every device has a real project user: replace the three policies so only a
--- session that is NOT anonymous may touch the register, then switch the toggle off.
---
---   drop policy if exists "lab register read"   on public.lab_registers;
---   drop policy if exists "lab register write"  on public.lab_registers;
---   drop policy if exists "lab register update" on public.lab_registers;
---
---   create policy "lab register read" on public.lab_registers
---     for select to authenticated
---     using ((auth.jwt() ->> 'is_anonymous')::boolean is not true);
---   create policy "lab register write" on public.lab_registers
---     for insert to authenticated
---     with check ((auth.jwt() ->> 'is_anonymous')::boolean is not true);
---   create policy "lab register update" on public.lab_registers
---     for update to authenticated
---     using ((auth.jwt() ->> 'is_anonymous')::boolean is not true)
---     with check ((auth.jwt() ->> 'is_anonymous')::boolean is not true);
 
 -- ---------------------------------------------------------------- seed -------
 -- Nothing is inserted here: the first device to press "Push to cloud" creates
