@@ -35,7 +35,7 @@ const index=fs.readFileSync(path.join(ROOT,'index.html'),'utf8');
 assert(index.indexOf('assets/js/core/github-pages-redirect.js')<index.indexOf('assets/js/core/css-late.js'),
  'the redirect runs before the console boot scripts');
 const sw=fs.readFileSync(path.join(ROOT,'sw.js'),'utf8');
-assert(sw.includes("'./assets/js/core/github-pages-redirect.js?v=6.9.213'"),
+assert(sw.includes("'./assets/js/core/github-pages-redirect.js?v=6.9.214'"),
  'the offline shell caches the redirect decision script');
 const reset=fs.readFileSync(path.join(ROOT,'reset.html'),'utf8');
 assert(reset.includes('id="backup"')&&reset.includes('localStorage.getItem'),
