@@ -46,6 +46,7 @@ jobs:
           node harness/browser-mobile-roster-training219.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-mobile-roster-training219: $(head -1 /tmp/browser-error)"; exit 1; }
           node harness/browser-login-dashboard.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-login-dashboard: $(head -1 /tmp/browser-error)"; exit 1; }
           node harness/browser-retired-auth-routes.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-retired-auth-routes: $(head -1 /tmp/browser-error)"; exit 1; }
+          node harness/browser-signed-out-privacy.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-signed-out-privacy: $(head -1 /tmp/browser-error)"; exit 1; }
           node harness/browser-device-backup.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-device-backup: $(head -1 /tmp/browser-error)"; exit 1; }
           node harness/browser-revenue-analysis221.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-revenue-analysis221: $(head -1 /tmp/browser-error)"; exit 1; }
           node harness/browser-late-css.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-late-css: $(head -1 /tmp/browser-error)"; exit 1; }
@@ -87,6 +88,8 @@ jobs:
           node login-page.js
           node command-center.js
           node today-desk206.js
+          node sample-lifecycle.js
+          node form-drafts.js
           node landing-loading.js
           node workers-version.js
           node sw-auth-bypass.js

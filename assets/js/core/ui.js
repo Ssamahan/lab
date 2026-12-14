@@ -24,7 +24,7 @@ UI.card=(o)=>{
 };
 UI.stat=(o)=>'<div class="card kpi hover '+(o.cls||'')+'">'
   +'<div class="kpi-top"><div class="kpi-label">'+U.esc(o.label)+'</div>'+(o.icon?'<div class="kpi-ic">'+U.ic(o.icon,14)+'</div>':'')+'</div>'
-  +'<div class="kpi-value"><span data-count="'+(o.value||0)+'" data-dec="'+(o.dec||0)+'">'+(o.formatted||'0')+'</span>'+(o.unit?'<span class="unit">'+U.esc(o.unit)+'</span>':'')+'</div>'
+  +'<div class="kpi-value"><span'+(o.value==null?'':' data-count="'+(o.value||0)+'" data-dec="'+(o.dec||0)+'"')+'>'+(o.formatted||'0')+'</span>'+(o.unit?'<span class="unit">'+U.esc(o.unit)+'</span>':'')+'</div>'
   +'<div class="kpi-foot"><div>'+(o.delta!=null?'<span class="delta '+(o.delta<0?'down':o.delta===0?'flat':'')+'">'+U.ic(o.delta<0?'arrow-down':o.delta===0?'arrow-right':'arrow-up',10)+(o.delta>0?'+':'')+o.delta+'%</span>':'')+(o.note?'<div class="xs faint" style="margin-top:4px">'+U.esc(o.note)+'</div>':'')+'</div>'+(o.spark?'<div style="width:88px">'+o.spark+'</div>':'')+'</div>'
   +'</div>';
 UI.meter=(pct,tone,target)=>'<div class="meter '+(tone||'')+'"><i style="width:'+U.clamp(pct,0,100)+'%"></i>'+(target!=null?'<span class="target" style="left:'+U.clamp(target,0,100)+'%"></span>':'')+'</div>';
@@ -79,9 +79,20 @@ let lockCount=0;
 function lockScroll(){ lockCount++; document.body.classList.add('scroll-lock'); document.documentElement.classList.add('scroll-lock'); }
 function unlockScroll(){ lockCount=Math.max(0,lockCount-1); if(!lockCount){ document.body.classList.remove('scroll-lock'); document.documentElement.classList.remove('scroll-lock'); } }
 UI.unlockScroll=function(){ lockCount=0; document.body.classList.remove('scroll-lock'); document.documentElement.classList.remove('scroll-lock'); };
-function pushLayer(fn){ layers.push(fn); document.body.style.overflow='hidden'; lockScroll(); }
-function popLayer(){ const fn=layers.pop(); if(fn) fn(); unlockScroll(); if(!layers.length) document.body.style.overflow=''; }
-UI.closeTop=()=>{ if(layers.length) popLayer(); };
+function layerChanged(){
+  document.body.classList.toggle('modal-open',layers.length>0);
+  try{ window.dispatchEvent(new CustomEvent('ls:layerchange',{detail:{open:layers.length>0,count:layers.length}})); }catch(_){}
+}
+function pushLayer(fn){ layers.push(fn); document.body.style.overflow='hidden'; lockScroll(); layerChanged(); }
+function popLayer(){
+  if(!layers.length) return false;
+  const fn=layers.pop(); if(fn) fn(); unlockScroll();
+  if(!layers.length) document.body.style.overflow='';
+  layerChanged(); return true;
+}
+UI.closeTop=()=>popLayer();
+UI.handleBack=()=>popLayer();
+UI.hasOpenLayer=()=>layers.length>0;
 /* Every [data-close] closes the top layer — the X, footer buttons and any button
    rendered later into a modal or drawer. Bound per surface (below) *and*
    delegated here, so a footer button works even inside a nested surface. */
@@ -102,7 +113,10 @@ document.addEventListener('click',e=>{
   e.preventDefault(); e.stopPropagation();
   popLayer();
 },true);
-UI.closeAll=()=>{ while(layers.length){ const fn=layers.pop(); if(fn) fn(); } UI.unlockScroll(); document.body.style.overflow=''; };
+UI.closeAll=()=>{
+  while(layers.length){ const fn=layers.pop(); if(fn) fn(); }
+  UI.unlockScroll(); document.body.style.overflow=''; layerChanged();
+};
 document.addEventListener('keydown',e=>{ if(e.key==='Escape' && layers.length){ e.preventDefault(); popLayer(); } });
 /* A layer must never survive a navigation or a bfcache restore. */
 window.addEventListener('pagehide',()=>UI.unlockScroll());
@@ -128,13 +142,15 @@ UI.drawer=function(o){
     +'<div class="drawer-body">'+(o.body||'')+'</div>'
     +(o.foot?'<div class="drawer-foot">'+o.foot+'</div>':'')+'</aside>');
   host.appendChild(scrim); host.appendChild(panel);
-  const close=()=>{ panel.style.animation='none'; panel.style.transform='translateX(24px)'; panel.style.opacity='0'; panel.style.transition='all .18s ease'; scrim.style.opacity='0'; scrim.style.transition='opacity .18s'; setTimeout(()=>{ scrim.remove(); panel.remove(); }, 180); };
-  scrim.onclick=()=>popLayer();
-  pushLayer(()=>{ close(); });
+  let closed=false;
+  const close=()=>{ if(closed) return; closed=true; panel.style.animation='none'; panel.style.transform='translateX(24px)'; panel.style.opacity='0'; panel.style.transition='all .18s ease'; scrim.style.opacity='0'; scrim.style.transition='opacity .18s'; setTimeout(()=>{ scrim.remove(); panel.remove(); }, 180); if(o.onClose) try{o.onClose();}catch(_){} };
+  const closeTop=()=>popLayer();
+  scrim.onclick=closeTop;
+  pushLayer(close);
   bindClose(panel);
   trap(panel);
-  if(o.onMount) setTimeout(()=>{ bindClose(panel); o.onMount(panel,close); },0);
-  return {panel, close:()=>popLayer()};
+  if(o.onMount) setTimeout(()=>{ bindClose(panel); o.onMount(panel,closeTop); },0);
+  return {panel, close:closeTop};
 };
 UI.modal=function(o){
   const host=document.getElementById('layer');
@@ -151,22 +167,25 @@ UI.modal=function(o){
      promise (and whatever is waiting on it, such as a sync) open for ever. */
   let closed=false;
   const close=()=>{ if(closed) return; closed=true; wrap.style.opacity='0'; wrap.style.transition='opacity .16s'; setTimeout(()=>wrap.remove(),160); if(o.onClose) try{ o.onClose(); }catch(e){} };
-  wrap.addEventListener('mousedown',e=>{ if(e.target===wrap) popLayer(); });
+  const closeTop=()=>popLayer();
+  wrap.addEventListener('mousedown',e=>{ if(e.target===wrap) closeTop(); });
   pushLayer(close);
   bindClose(wrap);
   trap(wrap);
-  if(o.onMount) setTimeout(()=>{ bindClose(wrap); o.onMount(wrap,close); },0);
-  return {el:wrap, close:()=>popLayer()};
+  if(o.onMount) setTimeout(()=>{ bindClose(wrap); o.onMount(wrap,closeTop); },0);
+  return {el:wrap, close:closeTop};
 };
 UI.confirm=function(o){
   return new Promise(res=>{
     /* Settled on every path: the buttons below, and — through onClose — Escape, the scrim
        and UI.closeAll(), which used to leave the promise open and the caller waiting. */
-    const m=UI.modal({title:o.title||'Confirm',sub:o.body||'',foot:''
+    let settled=false;
+    const settle=value=>{ if(settled) return; settled=true;res(value); };
+    UI.modal({title:o.title||'Confirm',sub:o.body||'',foot:''
       +'<button class="btn" data-close>'+U.esc(o.cancel||'Cancel')+'</button>'
       +'<button class="btn '+(o.danger?'danger':'primary')+'" data-yes>'+U.esc(o.confirm||'Continue')+'</button>',
-      onClose:()=>res(false),
-      onMount:(el,close)=>{ el.querySelector('[data-yes]').onclick=()=>{ close(); res(true); }; el.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>res(false))); }});
+      onClose:()=>settle(false),
+      onMount:(el,close)=>{ el.querySelector('[data-yes]').onclick=()=>{ settle(true);close(); }; }});
   });
 };
 

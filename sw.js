@@ -3,7 +3,7 @@
    Strategy: precache the shell + core, stale-while-revalidate for modules,
    navigation fallback to index.html so deep links work with no network.
    ========================================================================== */
-const VERSION = 'v6.9.214';
+const VERSION = 'v6.9.216';
 const SHELL = 'lab-shell-' + VERSION;
 const RUNTIME = 'lab-runtime-' + VERSION;
 
@@ -20,37 +20,38 @@ const RUNTIME = 'lab-runtime-' + VERSION;
 const CORE = [
   './',
   './index.html',
-  './assets/js/core/github-pages-redirect.js?v=6.9.214',
+  './assets/js/core/github-pages-redirect.js?v=6.9.216',
   './reset.html',  // The standalone recovery utility must survive an offline shell failure.
   './manifest.json',
-  './assets/css/tokens.css?v=6.9.214',
-  './assets/css/app.css?v=6.9.214',
-  './assets/css/splash.css?v=6.9.214',
-  './assets/css/modules.css?v=6.9.214',
-  './assets/css/landing.css?v=6.9.214',
-  './assets/data/plan-archive.js?v=6.9.214',
-  './assets/js/core/icons.js?v=6.9.214',
-  './assets/js/core/seed.js?v=6.9.214',
-  './assets/js/core/utils.js?v=6.9.214',
-  './assets/js/core/store.js?v=6.9.214',
-  './assets/js/core/ui.js?v=6.9.214',
-  './assets/js/core/charts.js?v=6.9.214',
-  './assets/js/core/sheets.js?v=6.9.214',
-  './assets/js/core/crypto.js?v=6.9.214',
-  './assets/js/core/device-backup.js?v=6.9.214',
-  './assets/js/core/i18n.js?v=6.9.214',
-  './assets/js/core/auth.js?v=6.9.214',
-  './assets/js/core/auth-adapter.js?v=6.9.214',
-  './assets/js/core/login-page.js?v=6.9.214',
-  './assets/js/core/landing.js?v=6.9.214',
-  './assets/js/core/shared.js?v=6.9.214',
-  './assets/js/core/bff-client.js?v=6.9.214',
-  './assets/js/core/shell.js?v=6.9.214',
-  './assets/js/core/admin-transport.js?v=6.9.214',
-  './assets/js/core/sync.js?v=6.9.214',
-  './assets/js/core/private-names.js?v=6.9.214',
-  './assets/js/core/boot.js?v=6.9.214',
-  './assets/js/core/watchdog.js?v=6.9.214',
+  './assets/css/tokens.css?v=6.9.216',
+  './assets/css/app.css?v=6.9.216',
+  './assets/css/splash.css?v=6.9.216',
+  './assets/css/modules.css?v=6.9.216',
+  './assets/css/landing.css?v=6.9.216',
+  './assets/data/plan-archive.js?v=6.9.216',
+  './assets/js/core/icons.js?v=6.9.216',
+  './assets/js/core/seed.js?v=6.9.216',
+  './assets/js/core/utils.js?v=6.9.216',
+  './assets/js/core/store.js?v=6.9.216',
+  './assets/js/core/ui.js?v=6.9.216',
+  './assets/js/core/form-drafts.js?v=6.9.216',
+  './assets/js/core/charts.js?v=6.9.216',
+  './assets/js/core/sheets.js?v=6.9.216',
+  './assets/js/core/crypto.js?v=6.9.216',
+  './assets/js/core/device-backup.js?v=6.9.216',
+  './assets/js/core/i18n.js?v=6.9.216',
+  './assets/js/core/auth.js?v=6.9.216',
+  './assets/js/core/auth-adapter.js?v=6.9.216',
+  './assets/js/core/login-page.js?v=6.9.216',
+  './assets/js/core/landing.js?v=6.9.216',
+  './assets/js/core/shared.js?v=6.9.216',
+  './assets/js/core/bff-client.js?v=6.9.216',
+  './assets/js/core/shell.js?v=6.9.216',
+  './assets/js/core/admin-transport.js?v=6.9.216',
+  './assets/js/core/sync.js?v=6.9.216',
+  './assets/js/core/private-names.js?v=6.9.216',
+  './assets/js/core/boot.js?v=6.9.216',
+  './assets/js/core/watchdog.js?v=6.9.216',
   './assets/favicon-32.png',
   './assets/favicon-192.png',
   './assets/favicon-512.png',
@@ -60,9 +61,9 @@ const CORE = [
 
 /* The rest, brought in after the first screen is open (see the WARM message). */
 const LATER = [
-  './assets/js/core/xlsxread.js?v=6.9.214',
-  './assets/js/core/training-maps.js?v=6.9.214',
-  './assets/data/rwanda-districts.geojson?v=6.9.214',
+  './assets/js/core/xlsxread.js?v=6.9.216',
+  './assets/js/core/training-maps.js?v=6.9.216',
+  './assets/data/rwanda-districts.geojson?v=6.9.216',
   './assets/fonts/inter-latin-500-normal.woff2',
   './assets/fonts/inter-latin-600-normal.woff2',
   './assets/fonts/inter-latin-700-normal.woff2',
@@ -100,7 +101,8 @@ async function precache(list, cacheName, size, timeoutMs){
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     await precache(CORE, SHELL, 4);
-    self.skipWaiting();
+    // A replacement worker waits until the page confirms that it is safe to update.
+    // A first install still activates normally because there is no older controller.
   })());
 });
 

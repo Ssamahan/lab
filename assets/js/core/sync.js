@@ -1001,25 +1001,40 @@ SY.secureMfaAdminSync=token=>guardedAdminSync(token,true);
    If a field has focus, the redraw waits for the field to lose it. */
 let pendingRender=false;
 function editable(el){
-  if(!el) return false;
+  if(!el||el.isConnected===false) return false;
   const t=(el.tagName||'').toLowerCase();
   return t==='input'||t==='textarea'||t==='select'||el.isContentEditable;
+}
+function hasOpenLayer(){
+  try{
+    if(window.LS&&LS.ui&&typeof LS.ui.hasOpenLayer==='function') return LS.ui.hasOpenLayer();
+    return !!document.querySelector('#layer .modal-scrim, #layer .drawer, #layer .scrim');
+  }catch(_){return false;}
 }
 function refreshScreen(){
   if(typeof document==='undefined') return;
   try{
     const active=document.activeElement;
-    if(editable(active)){ pendingRender=true; return; }
-    if(document.body.classList.contains('modal-open')) return;   // do not fight a dialog
+    if(editable(active)||hasOpenLayer()){ pendingRender=true; return; }
     if(window.LS&&LS.shell&&LS.shell.route) LS.shell.route({keepScroll:true});
   }catch(e){}
 }
+function routeStarted(){ pendingRender=false; }
+SY.onRouteStart=routeStarted;
+SY.refreshScreen=refreshScreen;
 if(typeof document!=='undefined'){
+  const flushDeferred=()=>setTimeout(()=>{
+    if(!pendingRender||hasOpenLayer()||editable(document.activeElement)) return;
+    pendingRender=false; refreshScreen();
+  },220);
   document.addEventListener('focusout',()=>{
     if(!pendingRender) return;
-    pendingRender=false;
-    setTimeout(()=>{ if(!editable(document.activeElement)) refreshScreen(); },60);
+    setTimeout(()=>{ if(pendingRender&&!editable(document.activeElement)&&!hasOpenLayer()){ pendingRender=false; refreshScreen(); } },60);
   },true);
+  window.addEventListener('ls:layerchange',event=>{
+    if(event.detail&&event.detail.open) return;
+    if(pendingRender) flushDeferred();
+  });
 }
 SY.applyRemote=applyRemote;
 

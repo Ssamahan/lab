@@ -452,21 +452,22 @@ const sc=v=>v==null?'—':v+'%';
 function tone(v){ return v==null?'slate':bandOf(v); }
 function delta(r){ const t=total(r); if(t==null) return null; return r.prior==null?0:t-r.prior; }
 function stats(){
-  const rows=list();
+  const rows=list(), visits=S.db().pbfVisits||[];
   const scored=rows.filter(r=>total(r)!=null);
   const sorted=scored.slice().sort((a,b)=>total(b)-total(a));
   return {avg:scored.length?Math.round(U.avg(scored.map(total))):null, top:sorted[0], bottom:sorted[sorted.length-1],
     below:scored.filter(r=>total(r)<80).length, improved:scored.filter(r=>delta(r)>0).length,
-    scored:scored.length, pending:rows.length-scored.length, rows};
+    scored:scored.length, pending:visits.filter(v=>!scorecardOf(v).complete).length, recordedVisits:visits.length, rows};
 }
 function kpis(){
   const s=stats();
-  const spark=vals=>C.spark(vals.length?vals:[0],{color:'var(--gold)'});
-  return '<div class="grid-12 stagger" style="margin-bottom:16px">'
-   +'<div class="c3">'+UI.stat({label:'District average',value:s.avg==null?0:s.avg,unit:'%',icon:'chart-line',formatted:'0',note:s.scored+' of '+s.rows.length+' centres with a scorecard',spark:spark(s.rows.filter(r=>total(r)!=null).map(total))})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Leading centre',value:s.top?total(s.top):0,unit:'%',icon:'award',formatted:'0',note:s.top?s.top.name:'No scorecard yet',spark:spark(s.rows.filter(r=>total(r)!=null).map(total))})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Below the green band',value:s.below,icon:'alert-triangle',formatted:'0',note:s.below?'Support plan required':(s.scored?'Every scored centre is green':'Nothing scored yet'),spark:spark([s.below])})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Marks pending',value:s.pending,icon:'clipboard-list',formatted:'0',note:s.pending?'Visits recorded without a full scorecard':'Every visit has a full scorecard',spark:spark([s.pending])})+'</div></div>'
+  const scoredValues=s.rows.filter(r=>total(r)!=null).map(total);
+  const spark=vals=>vals.length?C.spark(vals,{color:'var(--gold)'}):null;
+  return '<div class="grid-12 stagger pbf-summary-kpis" style="margin-bottom:16px">'
+   +'<div class="c3">'+UI.stat({label:'District average',value:s.avg,unit:s.avg==null?'':'%',icon:'chart-line',formatted:s.avg==null?'—':'0',note:s.scored+' of '+s.rows.length+' centres with a scorecard',spark:spark(scoredValues)})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Leading centre',value:s.top?total(s.top):null,unit:s.top?'%':'',icon:'award',formatted:s.top?'0':'—',note:s.top?s.top.name:'No scorecard yet',spark:spark(scoredValues)})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Below the green band',value:s.scored?s.below:null,icon:'alert-triangle',formatted:s.scored?'0':'—',note:s.below?'Support plan required':(s.scored?'Every scored centre is green':'Nothing scored yet'),spark:s.scored?spark([s.below]):null})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Marks pending',value:s.pending,icon:'clipboard-list',formatted:'0',note:s.pending?'Visits recorded without a full scorecard':s.recordedVisits?'Every recorded visit has a full scorecard':'No visits recorded yet',spark:s.recordedVisits?spark([s.pending]):null})+'</div></div>'
    +'<div class="pbf-method-note" role="note">'
      +'<span class="pill '+(s.scored?'teal':'slate')+'">'+UI.ic('calculator',12)+'Index method</span>'
      +'<b>Marks earned ÷ marks available × 100</b>'
@@ -766,6 +767,8 @@ function visitModal(id,presetCentre,presetQuarter,presetDate){
   const centres=pbfCentres();
   const qs=questions();
   const answers=v?(v.answers||{}):{};
+  const draftKey='pbf.visit:'+(LS.auth&&LS.auth.user&&LS.auth.user.id||'local')+':'+(v?'record:'+v.id:'new');
+  let formDraft=null, pendingVisitId=v?v.id:null;
   const section=k=>domainQuestions(k).map(q=>{
     const val=answers[q.id];
     return '<div class="row between gap-sm" style="padding:5px 0;border-bottom:1px solid var(--border)"><span class="q-no mono" style="margin-right:6px">'+questionNumber(q.id)+'</span><span class="small grow" style="max-width:65%">'+U.esc(q.text)+'<span class="xs faint"> · max '+fmtMarks(q.max)+'</span></span>'
@@ -792,7 +795,9 @@ function visitModal(id,presetCentre,presetQuarter,presetDate){
       +'<div class="field span2"><div id="pvPrev"></div></div>'
       +'<div class="field span2"><label>Visit note</label><input class="input" id="pvNote" value="'+U.esc(v?(v.note||''):'')+'" placeholder="Observed gaps, who was present"></div></div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>'+UI.ic('check',15)+'Save visit</button>',
+    onClose:()=>{ if(formDraft) formDraft.dispose(); },
     onMount:(el,close)=>{
+      if(LS.formDrafts) formDraft=LS.formDrafts.attach(el,draftKey,{label:'PBF visit'});
       const aSel=el.querySelector('#pvAssessor'), aOther=el.querySelector('#pvAssessorOther');
       const syncOther=()=>{ aOther.style.display=aSel.value==='__other'?'':'none'; if(aSel.value==='__other') aOther.focus(); };
       aSel.addEventListener('change',syncOther); syncOther();
@@ -850,9 +855,9 @@ function visitModal(id,presetCentre,presetQuarter,presetDate){
       };
       paintPrev();
       el.querySelector('#pvCentre').addEventListener('change',paintPrev);
-      el.querySelector('[data-all-max]').onclick=()=>{ inputs().forEach(i=>{ const q=qById(i.dataset.q); i.value=q?q.max:Q_MARK_DEFAULT; pct(i); }); preview(); };
-      el.querySelector('[data-clear]').onclick=()=>{ inputs().forEach(i=>{ i.value=''; pct(i); }); preview(); };
-      el.querySelector('[data-save]').onclick=()=>{
+      el.querySelector('[data-all-max]').onclick=()=>{ inputs().forEach(i=>{ const q=qById(i.dataset.q); i.value=q?q.max:Q_MARK_DEFAULT; pct(i); i.dispatchEvent(new Event('input',{bubbles:true})); }); preview(); };
+      el.querySelector('[data-clear]').onclick=()=>{ inputs().forEach(i=>{ i.value=''; pct(i); i.dispatchEvent(new Event('input',{bubbles:true})); }); preview(); };
+      el.querySelector('[data-save]').onclick=async()=>{
         const hcName=el.querySelector('#pvCentre').value;
         const answers=currentAnswers();
         const qids=sheet.slice();
@@ -879,11 +884,15 @@ function visitModal(id,presetCentre,presetQuarter,presetDate){
         const rec2={hcName,quarter:el.querySelector('#pvQuarter').value.trim()||'Q1',fy:U.fyLabel(),
           date:el.querySelector('#pvDate').value,assessor,
           answers,qids,qmax,note:el.querySelector('#pvNote').value.trim(),recommendations:rec,previous:rec_previous,pending:false};
-        const vid=v?v.id:U.uid('pbfv');
-        S.commit(d=>{
+        const vid=v?v.id:(pendingVisitId||(pendingVisitId=U.uid('pbfv')));
+        const committed=S.commit(d=>{
           d.pbfVisits=d.pbfVisits||[];
           if(v){ const x=d.pbfVisits.find(y=>y.id===v.id); if(x) Object.assign(x,rec2); }
-          else d.pbfVisits.unshift(Object.assign({id:vid},rec2));
+          else {
+            const existing=d.pbfVisits.find(y=>y.id===vid);
+            if(existing) Object.assign(existing,Object.assign({id:vid},rec2));
+            else d.pbfVisits.unshift(Object.assign({id:vid},rec2));
+          }
           d.pbfSchedule=d.pbfSchedule||[];
           /* If the quarter somehow holds more than one slot for a centre, fill the
              one whose planned date is closest to the visit rather than whichever
@@ -905,6 +914,16 @@ function visitModal(id,presetCentre,presetQuarter,presetDate){
           else d.pbfSchedule.push({id:U.uid('pbfs'),hcName,quarter:rec2.quarter,fy:rec2.fy,plannedDate:rec2.date,
             status:'visited',visitId:vid,visitedAt:rec2.date,compliance:'onTime',lateDays:0,assessor:rec2.assessor});
         },{action:'pbf.visit.'+(v?'edit':'add'),entity:'pbf',entityId:v?v.id:hcName,detail:hcName+' · '+rec2.quarter+' · index '+visitMarks(rec2).pct+'% · '+qids.length+' questions on the sheet'});
+        if(committed===false) return;
+        const savedVisit=(S.db().pbfVisits||[]).find(x=>x.id===vid);
+        const visitMatches=!!savedVisit&&Object.keys(rec2).every(k=>JSON.stringify(savedVisit[k])===JSON.stringify(rec2[k]));
+        if(!visitMatches) return UI.toast('The visit was not saved. The draft is still available; review it and try again.',{type:'err',duration:8000});
+        if(!S.save(true)) return UI.toast('The visit could not be saved to this device. The draft is still available; keep this form open and try again.',{type:'err',duration:8000});
+        if(formDraft&&!(await formDraft.clear())){
+          const saveButton=el.querySelector('[data-save]');
+          if(saveButton){ saveButton.disabled=true;saveButton.textContent='Visit saved — close form'; }
+          return UI.toast('The visit was saved, but this device could not clear its recovery draft. Do not save again; close the form, then choose “Continue current” if asked.',{type:'warn',duration:12000});
+        }
         const cslot=schedule().find(x=>x.hcName===hcName && x.quarter===rec2.quarter);
         const cl=cslot&&cslot.compliance==='late'?' · recorded '+cslot.lateDays+' day'+(cslot.lateDays===1?'':'s')+' late against the plan':cslot&&cslot.compliance==='onTime'?' · on schedule':'';
         close(); LS.shell.refresh(); UI.toast('Visit saved · index '+visitMarks(rec2).pct+'%'+cl,{type:'ok'});

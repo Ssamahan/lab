@@ -842,7 +842,9 @@ U.hexA = (hex,a)=>{
   return 'rgba('+((n>>16)&255)+','+((n>>8)&255)+','+(n&255)+','+a+')';
 };
 U.statusTone = (s)=>{
-  const m={Positive:'rose',Negative:'teal',Pending:'amber',Done:'teal',Rejected:'rose',Received:'blue',Dispatched:'blue',Registered:'slate',Resulted:'teal',Collected:'slate','In transit':'amber'};
+  const m={Positive:'rose',Negative:'teal',Pending:'amber',Done:'teal',Rejected:'rose',
+    Received:'blue',Shipped:'blue',Dispatched:'blue',Registered:'slate',Collected:'slate',
+    Testing:'amber',Tested:'teal',Reported:'teal',Resulted:'teal','In transit':'amber'};
   return m[s]||'slate';
 };
 /* ——— Names ————————————————————————————————————————

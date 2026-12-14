@@ -408,6 +408,9 @@ html.scroll-lock, body.scroll-lock{overflow:hidden!important; overscroll-behavio
 .modal h2{font-family:var(--font-display); font-size:1.22rem; font-weight:500; letter-spacing:-.025em; margin-bottom:6px}
 .modal .modal-sub{font-size:var(--fs-sm); color:var(--text-muted); margin-bottom:18px}
 .modal-foot{display:flex; gap:8px; justify-content:flex-end; margin-top:22px}
+.draft-offer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 10px;margin:0 0 12px;border:1px solid var(--border);border-left:3px solid var(--gold);border-radius:9px;background:var(--surface-inset)}
+.draft-offer__text{flex:1 1 210px;min-width:160px;color:var(--text);font-size:var(--fs-xs);line-height:1.45}
+.draft-offer .btn{white-space:nowrap}
 
 /* ——— 13. Toasts ——————————————————————————————— */
 .toasts{position:fixed; top:14px; right:14px; z-index:120; display:flex; flex-direction:column; gap:8px; width:min(370px,calc(100vw - 28px)); pointer-events:none}

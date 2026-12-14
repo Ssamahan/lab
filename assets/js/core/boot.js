@@ -190,24 +190,102 @@ setTimeout(()=>{
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>setTimeout(init,60));
 else setTimeout(init,60);
 
-/* Service worker — offline-first, and never stale. The new build takes control
-   as soon as it installs; the page reloads once so the user is not left running
-   yesterday's JavaScript (that is what makes a fixed Close button look broken). */
+/* Updates wait for a person. A worker never reloads an open page on its own, and
+   the small prompt is held back while a dialog or a dirty, recoverable form is open. */
+let updateRegistration=null, waitingUpdateWorker=null, waitingUpdateVersion=null, workerUpdateSequence=0, updateNotice=null, updatePromptedFor=null, updateReloadApproved=false, updateReloadPending=false;
+function updateSafe(){
+  const layer=LS.ui&&LS.ui.hasOpenLayer?LS.ui.hasOpenLayer():!!document.querySelector('#layer .modal-scrim, #layer .drawer, #layer .scrim');
+  const form=LS.formDrafts&&LS.formDrafts.hasActive?LS.formDrafts.hasActive():false;
+  return !document.hidden&&!layer&&!form;
+}
+function showUpdateNotice(){
+  if(!updateNotice||!updateSafe()) return;
+  const item=updateNotice;
+  if(updatePromptedFor===item.version) return;
+  updateNotice=null;updatePromptedFor=item.version;
+  try{
+    LS.ui.toast(item.message,{type:'info',duration:0,progress:false,
+      actions:[{label:'Reload to update',onClick:()=>requestUpdateReload(item)}]});
+  }catch(_){ updateNotice=item;updatePromptedFor=null; }
+}
+function offerUpdate(message,version){
+  if(updatePromptedFor&&updatePromptedFor!==version) updatePromptedFor=null;
+  updateNotice={message,version:version||'update'};
+  showUpdateNotice();
+}
+function offerWorkerUpdate(worker){
+  waitingUpdateWorker=worker;
+  waitingUpdateVersion='worker:'+(worker&&worker.scriptURL||'app')+':'+(++workerUpdateSequence);
+  offerUpdate('An update is ready. Reload when you are finished with any open work.',waitingUpdateVersion);
+}
+function deferUpdate(item,message){
+  updateReloadPending=false;updateReloadApproved=false;
+  updatePromptedFor=null;updateNotice=item;
+  if(message) try{ LS.ui.toast(message,{type:'warn',duration:8000}); }catch(_){}
+  if(updateSafe()) setTimeout(showUpdateNotice,0);
+}
+async function requestUpdateReload(item){
+  if(updateReloadPending) return;
+  if(!updateSafe()){
+    updatePromptedFor=null;updateNotice=item;return;
+  }
+  updateReloadPending=true;
+  let saved=true;
+  try{
+    const drafts=LS.formDrafts&&LS.formDrafts.flushAll?LS.formDrafts.flushAll():Promise.resolve(true);
+    saved=await Promise.resolve(drafts);
+  }catch(_){ saved=false; }
+  if(saved===false){
+    deferUpdate(item,'A local draft could not be confirmed. The page was not reloaded; retry the update after checking device storage.');
+    return;
+  }
+  if(!updateSafe()){
+    updateReloadPending=false;updatePromptedFor=null;updateNotice=item;return;
+  }
+  const worker=(updateRegistration&&updateRegistration.waiting)||waitingUpdateWorker;
+  if(!worker){ updateReloadPending=false;location.reload();return; }
+  updateReloadApproved=true;
+  try{ worker.postMessage({type:'SKIP_WAITING'}); }
+  catch(_){ updateReloadApproved=false;updateReloadPending=false;location.reload();return; }
+  setTimeout(()=>{
+    if(!updateReloadApproved) return;
+    updateReloadApproved=false;updateReloadPending=false;
+    if(updateSafe()) location.reload();
+    else { updatePromptedFor=null;updateNotice=item; }
+  },5000);
+}
+window.addEventListener('ls:layerchange',showUpdateNotice);
+window.addEventListener('ls:formdraftchange',showUpdateNotice);
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) showUpdateNotice(); });
 if(navigator.serviceWorker && location.protocol!=='file:'){
   navigator.serviceWorker.addEventListener('controllerchange',()=>{
-    // Do not discard an unfinished form or private-name session on update.
-    try{ LS.ui.toast('An update is ready. Save your work and check pending changes before reloading.',{type:'info',duration:12000}); }catch(e){}
+    if(!updateReloadApproved) return;
+    updateReloadApproved=false;
+    const item={message:'An update is ready. Reload when your current work is closed or saved.',version:waitingUpdateVersion||'worker:app'};
+    if(!updateSafe()){
+      updateReloadPending=false;updatePromptedFor=null;updateNotice=item;return;
+    }
+    const drafts=LS.formDrafts&&LS.formDrafts.flushAll?LS.formDrafts.flushAll():Promise.resolve(true);
+    Promise.resolve(drafts).then(ok=>{
+      if(ok===false) deferUpdate(item,'A local draft could not be confirmed. The page was not reloaded; retry the update after checking device storage.');
+      else if(!updateSafe()) deferUpdate(item);
+      else { updateReloadPending=false;location.reload(); }
+    }).catch(()=>deferUpdate(item,'A local draft could not be confirmed. The page was not reloaded; retry the update after checking device storage.'));
   });
   window.addEventListener('load',()=>{
     navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>{
+      updateRegistration=reg;
       const check=()=>{ try{ reg.update(); }catch(e){} };
       check();
       setInterval(check,20*60*1000);
       document.addEventListener('visibilitychange',()=>{ if(!document.hidden) check(); });
+      if(reg.waiting&&navigator.serviceWorker.controller) offerWorkerUpdate(reg.waiting);
       reg.addEventListener('updatefound',()=>{
         const sw=reg.installing;
         if(!sw) return;
-        sw.addEventListener('statechange',()=>{ if(sw.state==='installed' && navigator.serviceWorker.controller){ try{ sw.postMessage({type:'SKIP_WAITING'}); }catch(e){} } });
+        sw.addEventListener('statechange',()=>{
+          if(sw.state==='installed'&&navigator.serviceWorker.controller) offerWorkerUpdate(reg.waiting||sw);
+        });
       });
     }).catch(e=>console.warn('SW registration failed',e.message));
   });
@@ -270,8 +348,7 @@ window.addEventListener('load',()=>{
       if(!m||!mine||m[1]===mine) return;
       if(warned===m[1]) return;               /* said once, not every ten minutes */
       warned=m[1];
-      LS.ui.toast('A newer build (v'+m[1]+') is live — this tab is running v'+mine+'. Reload to see it.',{type:'info',duration:20000,
-        actions:[{label:'Reload now',onClick:()=>location.reload()}]});
+      offerUpdate('A newer build (v'+m[1]+') is live — this tab is running v'+mine+'. Reload when you are finished with any open work.','version:'+m[1]);
     }catch(e){}
   };
   setTimeout(check,4000);
