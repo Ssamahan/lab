@@ -38,13 +38,65 @@ function orderedTests(s){
 }
 function cultureOf(test){ return CULTURE_TESTS[test]||null; }
 function isQualitative(test){ return !!cultureOf(test) || /culture|afb|microscopy/i.test(test||''); }
+function hasResultValue(s){ return !!s && s.resultValue!=null && String(s.resultValue).trim()!==''; }
+function dateTimeValue(date,time){ return date&&time ? date+'T'+time : ''; }
+function parseDateTime(value){
+  const raw=value?String(value):'';
+  if(!/(?:T| )\d{2}:\d{2}/.test(raw)) return null;
+  const d=new Date(raw);
+  return Number.isFinite(d.getTime())?d:null;
+}
+function localDatePart(value){
+  if(!value) return '';
+  const raw=String(value);
+  if(!/(?:T| )\d{2}:\d{2}/.test(raw)) return raw.slice(0,10);
+  const d=new Date(raw);
+  return Number.isFinite(d.getTime())?U.isoLocal(d):raw.slice(0,10);
+}
+function localTimePart(value){
+  if(!value) return '';
+  const raw=String(value);
+  if(!/(?:T| )\d{2}:\d{2}/.test(raw)) return '';
+  const d=new Date(raw);
+  if(!Number.isFinite(d.getTime())) return raw.slice(11,16);
+  return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+}
+function tatSourceText(s,t,metric){
+  if(metric==='referral') return t.started?'Dispatch'+(t.dateOnly?' · date only':''):'No dispatch date recorded';
+  if(t.startFrom==='reception') return 'Actual reception'+(s.receivedBy?' · received by '+s.receivedBy:'');
+  if(t.estimated) return 'Estimated from report date · set by '+(s.tatReceptionFallbackBy||'staff');
+  if(s.tatReceptionFallback==='unknown') return 'Unknown · set by '+(s.tatReceptionFallbackBy||'staff');
+  return s.resultedAt?'Unknown · no reception time or choice recorded':'Awaiting actual reception';
+}
+function tatValueText(t,metric,s){
+  if(t.durationAvailable) return Math.round(t.elapsedH)+'h / '+Math.round(t.targetH)+'h target';
+  if(t.awaitingDispatch) return 'Awaiting dispatch';
+  if(t.awaitingReception) return 'Awaiting reception';
+  if(s&&s.resultedAt) return 'Unmeasured';
+  return 'Check timestamps';
+}
+function tatInline(s){
+  const referral=S.referralTATFor(s), testing=S.testingLabTATFor(s);
+  const line=(label,t,metric)=>'<div class="tat-inline-line"><span>'+label+'</span><b class="mono">'+U.esc(tatValueText(t,metric,s))+'</b>'
+    +(t.estimated?'<span class="pill amber">Estimated · '+U.esc(s.tatReceptionFallbackBy||'staff')+'</span>':s.tatReceptionFallback==='unknown'&&metric==='testing'?'<span class="pill slate">Unknown · '+U.esc(s.tatReceptionFallbackBy||'staff')+'</span>':'')
+    +'</div>';
+  return '<div class="tat-inline">'+line('Referral TAT',referral,'referral')+line('Testing-lab TAT',testing,'testing')+'</div>';
+}
+function tatDetailCard(title,t,s,metric){
+  const tone=!t.durationAvailable?'slate':t.breached?'rose':t.ratio>.8?'amber':'teal';
+  const state=!t.durationAvailable?(t.awaitingDispatch?'Not dispatched':t.awaitingReception?'Awaiting reception':s.tatReceptionFallback==='unknown'?'Unknown':s.resultedAt?'Unmeasured':'No clock'):t.breached?'Over target':t.ratio>.8?'At risk':'On track';
+  const amount=t.durationAvailable?'<div class="row between" style="margin-top:8px"><span class="xs faint">'+Math.round(t.elapsedH)+'h elapsed</span><span class="xs faint">'+Math.round(t.targetH)+'h target</span></div>'
+    :'<div class="hint" style="margin-top:8px">'+U.esc(tatValueText(t,metric,s))+'</div>';
+  return '<div class="card" style="margin-bottom:10px"><div class="card-head"><div><div class="card-title">'+title+'</div><div class="card-sub">'+U.esc(tatSourceText(s,t,metric))+'</div></div><span class="pill '+tone+'">'+state+(t.estimated?' · estimated':'')+'</span></div><div class="card-body">'
+    +(t.durationAvailable?UI.meter(U.clamp(t.ratio*100,1,100),t.breached?'rose':t.ratio>.8?'amber':'teal',100):'')+amount+'</div></div>';
+}
 const FILTERS=[
   {k:'all',label:'All samples'},
   {k:'active',label:'Active'},
   {k:'stat',label:'STAT'},
-  {k:'overdue',label:'Overdue'},
+  {k:'overdue',label:'Testing-lab TAT overdue'},
   {k:'rbc',label:'Awaiting RBC'},
-  {k:'resulted',label:'Resulted'},
+  {k:'resulted',label:'Reported'},
   {k:'register',label:'Register data'}
 ];
 function base(){
@@ -251,15 +303,9 @@ function recordNamesBulk(){
     }});
 }
 function rowHTML(s,sel){
-  const t=S.tatFor(s); const pct=U.clamp(t.ratio*100,2,100);
-  const tone=t.done? 'teal' : t.breached?'rose':t.ratio>.8?'amber':'teal';
   const pri=s.priority==='STAT'?'stat':s.priority==='Follow-up'?'follow':'routine';
   const label=s.priority==='STAT'?'STAT':s.priority==='Follow-up'?'FLW':'RTN';
-  const tatCell = s.resultedAt
-    ? '<span class="mono xs">'+Math.round(t.elapsedH)+'h <span class="faint">/ '+Math.round(t.targetH)+'h</span></span>'
-    : t.awaitingReception
-      ? '<span class="pill slate" data-tip="The TAT clock starts when reception stamps the specimen">awaiting reception</span>'
-      : '<div style="width:86px"><div class="meter '+tone+'"><i style="width:'+pct+'%"></i></div><div class="xs" style="margin-top:3px;color:'+(t.breached?'var(--crit)':t.ratio>.8?'var(--warn)':'var(--text-faint)')+'">'+(t.breached?'breach +'+Math.round(-t.remainingH)+'h':Math.round(t.remainingH)+'h left')+'</div></div>';
+  const tatCell=tatInline(s);
   return '<tr class="prio-'+pri+(sel.has(s.id)?' selected':'')+'" data-row="'+s.id+'">'
    +'<td style="width:34px"><span class="checkbox '+(sel.has(s.id)?'on':'')+'" data-check="'+s.id+'">'+UI.ic('check',10)+'</span></td>'
    +'<td style="width:58px"><span class="priority-flag '+pri+'">'+label+'</span></td>'
@@ -301,12 +347,12 @@ function tableHTML(){
    +'</div>'
    +bulk
    +'<div class="dt-scroll" id="smpScroll"><table class="dt" id="smpTable">'
-   +'<thead><tr><th style="width:34px"></th><th style="width:58px">Pri</th><th data-sort="id" class="sortable"><span class="sort">Sample '+UI.ic('chevron-down',10)+'</span></th><th class="hide-sm">Patient name</th><th>Test</th><th class="hide-sm">Origin → laboratory</th><th>Status</th><th data-sort="tat" class="sortable"><span class="sort">TAT '+UI.ic('chevron-down',10)+'</span></th><th class="hide-lg">Flag</th><th class="hide-sm">Audit</th><th></th></tr></thead>'
+   +'<thead><tr><th style="width:34px"></th><th style="width:58px">Pri</th><th data-sort="id" class="sortable"><span class="sort">Sample '+UI.ic('chevron-down',10)+'</span></th><th class="hide-sm">Patient name</th><th>Test</th><th class="hide-sm">Origin → laboratory</th><th>Status</th><th data-sort="tat" class="sortable"><span class="sort">Referral TAT (dispatch → result)<br>Testing-lab TAT (reception → result) '+UI.ic('chevron-down',10)+'</span></th><th class="hide-lg">Flag</th><th class="hide-sm">Audit</th><th></th></tr></thead>'
    +'<tbody id="smpBody">'+(rows||'<tr><td colspan="11">'+UI.empty({art:'samples',title: s.q?'No samples match “'+U.esc(s.q)+'”':'Nothing in this view',body: s.q?'Try a sample ID, patient surname or facility. Filters stay shareable by URL.':'Register a sample to begin the chain of custody. Every registration is stamped to the audit trail.',action:'<button class="btn primary" data-new>'+UI.ic('plus',14)+' Register sample</button>'})+'</td></tr>')+'</tbody></table>'
    +'<div id="smpMore" style="padding:10px 14px;text-align:center">'+(shown.length<list.length?'<button class="btn sm" data-more>Show the remaining '+(list.length-shown.length)+'</button>':'')
      +'<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap"><span class="pill slate mono">'+list.length+' order'+(list.length===1?'':'s')+' shown</span>'
        +'<span class="pill slate">all time</span>'
-       +'<span class="xs faint">sorted by '+(s.sort==='tat'?'TAT pressure':'newest collection')+'</span></div>'
+       +'<span class="xs faint">sorted by '+(s.sort==='tat'?'Testing-lab TAT pressure':'newest collection')+'</span></div>'
      +'<div class="xs faint" style="margin-top:6px">'+S.db().samples.length+' referred samples on the register — every order ever recorded on this device or pulled from the shared copy, from '+U.fmtDate(oldestDate())+' to '+U.fmtDate(newestDate())+'. Nothing is generated and nothing is hidden.</div></div>'
    +'</div></div>';
 }
@@ -330,44 +376,58 @@ function usedLabs(){
   return cnt;
 }
 function referralPanel(){
-  const rows=S.referralTAT(12);
-  const total=U.sum(rows,r=>r.registered);
-  return UI.card({title:'Referral network',sub:'Receiving laboratories we actually refer to · last 12 months',icon:'truck',
+  const referral=S.referralTAT(12), testing=S.testingLabTAT(12);
+  const byReferral=new Map(referral.map(x=>[x.lab,x])), byTesting=new Map(testing.map(x=>[x.lab,x]));
+  const labs=Array.from(new Set(referral.concat(testing).map(x=>x.lab)));
+  const total=U.sum(referral,r=>r.registered);
+  const rate=row=>row&&row.compliance!=null?row.compliance+'% on time · avg '+row.avgH+'h · n='+row.timedResulted
+    :row&&row.resulted?'unmeasured':'no report yet';
+  const tone=row=>!row||row.compliance==null?'slate':row.compliance>=90?'teal':row.compliance>=70?'amber':'rose';
+  return UI.card({title:'Referral network',sub:'Two separate turnaround clocks · receiving laboratories · last 12 months',icon:'truck',
     tools:'<button class="btn xs" data-edit-labs>'+UI.ic('pencil',12)+'Edit</button>',
     body:'<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px">'
-      +'<span class="pill gold">'+total+' referred</span><span class="pill slate">'+rows.length+' route'+(rows.length===1?'':'s')+'</span></div>'
-      +'<div style="display:flex;flex-direction:column;gap:10px">'+rows.map(r=>{
-        const ok=r.compliance==null?null:r.compliance>=90?'teal':r.compliance>=70?'amber':'rose';
-        return '<div>'
-          +'<div class="row between" style="margin-bottom:4px"><span class="small truncate">'+U.esc(r.lab)+'</span>'
-          +(ok?'<span class="pill '+ok+' mono">'+r.compliance+'% on time</span>':'<span class="pill slate">no result yet</span>')+'</div>'
-          +'<div style="height:6px;border-radius:99px;background:var(--surface-3);overflow:hidden"><div style="height:100%;width:'+Math.round(r.registered/Math.max(1,rows[0].registered)*100)+'%;background:linear-gradient(90deg,var(--gold-700),var(--gold-300));border-radius:99px"></div></div>'
-          +'<div class="row between" style="margin-top:3px"><span class="xs faint">'+r.registered+' registered · '+r.resulted+' resulted'+(r.open?' · '+r.open+' open':'')+'</span>'
-          +'<span class="xs faint">'+(r.avgH!=null?'avg '+r.avgH+'h':'—')+'</span></div></div>';
+      +'<span class="pill gold">'+total+' referred</span><span class="pill slate">'+labs.length+' route'+(labs.length===1?'':'s')+'</span></div>'
+      +'<div style="display:flex;flex-direction:column;gap:12px">'+labs.map(lab=>{
+        const r=byReferral.get(lab), t=byTesting.get(lab), registered=r?r.registered:t.registered;
+        const reported=Math.max(r?r.resulted:0,t?t.resulted:0), open=Math.max(r?r.open:0,t?t.open:0);
+        return '<div class="network-tat-row"><div class="row between" style="margin-bottom:5px"><span class="small truncate">'+U.esc(lab)+'</span><span class="xs faint">'+registered+' registered · '+reported+' reported'+(open?' · '+open+' open':'')+'</span></div>'
+          +'<div class="network-tat-metric"><span>Referral TAT (dispatch to result)</span><span class="pill '+tone(r)+' mono">'+U.esc(rate(r))+'</span></div>'
+          +'<div class="network-tat-metric"><span>Testing-lab TAT (reception to result)</span><span class="pill '+tone(t)+' mono">'+U.esc(rate(t))+(t&&t.estimatedResulted?' · '+t.estimatedResulted+' estimated':'')+'</span></div>'
+          +'<div class="xs faint">'+(t&&t.unknownResulted?t.unknownResulted+' result(s) have unknown reception basis · ':'')
+            +(r&&r.dateOnlyResulted?r.dateOnlyResulted+' dispatch date-only result(s) · ':'')+'Each rate uses only measured reports and each test’s saved target.</div></div>';
       }).join('')
-      +(rows.length?'':'<p class="xs faint">No referred sample is on the register yet. Register one and it will appear here.</p>')+'</div>',
-    foot:'<button class="btn xs" data-edit-labs>'+UI.ic('settings-2',12)+'Manage laboratories</button><span class="xs faint">NRL · CHUK · Kibagabaga</span>'});
+      +(labs.length?'':'<p class="xs faint">No referred sample is on the register yet. Register one and it will appear here.</p>')+'</div>',
+    foot:'<button class="btn xs" data-edit-labs>'+UI.ic('settings-2',12)+'Manage laboratories</button><span class="xs faint">Referral TAT starts at dispatch; Testing-lab TAT starts at actual reception unless its saved basis is estimated/unknown.</span>'});
 }
 
-/* 12 months of registered → resulted and TAT compliance, per receiving laboratory. */
+/* Dual, explicitly labelled TAT rates by receiving laboratory. */
 function tatByLabCard(){
-  const rows=S.referralTAT(12);
-  return UI.card({title:'TAT compliance by receiving laboratory',sub:'Rolling 12 months · registered vs resulted for referred samples only',icon:'timer',
+  const referral=S.referralTAT(12), testing=S.testingLabTAT(12);
+  const byReferral=new Map(referral.map(x=>[x.lab,x])), byTesting=new Map(testing.map(x=>[x.lab,x]));
+  const labs=Array.from(new Set(referral.concat(testing).map(x=>x.lab)));
+  const metricCell=(row,kind)=>{
+    if(!row||!row.timedResulted) return '<span class="xs faint">'+(row&&row.resulted?'not measurable':'—')+'</span>';
+    const tone=row.compliance>=90?'teal':row.compliance>=70?'amber':'rose';
+    const detail='avg '+row.avgH+'h · n='+row.timedResulted+(kind==='testing'&&row.estimatedResulted?' · '+row.estimatedResulted+' estimated':'')
+      +(kind==='referral'&&row.dateOnlyResulted?' · '+row.dateOnlyResulted+' dispatch date-only':'');
+    return '<div class="tat-table-metric"><span class="pill '+tone+' mono">'+row.compliance+'% on time</span><small>'+detail+'</small></div>';
+  };
+  return UI.card({title:'Referral and testing-lab TAT by receiving laboratory',sub:'Rolling 12 months · reported results only · unmeasured reports stay visible, not scored as zero',icon:'timer',
     tools:'<span class="pill slate">12 months</span>',
-    body:'<div class="dt-scroll" style="max-height:none"><table class="dt"><thead><tr><th>Receiving laboratory</th><th class="num">Registered</th><th class="num">Resulted</th><th class="num">Open</th><th>Compliance</th><th class="num">Mean TAT</th><th class="num">Target</th></tr></thead><tbody>'
-      +rows.map(r=>{
-        const ok=r.compliance==null?null:r.compliance>=90?'teal':r.compliance>=70?'amber':'rose';
-        return '<tr><td><div class="primary-cell"><b>'+U.esc(r.lab)+'</b><small>'+r.resulted+' of '+r.registered+' returned</small></div></td>'
-          +'<td class="num">'+r.registered+'</td><td class="num">'+r.resulted+'</td><td class="num">'+r.open+'</td>'
-          +'<td style="width:130px">'+(ok?'<div class="row gap-sm"><span class="mono xs" style="width:34px">'+r.compliance+'%</span><div style="width:66px">'+UI.meter(r.compliance,ok)+'</div></div>':'<span class="xs faint">—</span>')+'</td>'
-          +'<td class="num mono">'+(r.avgH!=null?r.avgH+'h':'—')+'</td><td class="num mono faint">'+(r.targetH!=null?r.targetH+'h':'—')+'</td></tr>';
+    body:'<div class="dt-scroll" style="max-height:none"><table class="dt"><thead><tr><th>Receiving laboratory</th><th class="num">Registered</th><th class="num">Reported</th><th>Referral TAT (dispatch to result)</th><th>Testing-lab TAT (reception to result)</th></tr></thead><tbody>'
+      +labs.map(lab=>{
+        const r=byReferral.get(lab), t=byTesting.get(lab), registered=r?r.registered:t.registered;
+        const reported=Math.max(r?r.resulted:0,t?t.resulted:0);
+        return '<tr><td><div class="primary-cell"><b>'+U.esc(lab)+'</b><small>'+reported+' of '+registered+' reported</small></div></td>'
+          +'<td class="num">'+registered+'</td><td class="num">'+reported+'</td>'
+          +'<td>'+metricCell(r,'referral')+'</td><td>'+metricCell(t,'testing')+'</td></tr>';
       }).join('')
-      +(rows.length?'':'<tr><td colspan="7" class="xs faint" style="padding:16px">No referred samples in the last 12 months.</td></tr>')
+      +(labs.length?'':'<tr><td colspan="5" class="xs faint" style="padding:16px">No referred samples in the last 12 months.</td></tr>')
       +'</tbody></table></div>',
-    foot:'<span>Compliance counts a sample as on time when the result lands inside its own test target</span><span class="mono">'+U.sum(rows,r=>r.registered)+' referrals</span>'});
+    foot:'<span>Testing-lab TAT estimates are marked and counted separately; Unknown reception choices are excluded from that measured rate.</span><span class="mono">'+U.sum(referral,r=>r.registered)+' referrals</span>'});
 }
 
-/* Monthly registered vs resulted for referred samples — the honest register, not telemetry. */
+/* Monthly registered vs reported for referred samples — the honest register, not telemetry. */
 function throughputMini(){
   const series=[];
   for(let i=11;i>=0;i--){
@@ -377,12 +437,12 @@ function throughputMini(){
     series.push({label:U.M3[d.getMonth()],registered:rows.length,resulted:rows.filter(x=>x.resultedAt).length});
   }
   const max=Math.max.apply(null,series.map(x=>Math.max(x.registered,x.resulted)).concat([1]));
-  return UI.card({title:'Registered vs resulted',sub:'Referred samples only · last 12 months',icon:'chart-line',
+  return UI.card({title:'Registered vs reported',sub:'Referred samples only · last 12 months',icon:'chart-line',
     tools:'<span class="pill slate mono">'+U.sum(series,x=>x.registered)+' registered</span>',
     body:series.map(x=>'<div style="margin-bottom:8px"><div class="row between"><span class="xs faint mono">'+x.label+'</span><span class="xs faint">'+x.registered+' / '+x.resulted+'</span></div>'
       +'<div class="row gap-sm" style="margin-top:3px"><div class="grow" style="height:5px;border-radius:99px;background:var(--surface-3)"><div style="height:100%;width:'+Math.round(x.registered/max*100)+'%;background:var(--gold);border-radius:99px"></div></div>'
       +'<div class="grow" style="height:5px;border-radius:99px;background:var(--surface-3)"><div style="height:100%;width:'+Math.round(x.resulted/max*100)+'%;background:var(--teal-400);border-radius:99px"></div></div></div></div>').join(''),
-    foot:'<span><b>Registered</b> gold · <b>Resulted</b> teal · a gap means the result has not come back</span><span class="mono">'+U.sum(series,x=>x.resulted)+' resulted</span>'});
+    foot:'<span><b>Registered</b> gold · <b>Reported</b> teal · a gap means the report has not been recorded</span><span class="mono">'+U.sum(series,x=>x.resulted)+' reported</span>'});
 }
 
 function retiredBlock(){
@@ -474,14 +534,20 @@ function releaseStamp(s){
 }
 function openSample(id){
   const db=S.db(); const s=db.samples.find(x=>x.id===id); if(!s) return;
-  const t=S.tatFor(s);
+  const t=S.testingLabTATFor(s), referralTat=S.referralTATFor(s);
   const ref=REF[s.test]||{unit:'',lo:null,hi:null,dec:1};
   const cult=cultureOf(s.test);
+  const hasResult=hasResultValue(s);
+  const reported=hasResult&&!!s.resultedAt;
+  const tested=hasResult||s.status==='Tested'||reported;
+  const received=S.receivedEvidence(s);
   const steps=[
     {k:'Collected',at:s.collectionAt||s.collectionDate,by:s.collector||'Phlebotomy',done:true},
-    {k:'Received at Ruli DH',at:s.receivedAt||s.sentDate,by:'Sample reception · Beatrice NGEZEKURE',done:!!s.receivedAt||['Received','Pending','Resulted','Done','Positive','Negative'].indexOf(s.status)>=0},
-    {k:'Dispatched for referral',at:s.sentDate,by:s.transporter||'RBC courier',done:!!s.sentDate},
-    {k:'Resulted',at:s.resultedAt,by:s.resultBy||'Laboratory',done:!!s.resultedAt}
+    {k:'Shipped',at:s.sentDate,by:s.transporter||'Courier',done:!!s.sentDate||received},
+    {k:'Received at '+(s.hospital||'testing laboratory'),at:received?s.receivedAt:null,by:s.receivedBy||'Sample reception',done:received},
+    {k:'Testing',at:s.testingAt,by:s.testingBy||'Laboratory',done:tested,active:s.status==='Testing'},
+    {k:'Tested',at:s.testedAt,by:s.resultBy||'Laboratory',done:tested,note:'Result values entered'},
+    {k:'Reported',at:s.resultedAt,by:s.resultBy||'Laboratory',done:reported}
   ];
   const current=steps.findIndex(x=>!x.done);
   const body=''
@@ -496,21 +562,21 @@ function openSample(id){
      +'<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px">'
        +[['Patient',patientNameFor(s)==='—'&&U.canSeeNames()
             ?'<button class="btn xs" data-name-add>'+UI.ic('plus',11)+' Record a name</button>'
-            :patientNameFor(s)],['Patient ID',s.patientId||'—'],['Sex',s.sex||'—'],['Date of birth',s.dob?U.fmtDate(s.dob):'—'],['Age',(s.age!==''&&s.age!=null)?(s.age+' yrs'):'—'],['Origin',s.healthFacility||'—'],['Tests',orderedTests(s).join(' · ')],['Receiving lab',s.hospital||'Ruli DH'],['Collected',U.fmtDate(s.collectionDate)],['Received at reception',s.receivedAt?U.fmtDT(s.receivedAt):'not yet received'],['TAT clock',t.awaitingReception?'not started — starts at reception':(t.startFrom==='reception'?'from the reception stamp':'from collection — this record has no reception stamp')],['Target TAT',(s.tatTargetDays!=null?s.tatTargetDays:S.tatTarget(s.test))+' days'+(s.tatManual?' · set by hand':(S.testNamesOf(s).length>1?' · longest of the '+S.testNamesOf(s).length+' tests on it':' · from '+s.test))]].map(([k,v])=>'<div><div class="eyebrow">'+k+'</div><div class="small" style="margin-top:2px"'+(k==='Patient'?' id="ptCell"':'')+'>'+(k==='Patient'?v:U.esc(v))+'</div></div>').join('')
+            :patientNameFor(s)],['Patient ID',s.patientId||'—'],['Sex',s.sex||'—'],['Date of birth',s.dob?U.fmtDate(s.dob):'—'],['Age',(s.age!==''&&s.age!=null)?(s.age+' yrs'):'—'],['Origin',s.healthFacility||'—'],['Tests',orderedTests(s).join(' · ')],['Receiving lab',s.hospital||'Ruli DH'],['Collected',U.fmtDate(s.collectionDate)],['Received at testing lab',received?U.fmtDT(s.receivedAt):'not yet received'],['Testing-lab TAT basis',tatSourceText(s,t,'testing')],['Target TAT',(s.tatTargetDays!=null?s.tatTargetDays:S.tatTarget(s.test))+' days'+(s.tatManual?' · set by hand':(S.testNamesOf(s).length>1?' · longest of the '+S.testNamesOf(s).length+' tests on it':' · from '+s.test))]].map(([k,v])=>'<div><div class="eyebrow">'+k+'</div><div class="small" style="margin-top:2px"'+(k==='Patient'?' id="ptCell"':'')+'>'+(k==='Patient'?v:U.esc(v))+'</div></div>').join('')
      +'</div></div>'
-   +'<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="card-title">'+UI.ic('timer',14,'ic')+'Turnaround</div><div class="card-sub">'+(s.resultedAt?'Completed in '+Math.round(t.elapsedH)+'h of a '+Math.round(t.targetH)+'h target':'Due '+U.fmtDate(U.isoLocal(t.dueAt)))+'</div></div>'
-     +'<span class="pill '+(t.breached?'rose':t.ratio>.8?'amber':'teal')+'">'+(t.breached?'Breached':t.ratio>.8?'At risk':'On track')+'</span></div>'
-     +'<div class="card-body">'+UI.meter(U.clamp(t.ratio*100,1,100),t.breached?'rose':t.ratio>.8?'amber':'teal',100)+'<div class="row between" style="margin-top:6px"><span class="xs faint">'+Math.round(t.elapsedH)+'h elapsed</span><span class="xs faint">'+Math.round(t.targetH)+'h target</span></div></div></div>'
-   +'<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="card-title">'+UI.ic('git-branch',14,'ic')+'Chain of custody</div><div class="card-sub">Append-only · actor + timestamp on every handoff</div></div></div><div class="card-body"><div class="custody">'
-     +steps.map((x,i)=>'<div class="custody-step '+(x.done?'done':(i===current?'current':'pending'))+'"><div class="node">'+UI.ic(x.done?'check':'circle-dot',9)+'</div><div class="cs-t">'+U.esc(x.k)+'</div><div class="cs-m">'+(x.done?U.fmtDT(x.at)+' · '+U.esc(x.by):'Pending')+'</div></div>').join('')
+   +'<div style="margin-bottom:14px">'+tatDetailCard('Referral TAT (dispatch to result)',referralTat,s,'referral')
+     +tatDetailCard('Testing-lab TAT (reception to result)',t,s,'testing')+'</div>'
+   +'<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="card-title">'+UI.ic('git-branch',14,'ic')+'Sample lifecycle</div><div class="card-sub">Collected → shipped → received → testing → tested → reported</div></div></div><div class="card-body"><div class="custody">'
+     +steps.map((x,i)=>'<div class="custody-step '+(x.done?'done':(i===current?'current':'pending'))+'"><div class="node">'+UI.ic(x.done?'check':'circle-dot',9)+'</div><div class="cs-t">'+U.esc(x.k)+'</div><div class="cs-m">'+(x.done?(x.at?(String(x.at).length===10?U.fmtDate(x.at):U.fmtDT(x.at))+' · ':(x.note||'Complete')+' · ')+U.esc(x.by):(x.active?'In progress':'Pending'))+'</div></div>').join('')
      +'</div></div></div>'
    +'<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="card-title">'+UI.ic('test-tube',14,'ic')+'Result entry</div><div class="card-sub">'+(cult?'Qualitative culture · negative / positive · susceptibility panel':'Reference range '+ (ref.lo!=null?ref.lo+'–'+ref.hi+' '+ref.unit:'qualitative')+' · auto-flagged')+'</div></div></div>'
      +'<div class="card-body">'
-       +(s.resultedAt?'<div class="row between" style="padding:10px 12px;border-radius:8px;background:var(--pos-soft);border:1px solid var(--pos-border);margin-bottom:10px"><div><div class="strong" style="font-size:13px">'+U.esc(s.resultValue||'Verified')+(s.organism?' · '+U.esc(s.organism):'')+'</div><div class="xs faint">Released '+U.fmtDT(s.resultedAt)+' · '+U.esc(s.resultBy||'Laboratory')+'</div></div><span class="pill teal">Released</span></div>'
+       +(s.resultedAt?'<div class="row between" style="padding:10px 12px;border-radius:8px;background:var(--pos-soft);border:1px solid var(--pos-border);margin-bottom:10px"><div><div class="strong" style="font-size:13px">'+U.esc(s.resultValue==null?'Verified':String(s.resultValue))+(s.organism?' · '+U.esc(s.organism):'')+'</div><div class="xs faint">Reported '+U.fmtDT(s.resultedAt)+' · '+U.esc(s.resultBy||'Laboratory')+'</div><div class="xs faint">Testing-lab TAT basis: '+U.esc(tatSourceText(s,S.testingLabTATFor(s),'testing'))+'</div></div><span class="pill teal">Reported</span></div>'
           +(s.ast?'<div class="row wrap gap-sm" style="margin:-4px 0 10px">'+Object.keys(s.ast).map(d=>'<span class="pill '+(s.ast[d]==='R'?'rose':s.ast[d]==='I'?'amber':'teal')+'">'+U.esc(d)+' · '+U.esc(s.ast[d])+'</span>').join('')+'</div>':'')
+          +(s.resultComment?'<div class="xs faint" style="margin:-2px 0 10px">Comment · '+U.esc(s.resultComment)+'</div>':'')
           :'')
        +(cult
-         ? '<div class="field"><label>Culture call</label><div class="seg" id="resCall">'
+         ? '<div class="field"><label>Culture call</label><div class="seg" id="resCall" data-draft-choice="result-call">'
              +['Negative','Positive'].map(v=>'<button type="button" class="'+((s.resultStatus||s.resultValue||'Negative')===v?'on':'')+'" data-call="'+v+'">'+v+'</button>').join('')
            +'</div></div>'
            +'<div class="field" style="margin-top:10px"><label>Organism</label><input class="input" id="resOrg" placeholder="'+U.esc(cult.organism)+'" value="'+U.esc(s.organism||'')+'"></div>'
@@ -523,20 +589,29 @@ function openSample(id){
              +'</tbody></table></div>'
              +'<div class="hint" style="margin-top:6px">S susceptible · I intermediate · R resistant</div>'
            +'</div>'
-         : '<div class="form-grid"><div class="field"><label>Result value</label><input class="input mono" id="resVal" placeholder="'+(ref.lo!=null?ref.lo+'–'+ref.hi:'e.g. Positive')+'" value="'+U.esc(s.resultValue||'')+'"></div>'
+         : '<div class="form-grid"><div class="field"><label>Result value</label><input class="input mono" id="resVal" placeholder="'+(ref.lo!=null?ref.lo+'–'+ref.hi:'e.g. Positive')+'" value="'+U.esc(s.resultValue==null?'':String(s.resultValue))+'"></div>'
            +'<div class="field"><label>Unit</label><input class="input mono" value="'+U.esc(ref.unit||'qualitative')+'" readonly></div></div>'
            +'<div id="resFlag" class="hint" style="margin-top:8px">Out-of-range values are flagged automatically and require a comment.</div>')
-       +'<div class="field" style="margin-top:12px"><label>Result released on</label><input class="input mono" type="datetime-local" id="resWhen" value="'+releaseStamp(s)+'">'
-       +'<div class="hint" style="margin-top:4px">Back-date this when the result arrived earlier than you could record it — turnaround is measured from the release time on this field, not from when you typed it.</div></div>'
-       +'<div class="field" style="margin-top:10px"><label>Comment</label><textarea class="textarea" id="resNote" placeholder="Optional — critical value notification, repeat, dilution…"></textarea></div>'
-       +'<button class="btn primary sm" data-save-result style="margin-top:10px">'+UI.ic('check',14)+' Verify & release result</button>'
+       +'<div class="field" style="margin-top:12px"><label>Reported at · date and time</label><input class="input mono" type="datetime-local" id="resWhen" value="'+releaseStamp(s)+'">'
+       +'<div class="hint" style="margin-top:4px">Choose when the results were reported. Referral TAT ends here; Testing-lab TAT starts at actual reception or the explicitly saved fallback below.</div></div>'
+       +(!received?'<div class="field" style="margin-top:10px"><label>Testing-lab reception time is unknown</label><div class="seg" data-tat-fallback data-draft-choice="tat-reception-fallback">'
+         +'<button type="button" data-tat-fallback="report-date" data-call="report-date" class="'+(s.tatReceptionFallback==='report-date'?'on':'')+'">Use the result report date · estimated</button>'
+         +'<button type="button" data-tat-fallback="unknown" data-call="unknown" class="'+(s.tatReceptionFallback==='unknown'?'on':'')+'">Unknown</button></div>'
+         +'<div class="hint" style="margin-top:5px">Choose one to save this result. The choice and your name are recorded; neither option blocks result entry.</div></div>':'')
+       +'<div class="field" style="margin-top:10px"><label>Comment</label><textarea class="textarea" id="resNote" placeholder="Optional — critical value notification, repeat, dilution…">'+U.esc(s.resultComment||'')+'</textarea></div>'
+       +(received&&s.status==='Received'?'<div class="hint" style="margin-top:8px">Move the sample to Testing before entering result values. Saving the values will set it to Reported.</div>':'')
+       +'<button class="btn primary sm" data-save-result style="margin-top:10px">'+UI.ic('check',14)+' Save results &amp; report</button>'
      +'</div></div>'
    +'<div class="card pad" style="background:var(--surface-inset)"><div class="row between"><div class="xs faint">Created by '+U.esc(s.collector||'Register')+' · '+U.fmtDate(s.collectionDate)+'</div><div class="xs faint mono">'+U.esc(s.source||'register')+' · '+U.esc(s.id)+'</div></div></div>';
+  let resultDraft=null;
   const d=UI.drawer({title:patientNameFor(s),eyebrow:'Sample record',sub:s.sampleId+' · '+s.test,wide:true,body:body,
+    onClose:()=>{ if(resultDraft) resultDraft.dispose(); },
     foot:'<button class="btn" data-close>Close</button><button class="btn" data-edit-rec>'+UI.ic('pencil',15)+'Edit record</button>'
       +(s.manifestId?'<button class="btn" data-print-manifest>'+UI.ic('clipboard-list',15)+'View manifest</button>':'<button class="btn" data-add-manifest>'+UI.ic('clipboard-list',15)+'Add to manifest</button>')
       +(s.resultedAt?'':'<button class="btn" data-quick-result>'+UI.ic('check',15)+'Quick result</button>')});
   const panel=d.panel;
+  if(LS.formDrafts&&LS.auth.can('edit'))
+    resultDraft=LS.formDrafts.attach(panel,'sample.result:'+(LS.auth.user&&LS.auth.user.id||'local')+':'+s.id,{label:'Result entry'});
   const nameBtn=panel.querySelector('[data-name-add]');
   if(nameBtn) nameBtn.onclick=()=>{
     UI.modal({title:'Record the patient name',sub:s.sampleId+' · shown to signed-in staff only',
@@ -575,8 +650,16 @@ function openSample(id){
       if(wrap) wrap.style.display=b.dataset.call==='Positive'?'':'none';
     }));
   }
-  panel.querySelector('[data-save-result]')?.addEventListener('click',()=>{
+  const tatFallbackBox=panel.querySelector('[data-tat-fallback]');
+  if(tatFallbackBox) tatFallbackBox.querySelectorAll('[data-tat-fallback]').forEach(b=>b.addEventListener('click',()=>{
+    tatFallbackBox.querySelectorAll('[data-tat-fallback]').forEach(x=>x.classList.toggle('on',x===b));
+  }));
+  panel.querySelector('[data-save-result]')?.addEventListener('click',async()=>{
     if(!LS.auth.guard('edit')) return;
+    const hasExistingReport=!!s.resultedAt&&hasResultValue(s);
+    const entryStatuses=['Shipped','Received','Testing','Tested','Reported','Pending','Resulting','Resulted','Done','Positive','Negative'];
+    if(!entryStatuses.includes(s.status)&&!hasExistingReport)
+      return UI.toast('Set the sample to Shipped, Received, or Testing before entering results',{type:'warn'});
     let raw, flag=null, ast=null, organism=null, call=null;
     if(cult){
       const btn=panel.querySelector('#resCall [data-call].on');
@@ -595,25 +678,58 @@ function openSample(id){
       const v=parseFloat(raw);
       if(ref.lo!=null&&!isNaN(v)) flag = v>ref.hi?'HIGH':v<ref.lo?'LOW':null;
     }
-    /* The release time is whatever the operator confirms — recording a result a
-       day late must not turn a compliant turnaround into a breach. */
+    /* Use the operator-confirmed report time, not the moment data entry happened. */
     const whenEl=panel.querySelector('#resWhen');
-    const when=whenEl&&whenEl.value?new Date(whenEl.value):new Date();
-    if(isNaN(when.getTime())) return UI.toast('The release date is not valid',{type:'warn'});
-    if(when.getTime()>Date.now()+60000) return UI.toast('A result cannot be released in the future',{type:'warn'});
+    if(!whenEl||!whenEl.value) return UI.toast('Choose the date and time the results were reported',{type:'warn'});
+    const when=parseDateTime(whenEl.value);
+    if(!when) return UI.toast('The reported date and time are not valid',{type:'warn'});
+    if(when.getTime()>Date.now()+60000) return UI.toast('Results cannot be reported in the future',{type:'warn'});
+    const actualReceptionAt=S.receivedEvidence(s)?S.tatStartOf(s).at:null;
+    if(actualReceptionAt&&when.getTime()<actualReceptionAt.getTime()) return UI.toast('The report time cannot be before laboratory reception',{type:'warn'});
+    const fallbackButton=!actualReceptionAt&&panel.querySelector('[data-tat-fallback] [data-tat-fallback].on');
+    const tatFallbackChoice=fallbackButton?fallbackButton.dataset.tatFallback:null;
+    if(!actualReceptionAt&&!['report-date','unknown'].includes(tatFallbackChoice))
+      return UI.toast('Choose “Use the result report date” or “Unknown” so this missing reception time is recorded, then save the result',{type:'warn'});
     const releasedIso=when.toISOString(), localDate=U.isoLocal(when);
     const late=Math.abs(Date.now()-when.getTime())>12*3600*1000;
-    S.commit(db2=>{ const x=db2.samples.find(y=>y.id===s.id); if(!x) return;
+    const fallbackSetAt=U.nowISO();
+    const fallbackAudit=actualReceptionAt?' · actual testing-lab reception recorded':tatFallbackChoice==='report-date'
+      ?' · estimated testing-lab reception from report date; set by '+LS.auth.user.name
+      :' · testing-lab reception unknown; set by '+LS.auth.user.name;
+    const comment=((panel.querySelector('#resNote')||{}).value||'').trim();
+    const committed=S.commit(db2=>{ const x=db2.samples.find(y=>y.id===s.id); if(!x) return;
       x.resultValue=raw; x.flag=flag; x.resultedAt=releasedIso; x.resultDate=localDate;
-      x.status=call==='Positive'?'Positive':call==='Negative'?'Done':'Done';
+      x.status='Reported';
       x.resultBy=LS.auth.user.name;
+      if(!actualReceptionAt){
+        x.tatReceptionFallback=tatFallbackChoice;
+        x.tatReceptionFallbackBy=LS.auth.user.name;
+        x.tatReceptionFallbackAt=fallbackSetAt;
+      }
       if(call){ x.resultStatus=call; }
       if(organism!=null) x.organism=organism;
       if(ast) x.ast=ast;
+      if(comment) x.resultComment=comment; else delete x.resultComment;
       if(late){ x.recordedLate=true; x.recordedAt=U.nowISO(); }
       else { delete x.recordedLate; }
-    },{action:'sample.result',entity:'samples',entityId:s.id,detail:'Result released for '+s.sampleId+' on '+localDate+(flag?' · '+flag:'')+' · '+raw+(ast?' · AST '+Object.keys(ast).length+' drugs':'')+(late?' · back-dated':'')});
-    UI.toast('Result released'+(flag?' · '+flag:'')+(late?' · back-dated to '+U.fmtDate(localDate):''),{type:'ok'});
+    },{action:'sample.result',entity:'samples',entityId:s.id,detail:'Results reported for '+s.sampleId+' on '+localDate+(flag?' · '+flag:'')+' · '+raw+fallbackAudit+(ast?' · AST '+Object.keys(ast).length+' drugs':'')+(late?' · back-dated':'')});
+    if(committed===false) return;
+    const savedSample=S.db().samples.find(x=>x.id===s.id);
+    const expected={status:'Reported',resultValue:raw,flag,resultedAt:releasedIso,resultDate:localDate,resultBy:LS.auth.user.name,resultComment:comment||undefined};
+    if(!actualReceptionAt){ expected.tatReceptionFallback=tatFallbackChoice; expected.tatReceptionFallbackBy=LS.auth.user.name; expected.tatReceptionFallbackAt=fallbackSetAt; }
+    if(call) expected.resultStatus=call;
+    if(organism!=null) expected.organism=organism;
+    if(ast) expected.ast=ast;
+    const resultMatches=!!savedSample&&Object.keys(expected).every(k=>JSON.stringify(savedSample[k])===JSON.stringify(expected[k]))
+      &&(late?!!savedSample.recordedLate&&!!savedSample.recordedAt:!savedSample.recordedLate);
+    if(!resultMatches) return UI.toast('The result was not saved. The draft is still available; review it and try again.',{type:'err',duration:8000});
+    if(!S.save(true)) return UI.toast('The result could not be saved to this device. The draft is still available; keep this panel open and try again.',{type:'err',duration:8000});
+    if(resultDraft&&!(await resultDraft.clear())){
+      const saveButton=panel.querySelector('[data-save-result]');
+      if(saveButton){ saveButton.disabled=true;saveButton.textContent='Results saved — close panel'; }
+      return UI.toast('The result was saved, but this device could not clear its recovery draft. Do not save again; close the panel, then choose “Continue current” if asked.',{type:'warn',duration:12000});
+    }
+    UI.toast('Results reported'+(flag?' · '+flag:'')+(late?' · back-dated to '+U.fmtDate(localDate):''),{type:'ok'});
     d.close(); LS.shell.refresh();
   });
   panel.querySelector('[data-quick-result]')?.addEventListener('click',()=>{ panel.querySelector('#resVal')?.focus(); panel.querySelector('#resVal')?.scrollIntoView({block:'center',behavior:'smooth'}); });
@@ -630,7 +746,9 @@ function editSample(id){
   const tests=U.uniq(S.tests().map(t=>t.name).concat([s.test]));
   const facilities=U.uniq(['Ruli DH'].concat(S.db().catalog.healthCenters.map(h=>h.name)).concat([s.healthFacility||'Ruli DH']));
   const labs=U.uniq(S.db().catalog.hospitals.map(h=>h.name).concat(['Ruli DH - GeneXpert',s.hospital||''])).filter(Boolean);
-  const statuses=['Registered','Received','Pending','Resulting','Resulted','Done','Positive','Negative','Rejected'];
+  const statuses=['Collected','Shipped','Received','Testing','Reported','Rejected'];
+  if(s.status==='Tested') statuses.splice(4,0,'Tested');
+  if(s.status&&statuses.indexOf(s.status)<0) statuses.push(s.status);
   UI.modal({title:'Edit sample record',sub:s.sampleId+' · corrections are written to the audit trail with your name.',width:'min(720px,100%)',
     body:'<div class="form-grid">'
       +'<div class="field"><label>Sample ID</label><input class="input mono" id="edSid" value="'+U.esc(s.sampleId)+'"></div>'
@@ -646,15 +764,15 @@ function editSample(id){
       +'<div class="field"><label>Origin health centre</label><select class="select" id="edFac">'+opts(facilities,s.healthFacility||'')+'</select></div>'
       +'<div class="field"><label>Receiving laboratory</label><select class="select" id="edLab">'+opts(labs,s.hospital||'')+'</select></div>'
       +'<div class="field"><label>Collected on</label><input class="input" type="date" id="edColl" value="'+U.esc(String(s.collectionDate||'').slice(0,10))+'"></div>'
-      +'<div class="field"><label>Received at reception · date</label><input class="input" type="date" id="edRecv" value="'+U.esc(String(s.receivedAt||'').slice(0,10))+'"><div class="xs faint" style="margin-top:4px">The TAT clock starts here. Leave blank if it has not arrived.</div></div>'
-      +'<div class="field"><label>Received at reception · time</label><input class="input mono" type="time" id="edRecvT" value="'+U.esc(String(s.receivedAt||'').slice(11,16))+'"></div>'
-      +'<div class="field"><label>Sent / dispatched on</label><input class="input" type="date" id="edSent" value="'+U.esc(String(s.sentDate||'').slice(0,10))+'"></div>'
+      +'<div class="field"><label>Received by testing laboratory · date</label><input class="input" type="date" id="edRecv" value="'+U.esc(localDatePart(s.receivedAt))+'" max="'+U.todayISO()+'"><div class="xs faint" style="margin-top:4px">This records actual reception for Testing-lab TAT. Leave blank until it arrives; if the time is unknown at reporting, choose an estimated report date or Unknown.</div></div>'
+      +'<div class="field"><label>Received by testing laboratory · time</label><input class="input mono" type="time" id="edRecvT" value="'+U.esc(localTimePart(s.receivedAt))+'"></div>'
+      +'<div class="field"><label>Shipped / dispatched on</label><input class="input" type="date" id="edSent" value="'+U.esc(String(s.sentDate||'').slice(0,10))+'" max="'+U.todayISO()+'"></div>'
       +'<div class="field"><label>Transporter / courier</label><input class="input" id="edTrans" value="'+U.esc(s.transporter||'')+'"></div>'
       +'<div class="field"><label>Status</label><select class="select" id="edStatus">'+opts(statuses,s.status||'Registered')+'</select></div>'
       +'<div class="field"><label>Target TAT (days) · from the test</label><input class="input mono" type="number" min="0" step="1" id="edTat" value="'+(s.tatTargetDays!=null?s.tatTargetDays:S.tatTarget(s.test))+'"><div class="xs faint" style="margin-top:4px">Set by the test — <span class="mono">'+U.esc(s.test)+'</span> is '+S.tatTarget(s.test)+' days. Change it only for one sample, and say why in the notes; the standard itself is set in Settings → Test menu.</div></div>'
-      +'<div class="field"><label>Result value</label><input class="input mono" id="edVal" value="'+U.esc(s.resultValue||'')+'" placeholder="Leave blank to keep unreleased"></div>'
+      +'<div class="field"><label>Result value</label><input class="input mono" value="'+U.esc(s.resultValue==null?'—':String(s.resultValue))+'" readonly><div class="xs faint" style="margin-top:4px">Enter or correct result values from the Result entry panel so the report time and status are saved together.</div></div>'
       +'<div class="field span2"><label>Notes</label><textarea class="textarea" id="edNotes" rows="2">'+U.esc(s.notes||'')+'</textarea></div>'
-      +'</div><div class="hint" style="margin-top:8px">TAT is counted from the reception date and time, not from collection. Editing any date re-computes TAT and the 12-month throughput view immediately. Nothing is deleted — the previous values stay in the audit log.</div>',
+      +'</div><div class="hint" style="margin-top:8px"><b>Referral TAT</b> runs from dispatch to result. <b>Testing-lab TAT</b> runs from actual reception to result; if reception is unknown, Result entry records “Use the result report date” as an estimate or “Unknown” with the staff member who chose it. Existing records are not rewritten; corrections are audited.</div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>'+UI.ic('check',15)+'Save changes</button>',
     onMount:(el,close)=>{
       el.querySelector('[data-save]').onclick=()=>{
@@ -662,14 +780,36 @@ function editSample(id){
         const sampleId=g('#edSid').trim()||s.sampleId;
         if(S.db().samples.some(x=>x.id!==s.id && x.sampleId===sampleId)) return UI.toast('Another sample already uses that ID',{type:'err'});
         const dobV=g('#edDob');
+        const sentDate=g('#edSent')||'';
+        const recvDate=g('#edRecv')||'', recvTime=g('#edRecvT')||'';
+        let receivedAt=null;
+        if(recvDate&&!recvTime){
+          const legacyDateOnly=s.receivedAt&&String(s.receivedAt).slice(0,10)===recvDate&&!/(?:T| )\d{2}:\d{2}/.test(String(s.receivedAt));
+          if(!legacyDateOnly) return UI.toast('Enter both the reception date and time, or clear both',{type:'warn'});
+          receivedAt=s.receivedAt; // preserve date-only legacy evidence without treating it as an actual time
+        } else if(!recvDate&&recvTime) return UI.toast('Enter both the reception date and time, or clear both',{type:'warn'});
+        else receivedAt=dateTimeValue(recvDate,recvTime)||null;
+        const receivedStamp=receivedAt?parseDateTime(receivedAt):null;
+        if(receivedAt&&!receivedStamp) return UI.toast('The reception date and time are not valid',{type:'warn'});
+        if(receivedStamp&&receivedStamp.getTime()>Date.now()+60000) return UI.toast('Reception cannot be recorded in the future',{type:'warn'});
+        if(receivedStamp&&sentDate&&receivedStamp.getTime()<new Date(sentDate+'T00:00').getTime()) return UI.toast('Reception cannot be before the dispatch date',{type:'warn'});
+        const status=g('#edStatus');
+        if(status==='Collected'&&(sentDate||receivedAt)) return UI.toast('This sample has shipment or reception details; choose its later lifecycle status',{type:'warn'});
+        if(status==='Shipped'&&(!sentDate||(receivedStamp&&status!==s.status))) return UI.toast('Record a dispatch date and move newly received samples to Received or later',{type:'warn'});
+        if(['Received','Testing'].indexOf(status)>=0&&!receivedStamp&&status!==s.status)
+          return UI.toast('Record the testing laboratory’s actual reception date and time before moving into Received or Testing',{type:'warn'});
+        const reportStamp=s.resultedAt?parseDateTime(s.resultedAt):null;
+        if(status==='Reported'&&(!reportStamp||!hasResultValue(s))) return UI.toast('Use Result entry to enter result values and the reported date/time before setting Reported',{type:'warn'});
+        if(status==='Reported'&&receivedStamp&&reportStamp.getTime()<receivedStamp.getTime()) return UI.toast('The report time cannot be before laboratory reception',{type:'warn'});
+        const enteringTesting=status==='Testing'&&s.status!=='Testing';
         const changes={
           sampleId, patientName:s.patientName||U.CONFIDENTIAL, patientId:g('#edPid').trim(), sex:g('#edSex'),
           dob:dobV, age:(U.ageFromDob(dobV)===''?g('#edAge'):String(U.ageFromDob(dobV))),
           test:g('#edTest'), priority:g('#edPri'), healthFacility:g('#edFac'), hospital:g('#edLab'),
-          collectionDate:g('#edColl'), sentDate:g('#edSent')||null, transporter:g('#edTrans').trim(),
-          receivedAt:g('#edRecv')?(g('#edRecv')+'T'+(g('#edRecvT')||'09:00')):null,
-          status:g('#edStatus'), resultValue:g('#edVal').trim()||null, notes:g('#edNotes').trim()
+          collectionDate:g('#edColl'), sentDate:sentDate||null, transporter:g('#edTrans').trim(),
+          receivedAt,receivedBy:receivedAt?(s.receivedBy||LS.auth.user.name):null,status,notes:g('#edNotes').trim()
         };
+        if(enteringTesting){ changes.testingAt=U.nowISO(); changes.testingBy=LS.auth.user.name; }
         /* a name typed on this form goes to its own store, never into the register */
         const typedName=(g('#edName')||'').trim();
         if(typedName && typedName!==U.CONFIDENTIAL && LS.auth.namesOpen()){
@@ -698,8 +838,8 @@ function editSample(id){
 function addToManifest(ids){
   if(!LS.auth.guard('edit')) return;
   const db=S.db();
-  const candidates=db.samples.filter(s=>!s.manifestId && !s.resultedAt).slice(0,40);
-  UI.modal({title:'Add to manifest',sub:'Select samples travelling to the same receiving laboratory. The manifest ID is built from the test code and today\'s date: code + YYMMDD + four alphanumeric characters (BC261027A001).',
+  const candidates=db.samples.filter(s=>!s.manifestId&&!s.resultedAt&&!['Shipped','Received','Testing','Tested','Reported','Rejected'].includes(s.status)).slice(0,40);
+      UI.modal({title:'Add to manifest',sub:'Select samples for the same receiving laboratory. Generating the manifest records dispatch; enter the testing laboratory’s actual reception date and time separately before moving an unreceived sample to Testing. Manifest IDs use the test code and today\'s date.',
     width:'min(680px,100%)',
     body:'<div class="field" style="margin-bottom:12px"><label>Receiving laboratory</label><select class="select" id="manHosp">'+U.uniq(candidates.map(s=>s.hospital||'Ruli DH')).map(h=>'<option>'+U.esc(h)+'</option>').join('')+'</select></div>'
       +'<div style="max-height:280px;overflow:auto;border:1px solid var(--border);border-radius:9px">'+(candidates.length?candidates.map(s=>'<label class="row" style="padding:8px 11px;border-bottom:1px solid var(--border);gap:9px;cursor:pointer"><input type="checkbox" data-man-pick value="'+s.id+'" '+(ids.includes(s.id)?'checked':'')+' style="accent-color:#C9A84C"><span class="grow"><span class="small mono">'+U.esc(s.sampleId)+'</span> <span class="xs faint">'+U.esc(patientNameFor(s))+' · '+U.esc(s.test)+'</span></span><span class="pill slate">'+U.esc(s.healthFacility||'—')+'</span></label>').join(''):'<div class="empty" style="padding:24px"><p class="xs muted">No unmanifested active samples.</p></div>')+'</div>',
@@ -718,9 +858,19 @@ function addToManifest(ids){
           /* The courier was chosen when the orders were registered — carry it onto the sheet. */
           man.transportedBy=U.uniq(picks.map(id=>{ const s=d.samples.find(x=>x.id===id); return s&&s.transporter; }).filter(Boolean)).join(', ');
           d.manifests.unshift(man);
-          picks.forEach(id=>{ const s=d.samples.find(x=>x.id===id); if(s){ s.manifestId=man.id; s.status='Received'; if(!s.receivedAt) s.receivedAt=U.nowISO(); } }); },
-          {action:'manifest.create',entity:'manifest',entityId:man.id,detail:picks.length+' samples on manifest '+mid+' → '+hosp});
-        close(); UI.toast('Manifest '+mid+' generated · '+picks.length+' samples',{type:'ok',actions:[{label:'View manifest',onClick:()=>manifestPreviewModal(man)}]});
+          picks.forEach(id=>{ const s=d.samples.find(x=>x.id===id); if(s){
+            s.manifestId=man.id;
+            if(!s.sentDate) s.sentDate=U.todayISO();
+            /* A manifest records dispatch, not arrival at the destination laboratory.
+               Only preserve a real reception timestamp; never synthesize one here. */
+            if(!S.receivedEvidence(s)){
+              if(['Testing','Received','Tested','Reported','Rejected'].indexOf(s.status)<0) s.status='Shipped';
+            } else if(['Collected','Shipped','Registered','Pending'].indexOf(s.status)>=0){
+              s.status='Received';
+            }
+          } }); },
+          {action:'manifest.create',entity:'manifest',entityId:man.id,detail:picks.length+' samples on manifest '+mid+' → '+hosp+' · marked dispatched; reception recorded separately'});
+        close(); UI.toast('Manifest '+mid+' generated · '+picks.length+' samples marked dispatched',{type:'ok',actions:[{label:'View manifest',onClick:()=>manifestPreviewModal(man)}]});
         if(st) st.tab='manifests';
         paintView(); syncURL(); LS.shell.refresh();
       };
@@ -969,9 +1119,8 @@ function newWizard(){
      and is the default. Health centres stay on the list for specimens collected there. */
   const hcs=U.uniq(['Ruli DH'].concat(db.catalog.healthCenters.map(h=>h.name)));
   const hospitals=db.catalog.hospitals.map(h=>h.name).concat(['Ruli DH - GeneXpert']);
-  const now=new Date();
   const state={step:1,patient:{name:'',pid:'',sex:'Female',dob:'',age:''},tests:[],priority:'Routine',origin:'Ruli DH',hospital:hospitals[0],transporter:'',notes:'',sampleId:'',
-    recvDate:U.todayISO(), recvTime:String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0')};
+    sentDate:'',recvDate:'',recvTime:''};
   /* What the target will be, stated before the sample is created. The number comes
      from the test itself — blood culture seven days, a viral haemorrhagic fever three
      — so the person registering never types it and two samples of one examination
@@ -1015,8 +1164,9 @@ function newWizard(){
       +'<div class="field"><label>Receiving laboratory</label><select class="select" id="wHosp">'+hospitals.map(h=>'<option '+(state.hospital===h?'selected':'')+'>'+U.esc(h)+'</option>').join('')+'</select></div>'
       +'<div class="field"><label>Transporter</label><select class="select" id="wTrans"><option value="">— assign later —</option>'+S.activeStaff().map(s=>'<option '+(state.transporter===s.name?'selected':'')+'>'+U.esc(s.name)+'</option>').join('')+'</select></div>'
       +'<div class="field"><label>Collection date</label><input class="input mono" value="'+U.todayISO()+'" readonly></div>'
-      +'<div class="field"><label>Received at reception · date</label><input class="input mono" type="date" id="wRecv" value="'+U.esc(state.recvDate)+'" max="'+U.todayISO()+'"><div class="xs faint" style="margin-top:4px">TAT starts here. Clear it if the specimen has not arrived yet.</div></div>'
-      +'<div class="field"><label>Received at reception · time</label><input class="input mono" type="time" id="wRecvT" value="'+U.esc(state.recvTime)+'"></div>'
+      +'<div class="field"><label>Shipped / dispatched on</label><input class="input mono" type="date" id="wSent" value="'+U.esc(state.sentDate)+'" max="'+U.todayISO()+'"><div class="xs faint" style="margin-top:4px">Starts Referral TAT (dispatch to result), not Testing-lab TAT.</div></div>'
+      +'<div class="field"><label>Received by testing laboratory · date</label><input class="input mono" type="date" id="wRecv" value="'+U.esc(state.recvDate)+'" max="'+U.todayISO()+'"><div class="xs faint" style="margin-top:4px">Testing-lab TAT starts at the actual reception date and time.</div></div>'
+      +'<div class="field"><label>Received by testing laboratory · time</label><input class="input mono" type="time" id="wRecvT" value="'+U.esc(state.recvTime)+'"><div class="xs faint" style="margin-top:4px">Leave both fields blank until arrival; it is expected within four hours after logging.</div></div>'
       +'<div class="field span2"><label>Notes for receiving laboratory</label><textarea class="textarea" id="wNote" placeholder="Triple packaging, cold chain, clinical context…">'+U.esc(state.notes)+'</textarea></div></div>'
       +'<div class="card pad" style="margin-top:12px;background:rgba(201,168,76,.05);border-color:var(--border-gold)"><div class="row gap-sm" style="flex-wrap:wrap"><span class="pill gold">'+state.tests.length+' test'+(state.tests.length===1?'':'s')+'</span><span class="pill '+ (state.priority==='STAT'?'rose':'slate')+'">'+U.esc(state.priority)+'</span><span class="pill slate">'+U.esc(state.origin)+' → '+U.esc(state.hospital)+'</span></div>'
       +wizardTargetLine()+selectionTargets()+'</div>';
@@ -1039,7 +1189,7 @@ function newWizard(){
           state.priority=(el.querySelector('#wPri')||{}).value||'Routine';
         }
         else if(state.step===3){ state.origin=(el.querySelector('#wOrigin')||{}).value||''; state.hospital=(el.querySelector('#wHosp')||{}).value||''; state.transporter=(el.querySelector('#wTrans')||{}).value||''; state.notes=(el.querySelector('#wNote')||{}).value||'';
-          state.recvDate=(el.querySelector('#wRecv')||{}).value||''; state.recvTime=(el.querySelector('#wRecvT')||{}).value||''; }
+          state.sentDate=(el.querySelector('#wSent')||{}).value||''; state.recvDate=(el.querySelector('#wRecv')||{}).value||''; state.recvTime=(el.querySelector('#wRecvT')||{}).value||''; }
       };
       const paint=()=>{ body.innerHTML=stepHTML(); syncDots(); wireStep(); };
       const wireStep=()=>{
@@ -1096,6 +1246,13 @@ function newWizard(){
         capture();
         if(state.step===1 && String(state.patient.pid||'').trim().length<1) return UI.toast('Enter the patient / insurance ID to continue',{type:'warn'});
         if(state.step===2 && !state.tests.length) return UI.toast('Select at least one test',{type:'warn'});
+        if(state.step===3){
+          if((state.recvDate&&!state.recvTime)||(!state.recvDate&&state.recvTime)) return UI.toast('Enter both the reception date and time, or leave both blank',{type:'warn'});
+          const receivedStamp=state.recvDate?parseDateTime(dateTimeValue(state.recvDate,state.recvTime)):null;
+          if(state.recvDate&&!receivedStamp) return UI.toast('The reception date and time are not valid',{type:'warn'});
+          if(receivedStamp&&receivedStamp.getTime()>Date.now()+60000) return UI.toast('Reception cannot be recorded in the future',{type:'warn'});
+          if(receivedStamp&&state.sentDate&&receivedStamp.getTime()<new Date(state.sentDate+'T00:00').getTime()) return UI.toast('Reception cannot be before the dispatch date',{type:'warn'});
+        }
         if(state.step<3){ state.step++; paint(); }
         else {
           const testObjs=state.tests.map(id=>tests.find(t=>t.id===id)).filter(Boolean);
@@ -1108,11 +1265,12 @@ function newWizard(){
             dob:state.patient.dob||'',age:state.patient.age||'',
             sex:state.patient.sex,
             test:first.name,testCode:first.code,cat:first.cat,hospital:state.hospital,healthFacility:state.origin,district:'Gakenke',
-            collectionDate:today,collectionAt:U.nowISO(),sentDate:today,
-            /* The sample exists in this laboratory only once reception stamps it, and
-               the TAT clock starts at that stamp. */
-            receivedAt:state.recvDate?(state.recvDate+'T'+(state.recvTime||'09:00')):null,
-            resultedAt:null,status:state.recvDate?'Received':'Registered',
+            collectionDate:today,collectionAt:U.nowISO(),sentDate:state.sentDate||null,
+            /* Registration records collection. Shipment and reception are separate
+               events; only an actual reception date/time starts the TAT clock. */
+            receivedAt:state.recvDate?dateTimeValue(state.recvDate,state.recvTime):null,
+            receivedBy:state.recvDate?LS.auth.user.name:null,
+            resultedAt:null,status:state.recvDate?'Received':state.sentDate?'Shipped':'Collected',
             priority:state.priority,
             /* The target is saved WITH the sample, from the tests it carries — it is a
                property of the examination, not something a clerk types. Several tests:
@@ -1220,8 +1378,14 @@ function syncURL(){
 }
 function exportCSV(){
   const list=filtered();
-  const rows=[['Sample ID','Patient','Patient ID','Sex','Test','Category','Priority','Status','Origin facility','Receiving lab','Collected','TAT target (d)','Result','Flag','Collector']]
-    .concat(list.map(s=>[s.sampleId,patientNameFor(s),s.patientId,s.sex,orderedTests(s).join(' · '),s.cat,s.priority,s.status,s.healthFacility,s.hospital,s.collectionDate,s.tatTargetDays,s.resultValue||'',s.flag||'',s.collector||'']));
+  const rows=[['Sample ID','Patient','Patient ID','Sex','Test','Category','Priority','Status','Origin facility','Receiving lab','Collected','TAT target used by both clocks (d)','Referral TAT (dispatch to result, h)','Testing-lab TAT (reception to result, h)','Testing-lab TAT basis','TAT basis set by','Result','Flag','Collector']]
+    .concat(list.map(s=>{
+      const referral=S.referralTATFor(s), testing=S.testingLabTATFor(s);
+      const basis=testing.startFrom==='reception'?'Actual reception':testing.estimated?'Estimated from result report date':s.tatReceptionFallback==='unknown'?'Unknown':testing.done?'Unknown · no choice recorded':'Awaiting reception';
+      return [s.sampleId,patientNameFor(s),s.patientId,s.sex,orderedTests(s).join(' · '),s.cat,s.priority,s.status,s.healthFacility,s.hospital,s.collectionDate,s.tatTargetDays,
+        referral.durationAvailable?Math.round(referral.elapsedH):'',testing.durationAvailable?Math.round(testing.elapsedH):'',basis,
+        s.tatReceptionFallbackBy||s.receivedBy||'',s.resultValue==null?'':s.resultValue,s.flag||'',s.collector||''];
+    }));
   U.exportCSV('referred-samples-'+U.todayISO()+'.csv',rows,{title:'Referred samples register',actor:LS.auth.user.name});
   UI.toast(list.length+' samples exported with letterhead metadata',{type:'ok'});
 }
@@ -1246,7 +1410,7 @@ function pressureChart(scope){
   // This chart is painted after the page reveal pass, so its rows need revealing here.
   host.querySelectorAll('.reveal').forEach(el=>el.classList.add('in'));
   const unclassified=active.length-timed.length;
-  if(unclassified) host.insertAdjacentHTML('beforeend','<p class="xs faint" style="margin-top:8px">'+unclassified+' active sample'+(unclassified===1?'':'s')+' not classified: awaiting reception or missing a valid TAT clock.</p>');
+  if(unclassified) host.insertAdjacentHTML('beforeend','<p class="xs faint" style="margin-top:8px">'+unclassified+' active sample'+(unclassified===1?'':'s')+' not yet in the Testing-lab TAT (reception to result) pressure bands: awaiting actual reception or missing a valid clock.</p>');
 }
 /* The phone must show what the machine shows. This chip is the answer to "is this the
    latest?" — it names the last read and pulls the shared copy on a press. */
@@ -1309,7 +1473,7 @@ function paintView(){
     host.innerHTML='<div id="smpTableWrap">'+tableHTML()+'</div>'
      +'<div class="grid-12" style="margin-top:14px">'
        +'<div class="c4">'+referralPanel()+'</div>'
-       +'<div class="c4">'+UI.card({title:'TAT pressure',sub:'Active samples by % of target consumed',icon:'gauge',body:'<div id="smpPressure"></div>'})+'</div>'
+       +'<div class="c4">'+UI.card({title:'Testing-lab TAT pressure',sub:'Active samples · reception to result target consumed',icon:'gauge',body:'<div id="smpPressure"></div>'})+'</div>'
        +'<div class="c4">'+throughputMini()+'</div>'
      +'</div>'
      +'<div style="margin-top:14px">'+tatByLabCard()+'</div>';

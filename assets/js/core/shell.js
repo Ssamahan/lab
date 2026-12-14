@@ -14,7 +14,7 @@ const ICON={
 };
 const ROUTES={
   dash:{title:'Command Center',sub:'Live laboratory operations · Ruli District Hospital',group:'Operations',icon:ICON.dash,file:'dash'},
-  samples:{title:'Referred Samples',sub:'Register · chain of custody · manifest · TAT',group:'Operations',icon:ICON.samples,file:'samples'},
+  samples:{title:'Referred Samples',sub:'Register · chain of custody · Referral & Testing-lab TAT',group:'Operations',icon:ICON.samples,file:'samples'},
   stock:{title:'Stock & Supplies',sub:'Consumables · lots · expiry · forecasts',group:'Operations',icon:ICON.stock,file:'stock'},
   reports:{title:'Monthly Reports',sub:'HMIS return · the form, the analysis, the export',group:'Operations',icon:ICON.reports,file:'report'},
   training:{title:'Training Roster',sub:'FIFO queue · registry · competency history',group:'People',icon:ICON.training,file:'training'},

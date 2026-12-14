@@ -1330,3 +1330,23 @@ body{font-family:var(--font-ui);background:var(--bg);color:var(--text)}
   .rep-card .card-tool .btn{flex:1 1 auto}
 }
 @media(prefers-reduced-motion:reduce){.rep-win-chip{transition:none}}
+
+/* Explicit paired TAT clocks in the sample register and referral summaries. */
+.tat-inline{display:flex;flex-direction:column;gap:4px;min-width:225px}
+.tat-inline-line{display:grid;grid-template-columns:minmax(92px,1fr) auto auto;align-items:center;gap:5px;font-size:9.5px;color:var(--text-muted)}
+.tat-inline-line>b{white-space:nowrap;font-size:9.5px;color:var(--text-strong)}
+.tat-inline-line .pill{font-size:8px;padding:2px 5px;white-space:nowrap}
+.network-tat-row{padding:7px 0 9px;border-bottom:1px solid var(--border)}
+.network-tat-metric{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:5px 0}
+.network-tat-metric>span:first-child{font-size:10px;color:var(--text-muted);min-width:0}
+.network-tat-metric .pill{font-size:9px;white-space:normal;text-align:right;max-width:100%}
+.tat-table-metric{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:120px}
+.tat-table-metric small{font-size:9px;color:var(--text-faint);line-height:1.3}
+@media(max-width:700px){
+  .tat-inline{min-width:205px}
+  .tat-inline-line{grid-template-columns:minmax(78px,1fr) auto;gap:3px}
+  .tat-inline-line .pill{grid-column:1/-1;justify-self:start}
+  .network-tat-metric{align-items:flex-start;flex-direction:column}
+  .network-tat-metric .pill{text-align:left}
+  .tat-table-metric{min-width:105px}
+}

@@ -152,7 +152,7 @@ function attention(){
   const ncPastDue=S.realIncidents().filter(i=>i.status!=='Closed'&&i.due&&String(i.due)<today).length;
   const pmDue=S.db().equipment.filter(e=>e.role!=='backup'&&e.nextPM&&U.daysBetween(today,e.nextPM)<=30).length;
   const chips=[
-    {key:'samples',label:'Referred samples past target',count:stats.overdue,href:'#/samples?filter=overdue',tone:'danger'},
+    {key:'samples',label:'Testing-lab TAT overdue',count:stats.overdue,href:'#/samples?filter=overdue',tone:'danger'},
     {key:'stock',label:'Lots expiring within 30 days',count:expiring,href:'#/stock?tab=lots',tone:'warn'},
     {key:'eqa',label:'EQA/PT failed or awaiting report',count:failed+awaiting,href:'#/eqa',tone:'danger'},
     {key:'nc',label:'Non-conformances past due',count:ncPastDue,href:'#/quality?tab=incidents',tone:'danger'},
@@ -506,19 +506,19 @@ function referralCat(name){
   return (t&&t.cat)||'Referral';
 }
 function tatCard(){
-  /* Only referred samples count: in-house bench work is not a referral, so it has
-     no place in a referral turnaround card. */
-  const samples=S.referredSamples().filter(s=>s.resultedAt);
+  /* This view is specifically the testing-laboratory clock. The referral clock is
+     displayed separately on the Referred Samples and Quality reporting screens. */
+  const samples=S.referredSamples().filter(s=>s.resultedAt&&S.testingLabTATFor(s).durationAvailable);
   const byCat=U.groupBy(samples,s=>referralCat(s.test));
   const items=Object.keys(byCat).map(cat=>{
     const list=byCat[cat];
-    const tat=U.avg(list.map(s=>S.tatFor(s).elapsedH));
-    const target=U.avg(list.map(s=>S.tatFor(s).targetH));
+    const tat=U.avg(list.map(s=>S.testingLabTATFor(s).elapsedH));
+    const target=U.avg(list.map(s=>S.testingLabTATFor(s).targetH));
     return {label:cat,value:Math.round(tat),display:Math.round(tat)+'h',suffix:'avg',target:Math.round(target),tone: tat>target?'amber':'teal', n:list.length};
   }).sort((a,b)=>b.value-a.value).slice(0,7);
-  return UI.card({title:'Turnaround by test category',sub:'Referred samples only · category from the referral catalogue',icon:'timer',
+  return UI.card({title:'Testing-lab TAT (reception to result) by test category',sub:'Reported referrals with actual reception or a saved report-date estimate',icon:'timer',cls:'cc-tat-card',
     body:'<div id="tatBars"></div>',
-    foot:'<span>Target marker shown per category</span><span class="mono">n='+samples.length+'</span>'});
+    foot:'<span>Estimated results are visibly marked on the sample record; target marker shown per category</span><span class="mono">n='+samples.length+'</span>'});
 }
 
 function equipmentCard(){
@@ -597,18 +597,23 @@ function worklistCard(){
     return rank(a.priority)-rank(b.priority) || String(a.collectionAt).localeCompare(String(b.collectionAt));
   }).slice(0,6);
   const rows=active.map(s=>{
-    const t=S.tatFor(s); const pct=U.clamp(t.ratio*100,2,100);
+    const t=S.testingLabTATFor(s); const pct=U.clamp((Number.isFinite(t.ratio)?t.ratio:0)*100,2,100);
     const tone=t.breached?'rose':t.ratio>.8?'amber':'teal';
+    const tatCell=t.awaitingReception
+      ? '<span class="pill slate" data-tip="TAT starts only when the testing laboratory receives the sample">awaiting reception</span>'
+      : !t.durationAvailable
+        ? '<span class="pill amber">check reception time</span>'
+        : '<div style="width:78px"><div class="meter '+tone+'"><i style="width:'+pct+'%"></i></div><div class="xs faint" style="margin-top:3px">'+(t.breached?'<span style="color:var(--crit)">breached</span>':Math.round(t.remainingH)+'h left')+'</div></div>';
     return '<tr class="prio-'+(s.priority==='STAT'?'stat':s.priority==='Follow-up'?'follow':'routine')+'">'
      +'<td><span class="priority-flag '+(s.priority==='STAT'?'stat':s.priority==='Follow-up'?'follow':'routine')+'">'+(s.priority==='STAT'?'STAT':s.priority==='Follow-up'?'FLW':'RTN')+'</span></td>'
      +'<td><div class="primary-cell"><b class="mono" style="font-size:11.5px">'+U.esc(s.sampleId)+'</b><small>'+U.esc(U.ptName(s))+'</small></div></td>'
      +'<td class="truncate" style="max-width:150px"><span class="small">'+U.esc(s.test)+'</span></td>'
-     +'<td><div style="width:78px"><div class="meter '+tone+'"><i style="width:'+pct+'%"></i></div><div class="xs faint" style="margin-top:3px">'+(t.breached?'<span style="color:var(--crit)">breached</span>':Math.round(t.remainingH)+'h left')+'</div></div></td>'
+     +'<td>'+tatCell+'</td>'
      +'<td><span class="pill '+U.statusTone(s.status)+'">'+U.esc(s.status)+'</span></td>'
      +'<td class="num">'+U.fmtDateShort(s.collectionDate)+'</td></tr>';
   }).join('');
   return '<div class="card table-card"><div class="card-head"><div><div class="card-title">'+UI.ic('clipboard-list',14,'ic')+'Priority worklist</div><div class="card-sub">STAT first, then oldest by collection time</div></div><div class="card-tool"><a class="btn sm" href="#/samples">Open queue '+UI.ic('arrow-right',13)+'</a></div></div>'
-   +'<div class="dt-scroll"><table class="dt"><thead><tr><th style="width:56px">Pri</th><th>Sample</th><th>Test</th><th>TAT window</th><th>Status</th><th>Collected</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6">'+UI.empty({art:'samples',title:'Worklist clear',body:'Every sample has a result. Register the next referral to begin.'})+'</td></tr>')+'</tbody></table></div></div>';
+   +'<div class="dt-scroll"><table class="dt"><thead><tr><th style="width:56px">Pri</th><th>Sample</th><th>Test</th><th>Testing-lab TAT (reception → result)</th><th>Status</th><th>Collected</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6">'+UI.empty({art:'samples',title:'Worklist clear',body:'Every sample has a result. Register the next referral to begin.'})+'</td></tr>')+'</tbody></table></div></div>';
 }
 
 function onboardingCard(){
@@ -775,12 +780,12 @@ M.render=function(root,params){
   const thr=S.monthlyThroughput(12);
   C.line(root.querySelector('#thrChart'),{id:'thr',height:180,series:[
     {name:'Registered',color:'var(--gold)',area:false,values:thr.map(d=>d.registered)},
-    {name:'Resulted',color:'var(--chart-2)',area:false,values:thr.map(d=>d.resulted)}
+    {name:'Reported',color:'var(--chart-2)',area:false,values:thr.map(d=>d.resulted)}
   ],labels:thr.map(d=>d.label),tipFmt:v=>U.fmtNum(v)+' samples',extraTip:i=>'<div class="tr"><span class="k">STAT</span><span class="v">'+thr[i].stat+'</span></div><div class="tr"><span class="k">Gap</span><span class="v">'+(thr[i].registered-thr[i].resulted)+'</span></div>'});
   C.hbars(root.querySelector('#tatBars'),{items:(function(){
-    const samples=S.referredSamples().filter(s=>s.resultedAt);
+    const samples=S.referredSamples().filter(s=>s.resultedAt&&S.testingLabTATFor(s).durationAvailable);
     const byCat=U.groupBy(samples,s=>referralCat(s.test));
-    return Object.keys(byCat).map(cat=>{ const list=byCat[cat]; const tat=U.avg(list.map(s=>S.tatFor(s).elapsedH)); const target=U.avg(list.map(s=>S.tatFor(s).targetH));
+    return Object.keys(byCat).map(cat=>{ const list=byCat[cat]; const tat=U.avg(list.map(s=>S.testingLabTATFor(s).elapsedH)); const target=U.avg(list.map(s=>S.testingLabTATFor(s).targetH));
       return {label:cat,value:Math.round(tat),display:Math.round(tat)+'h',suffix:'avg',target:Math.round(target),tone:tat>target?'amber':'teal'}; }).sort((a,b)=>b.value-a.value).slice(0,7);
   })()});
   const eqaSel=root.querySelector('#eqaProgram');

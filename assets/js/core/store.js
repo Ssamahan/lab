@@ -1328,7 +1328,7 @@ function normalize(db){
     if(!s.testCode){ const t=db.catalog.tests.find(x=>x.name===s.test); s.testCode=t?t.code:'GEN'; }
     if(!s.collectionAt && s.collectionDate) s.collectionAt=s.collectionDate+'T09:00:00';
     if(s.tatTargetDays==null) s.tatTargetDays=sampleTAT(s.test,db.settings);
-    if(!s.status) s.status='Pending';
+    if(!s.status) s.status=s.receivedAt?'Received':s.sentDate?'Shipped':'Collected';
     if(!s.source) s.source='register';
     // A result date on the register IS the result. Without this the four CHUK
     // blood cultures that came back in July looked open, which made referral TAT
@@ -3501,9 +3501,9 @@ S.staffLeaveForecast=function(staff,days){
   return {staff,n,fy,prevFy,book,prev,upcoming,unexcused,unexcusedDays,basis,label,tone,detail};
 };
 
-/* ——— Referral TAT, per receiving laboratory ————————————————— */
+/* ——— Referral and testing-lab TAT, per receiving laboratory ——— */
 /* Samples that were actually sent out. In-house work (Ruli DH bench, GeneXpert
-   at Ruli) is not a referral, so it never counts towards referral TAT. */
+   at Ruli) is not a referral, so it never counts towards either referral metric. */
 S.referralLabNames=()=>['NRL','Kibagabaga','CHUK'];
 S.referredSamples=function(){
   const labs=S.referralLabNames();
@@ -3514,43 +3514,80 @@ S.receivingLabs=function(){
   return U.uniq((db.catalog.hospitals||[]).map(h=>typeof h==='string'?h:h.name)
     .concat(S.referredSamples().map(s=>s.hospital))).filter(Boolean).filter(n=>S.referralLabNames().includes(n));
 };
-/* 12 months of registered → resulted compliance per receiving laboratory. */
-S.referralTAT=function(months){
+/* TAT summaries keep the two operational clocks separate. Referral TAT is
+   dispatch → result; testing-lab TAT is actual reception → result (or a visibly
+   recorded report-date estimate). The historical KPI has its own legacy series. */
+function tatSummaryByLab(metricFor,months){
   const n=months||12;
   const from=U.addDays(U.todayISO(),-(n*30));
   const rows=S.referredSamples().filter(s=>String(s.collectionDate||'')>=from);
   const byLab={};
   rows.forEach(s=>{
     const lab=s.hospital||'Unassigned';
-    const g=byLab[lab]=byLab[lab]||{lab,registered:0,resulted:0,compliant:0,sumH:0,sumTargetH:0,open:0,unreceived:0};
+    const g=byLab[lab]=byLab[lab]||{lab,registered:0,dispatched:0,actualReception:0,estimatedReception:0,
+      resulted:0,timedResulted:0,unmeasuredResulted:0,estimatedResulted:0,unknownResulted:0,dateOnlyResulted:0,
+      compliant:0,sumH:0,sumTargetH:0,open:0,awaitingStart:0};
+    const t=metricFor(s);
     g.registered++;
-    const t=S.tatFor(s);
     g.sumTargetH+=t.targetH;
-    if(s.resultedAt){ g.resulted++; g.sumH+=t.elapsedH; if(t.elapsedH<=t.targetH) g.compliant++; }
-    /* An open sample whose clock has not started yet — nothing has been received
-       at this laboratory — cannot be compliant or late. It is counted apart. */
-    else { g.open++; if(t.from!=='reception') g.unreceived=(g.unreceived||0)+1; }
+    if(t.startFrom==='dispatch') g.dispatched++;
+    else if(t.startFrom==='reception') g.actualReception++;
+    else if(t.estimated) g.estimatedReception++;
+    else g.awaitingStart++;
+    if(s.resultedAt){
+      g.resulted++;
+      if(t.dateOnly) g.dateOnlyResulted++;
+      if(t.durationAvailable){
+        g.timedResulted++; g.sumH+=t.elapsedH;
+        if(t.estimated) g.estimatedResulted++;
+        if(t.elapsedH<=t.targetH) g.compliant++;
+      } else {
+        g.unmeasuredResulted++;
+        if(t.unknownConfirmed||!t.started) g.unknownResulted++;
+      }
+    } else g.open++;
   });
   return Object.keys(byLab).map(k=>{
     const g=byLab[k];
     return {...g,
-      compliance:g.resulted?Math.round(g.compliant/g.resulted*1000)/10:null,
-      avgH:g.resulted?Math.round(g.sumH/g.resulted):null,
+      compliance:g.timedResulted?Math.round(g.compliant/g.timedResulted*1000)/10:null,
+      avgH:g.timedResulted?Math.round(g.sumH/g.timedResulted):null,
       targetH:g.registered?Math.round(g.sumTargetH/g.registered):null,
       monthsBackfill:null};
   }).sort((a,b)=>b.registered-a.registered);
-};
-/* Month-by-month compliance for one laboratory (or all), 12 buckets. */
-S.referralTATSeries=function(lab,months){
+}
+S.referralTAT=function(months){ return tatSummaryByLab(S.referralTATFor,months); };
+S.testingLabTAT=function(months){ return tatSummaryByLab(S.testingLabTATFor,months); };
+function tatSeries(metricFor,lab,months){
   const n=months||12, out=[];
   for(let i=n-1;i>=0;i--){
     const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-i);
     const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
     const rows=S.referredSamples().filter(s=>String(s.collectionDate||'').slice(0,7)===key && (!lab||s.hospital===lab));
-    const res=rows.filter(s=>s.resultedAt);
-    const ok=res.filter(s=>{ const t=S.tatFor(s); return t.elapsedH<=t.targetH; });
-    out.push({key,label:U.M3[d.getMonth()],registered:rows.length,resulted:res.length,
-      compliance:res.length?Math.round(ok.length/res.length*100):null});
+    const reports=rows.filter(s=>s.resultedAt);
+    const scored=reports.filter(s=>metricFor(s).durationAvailable);
+    const ok=scored.filter(s=>{ const t=metricFor(s); return t.elapsedH<=t.targetH; });
+    out.push({key,label:U.M3[d.getMonth()],registered:rows.length,resulted:reports.length,
+      timedResulted:scored.length,estimatedResulted:scored.filter(s=>metricFor(s).estimated).length,
+      compliance:scored.length?Math.round(ok.length/scored.length*100):null});
+  }
+  return out;
+}
+/* Month-by-month, result-measured rates for each explicitly named TAT clock. */
+S.referralTATSeries=function(lab,months){ return tatSeries(S.referralTATFor,lab,months); };
+S.testingLabTATSeries=function(lab,months){ return tatSeries(S.testingLabTATFor,lab,months); };
+/* The compliance KPI retains its historical reception → result definition,
+   falling back to collection time/date when reception was not recorded. */
+S.tatComplianceKPISeries=function(lab,months){
+  const n=months||12, out=[];
+  for(let i=n-1;i>=0;i--){
+    const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-i);
+    const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+    const rows=S.referredSamples().filter(s=>String(s.collectionDate||'').slice(0,7)===key && (!lab||s.hospital===lab));
+    const reports=rows.filter(s=>s.resultedAt);
+    const ok=reports.filter(s=>{ const t=S.legacyKpiTATFor(s); return t.elapsedH<=t.targetH; });
+    out.push({key,label:U.M3[d.getMonth()],registered:rows.length,resulted:reports.length,
+      timedResulted:reports.length,compliance:reports.length?Math.round(ok.length/reports.length*100):null});
   }
   return out;
 };
@@ -3620,40 +3657,74 @@ S.createPlan=function(mk){
 S.planMonths=function(){ return Object.keys(S.db().workingPlans||{}).filter(k=>S.db().workingPlans[k]&&S.db().workingPlans[k].primary).sort(); };
 S.planFor=mk=>S.db().workingPlans[mk]||null;
 
-/* TAT computation */
-/* The clock starts when the specimen is received at this laboratory — not when it
-   was collected at the health centre. A sample that travelled overnight must not
-   spend those hours against the receiving laboratory's target. Where a reception
-   stamp exists it is used; where it does not, the collection time is the only
-   honest fallback, and the selector says which one it used. */
+/* TAT computation -----------------------------------------------------------
+   The operational clocks are deliberately independent:
+     · Referral TAT: dispatch → reported result.
+     · Testing-lab TAT: actual reception → reported result.
+   The compliance KPI continues to use its old reception, then collection fallback. */
+function tatDateTime(raw,allowDateOnly){
+  const value=raw==null?'':String(raw).trim();
+  if(!value || (!allowDateOnly && !/(?:T| )\d{2}:\d{2}/.test(value))) return null;
+  const at=new Date(value);
+  return Number.isFinite(at.getTime())?at:null;
+}
+function tatEndOf(s){ return s&&s.resultedAt?tatDateTime(s.resultedAt,true):new Date(); }
+function tatMeasure(s,startInfo){
+  const target=(s&&s.tatTargetDays)||S.tatTarget(s&&s.test);
+  const targetH=target*24, start=startInfo.at, ended=tatEndOf(s);
+  const started=!!start;
+  const rawElapsed=started&&ended&&( !s.resultedAt || Number.isFinite(ended.getTime()) )
+    ?(ended.getTime()-start.getTime())/3600000:null;
+  const durationAvailable=rawElapsed!=null&&rawElapsed>=0;
+  const elapsedH=durationAvailable?rawElapsed:null;
+  const remainingH=durationAvailable?targetH-elapsedH:null;
+  const ratio=durationAvailable&&targetH>0?elapsedH/targetH:null;
+  return {targetH,elapsedH,remainingH,ratio,durationAvailable,started,
+    startFrom:startInfo.from,estimated:!!startInfo.estimated,unknownConfirmed:!!startInfo.unknownConfirmed,dateOnly:!!startInfo.dateOnly,
+    done:!!(s&&s.resultedAt),awaitingReception:startInfo.kind==='testing'&&!started,
+    awaitingDispatch:startInfo.kind==='referral'&&!started,
+    breached:durationAvailable&&elapsedH>targetH,
+    dueAt:started?new Date(start.getTime()+targetH*3600000):null};
+}
+/* An actual testing-laboratory reception always wins. For a missing reception,
+   only an operator-saved report-date estimate can start this clock. "Unknown" and
+   an unrecorded choice remain visibly unmeasured. */
 S.tatStartOf=function(s){
-  const at=(s&&s.receivedAt)||null;
-  if(at) return {at:new Date(at), from:'reception'};
-  const c=(s&&(s.collectionAt||s.collectionDate))||null;
-  if(c) return {at:new Date(c), from:'collection'};
-  return {at:new Date(), from:'unknown'};
+  const raw=s&&s.receivedAt?String(s.receivedAt):'';
+  const at=tatDateTime(raw,false);
+  if(at) return {at,from:'reception',kind:'testing',actual:true,estimated:false,unknownConfirmed:false};
+  if(s&&s.tatReceptionFallback==='report-date'){
+    const estimate=tatDateTime(s.resultedAt,false);
+    if(estimate) return {at:estimate,from:'estimated-report-date',kind:'testing',actual:false,estimated:true,unknownConfirmed:false};
+  }
+  return {at:null,from:s&&s.tatReceptionFallback==='unknown'?'unknown-confirmed':'unknown',
+    kind:'testing',actual:false,estimated:false,unknownConfirmed:!!(s&&s.tatReceptionFallback==='unknown')};
 };
-/* Records written before the reception stamp existed have none. Their status and
-   their dispatch date prove the specimen was received, so the clock is running and
-   the earliest defensible start — collection — is used. Nothing is invented: an
-   order that is still only Registered has no clock at all. */
-S.receivedEvidence=function(s){
-  if(!s) return false;
-  if(s.receivedAt||s.resultedAt||s.sentDate) return true;
-  return /^(Received|Pending|Resulting|Resulted|Done|Positive|Negative)$/i.test(String(s.status||''));
+S.referralTatStartOf=function(s){
+  const raw=s&&(s.dispatchedAt||s.dispatchAt||s.sentAt||s.sentDate);
+  const at=tatDateTime(raw,true);
+  if(at) return {at,from:'dispatch',kind:'referral',dateOnly:!/(?:T| )\d{2}:\d{2}/.test(String(raw||''))};
+  return {at:null,from:'unknown',kind:'referral',dateOnly:false};
 };
-S.tatFor=function(s){
-  const target=s.tatTargetDays||S.tatTarget(s.test);
-  const from=S.tatStartOf(s), start=from.at;
-  const started=from.from==='reception'||S.receivedEvidence(s);
-  const end=s.resultedAt? new Date(s.resultedAt) : new Date();
-  const hours=(end-start)/3600000;
-  const elapsedH=s.resultedAt? hours : (Date.now()-start.getTime())/3600000;
-  return { targetH:target*24, elapsedH, remainingH:target*24-elapsedH, ratio:elapsedH/(target*24),
-    /* A clock that has not started cannot have run out. Until reception stamps the
-       specimen, the order is underlined as "awaiting reception", never as late. */
-    breached:started && elapsedH>target*24, done:!!s.resultedAt, started, startFrom:from.from,
-    awaitingReception:!started, dueAt:new Date(start.getTime()+target*86400000) };
+/* Kept as a named predicate: a fallback choice is not proof of actual receipt. */
+S.receivedEvidence=function(s){ return S.tatStartOf(s).actual===true; };
+S.testingLabTATFor=function(s){ return tatMeasure(s,S.tatStartOf(s)); };
+S.referralTATFor=function(s){ return tatMeasure(s,S.referralTatStartOf(s)); };
+/* Existing operations views use the testing-lab clock. */
+S.tatFor=function(s){ return S.testingLabTATFor(s); };
+/* Historical KPI calculation: receivedAt first, then collectionAt/collectionDate.
+   This is intentionally isolated so new clock semantics cannot silently change it. */
+S.legacyKpiTATFor=function(s){
+  const target=(s&&s.tatTargetDays)||S.tatTarget(s&&s.test);
+  const targetH=target*24;
+  const hasReception=!!(s&&s.receivedAt);
+  const raw=hasReception?s.receivedAt:(s&&(s.collectionAt||s.collectionDate));
+  const from=hasReception?'reception':raw?'collection':'unknown';
+  const start=raw?new Date(raw):new Date();
+  const end=s&&s.resultedAt?new Date(s.resultedAt):new Date();
+  const elapsedH=s&&s.resultedAt?(end.getTime()-start.getTime())/3600000:(Date.now()-start.getTime())/3600000;
+  return {targetH,elapsedH,remainingH:targetH-elapsedH,ratio:elapsedH/targetH,
+    durationAvailable:Number.isFinite(elapsedH),started:!!raw,startFrom:from,done:!!(s&&s.resultedAt)};
 };
 
 /* ——— Consumables an order actually draws ——————————————————————
@@ -3749,7 +3820,7 @@ S.sampleStats=function(){
      the window used is reported with the number. */
   const windowed=(days)=>{
     const rows=samples.filter(s=>s.resultedAt && s.resultedAt>=U.addDays(today,-days));
-    const ok=rows.filter(s=>{ const t=S.tatFor(s); return t.elapsedH<=t.targetH; });
+    const ok=rows.filter(s=>{ const t=S.legacyKpiTATFor(s); return t.elapsedH<=t.targetH; });
     return {rows:rows.length, ok:ok.length};
   };
   let win=30, w=windowed(win);
@@ -3762,9 +3833,10 @@ S.sampleStats=function(){
     pending:active.length, resulted30:w.rows,
     tatWindow:win,
     tatCompliance: w.rows? Math.round(w.ok/w.rows*1000)/10 : null,
+    tatComplianceBasis:'legacy-reception-else-collection-to-result',
     rejectionRate: rejected? Math.round(rejected/samples.length*1000)/10 : null,
     repeatRate: repeated? Math.round(repeated/samples.length*1000)/10 : null,
-    inTransit: active.filter(s=>s.status==='Received').length
+    inTransit: active.filter(s=>s.status==='Shipped').length
   };
 };
 S.throughput=function(days){
@@ -4022,7 +4094,7 @@ S.feed=function(){
     ts:new Date(s.collectionAt||s.collectionDate).toISOString()}));
   const resulted=ref.filter(s=>s.resultedAt && String(s.resultedAt).slice(0,10)>=U.addDays(U.todayISO(),-3)).slice(-5).reverse().map(s=>({
     icon:'check-circle', tone:'teal',
-    text:'Result back on <b>'+U.esc(s.sampleId)+'</b> · '+U.esc(s.test)+' · '+U.esc(s.resultValue||'released'),
+    text:'Result back on <b>'+U.esc(s.sampleId)+'</b> · '+U.esc(s.test)+' · '+U.esc(s.resultValue==null?'released':String(s.resultValue)),
     ts:new Date(s.resultedAt).toISOString()}));
   return fromAudit.concat(registered,resulted).sort((a,b)=>String(b.ts).localeCompare(String(a.ts))).slice(0,10);
 };

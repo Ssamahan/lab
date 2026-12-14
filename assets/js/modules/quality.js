@@ -1076,23 +1076,23 @@ function metrics(){
 }
 function kpis(){
   const m=metrics();
-  return '<div class="grid-12 stagger" style="margin-bottom:16px">'
-   +'<div class="c3">'+UI.stat({label:'TAT compliance',value:m.tat==null?0:m.tat,dec:1,unit:'%',icon:'timer',formatted:'0.0',
-      note:m.tat==null?'No result on the register yet':m.tatWindow+'-day window · target per test',
-      spark:C.spark(m.tat==null?[0,0,0,0,0,0,0,0]:[m.tat,m.tat,m.tat,m.tat,m.tat,m.tat,m.tat,m.tat],{color:'var(--pos)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Rejection rate',value:m.rejection==null?0:m.rejection,dec:1,unit:'%',icon:'circle-x',formatted:'0.0',
+  return '<div class="grid-12 stagger quality-summary-kpis" style="margin-bottom:16px">'
+   +'<div class="c3">'+UI.stat({label:'TAT compliance KPI · legacy basis',value:m.tat,dec:1,unit:m.tat==null?'':'%',icon:'timer',formatted:m.tat==null?'—':'0.0',
+      note:m.tat==null?'No reported results in the KPI window':m.tatWindow+'-day window · reception, otherwise collection → result · target per test',
+      spark:m.tat==null?null:C.spark([m.tat,m.tat,m.tat,m.tat,m.tat,m.tat,m.tat,m.tat],{color:'var(--pos)'})})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Rejection rate',value:m.rejection,dec:1,unit:m.rejection==null?'':'%',icon:'circle-x',formatted:m.rejection==null?'—':'0.0',
       note:m.rejection==null?'No rejection recorded on the register':'Target ≤ 2.0%',
-      spark:C.spark(m.rejection==null?[0,0,0,0,0,0,0,0]:[m.rejection,m.rejection,m.rejection,m.rejection,m.rejection,m.rejection,m.rejection,m.rejection],{color:'var(--amber)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'EQA composite',value:m.eqa==null?0:m.eqa,dec:1,unit:'%',icon:'target',formatted:'0.0',
+      spark:m.rejection==null?null:C.spark([m.rejection,m.rejection,m.rejection,m.rejection,m.rejection,m.rejection,m.rejection,m.rejection],{color:'var(--amber)'})})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'EQA composite',value:m.eqa,dec:1,unit:m.eqa==null?'':'%',icon:'target',formatted:m.eqa==null?'—':'0.0',
       note:m.eqa==null?'No PT round scored yet':'Mean across every PT round',
-      spark:C.spark(m.eqa==null?[0,0,0,0,0,0,0,0]:[m.eqa,m.eqa,m.eqa,m.eqa,m.eqa,m.eqa,m.eqa,m.eqa],{color:'var(--pos)'})})+'</div></div>';
+      spark:m.eqa==null?null:C.spark([m.eqa,m.eqa,m.eqa,m.eqa,m.eqa,m.eqa,m.eqa,m.eqa],{color:'var(--pos)'})})+'</div></div>';
 }
 function overview(){
   const m=metrics(); const db=S.db();
   return '<div class="grid-12">'
-   +'<div class="c12">'+UI.card({title:'Quality KPI trendlines',sub:'Referral TAT compliance and PT scores · 12 months',icon:'chart-line',cls:'gold',body:'<div id="qTrend"></div><div class="legend" style="margin-top:8px"><span class="lg"><span class="sw" style="background:var(--pos)"></span>TAT compliance %</span><span class="lg"><span class="sw" style="background:var(--gold)"></span>EQA composite %</span><span class="lg" style="margin-left:auto;color:var(--text-faint)">Blank months mean the register holds no result for that month</span></div>'})+'</div>'
+   +'<div class="c12">'+UI.card({title:'TAT metrics and quality trendlines',sub:'Previous-definition KPI plus both explicit TAT clocks · 12 months',icon:'chart-line',cls:'gold',body:'<div id="qTrend"></div><div class="legend" style="margin-top:8px;flex-wrap:wrap"><span class="lg"><span class="sw" style="background:var(--pos)"></span>TAT compliance KPI · legacy reception/collection → result</span><span class="lg"><span class="sw" style="background:var(--chart-2)"></span>Referral TAT (dispatch to result)</span><span class="lg"><span class="sw" style="background:var(--chart-3)"></span>Testing-lab TAT (reception to result)</span><span class="lg"><span class="sw" style="background:var(--gold)"></span>EQA composite</span><span class="lg" style="margin-left:auto;color:var(--text-faint)">A blank metric month means no report qualified for that definition; estimated reception choices remain visibly identified in the register.</span></div>'})+'</div>'
    +'<div class="c6">'+UI.card({title:'Continuous improvement',sub:'Computed from the referral register',icon:'trending-up',body:
-      '<div class="scorecard" style="padding:0"><div class="meta"><div class="eyebrow">TAT compliance</div><div class="serif" style="font-size:2.2rem;color:var(--text-strong);letter-spacing:-.03em">'+(m.tat==null?'—':m.tat)+'%</div><div class="xs faint">'+(m.tat==null?'No result on the register yet':m.tatWindow+'-day window')+'</div></div>'+C.ring(m.tat==null?0:m.tat,{size:76,stroke:6})+'</div>'
+      '<div class="scorecard" style="padding:0"><div class="meta"><div class="eyebrow">TAT compliance KPI · legacy basis</div><div class="serif" style="font-size:2.2rem;color:var(--text-strong);letter-spacing:-.03em">'+(m.tat==null?'—':m.tat+'%')+'</div><div class="xs faint">'+(m.tat==null?'No reported result in the KPI window':m.tatWindow+'-day window · reception, otherwise collection → result')+'</div></div>'+(m.tat==null?'<div class="quality-no-ring" role="img" aria-label="TAT compliance unavailable">—</div>':C.ring(m.tat,{size:76,stroke:6}))+'</div>'
       +'<div class="thread" style="margin:12px 0"></div>'
       +[['Repeat rate',m.repeat==null?'no record':m.repeat+'%','teal'],['Rejection rate',m.rejection==null?'no record':m.rejection+'%','amber'],['Referred samples',S.referredSamples().length+'','slate']].map(([k,v,t])=>'<div class="row between" style="padding:6px 0"><span class="small">'+k+'</span><span class="pill '+t+' mono">'+v+'</span></div>').join('')})+'</div>'
    +'<div class="c6">'+UI.card({title:'Non-conformances',sub:'Severity · owner · resolution SLA',icon:'alert-triangle',
@@ -1103,9 +1103,10 @@ function overview(){
       })()})+'</div>'
    +'<div class="c12">'+UI.card({title:'Document control',sub:'SOP register · versions, review dates and acknowledgements',icon:'file-text',
       tools:'<a class="btn xs" href="#/quality?tab=sops">SOP register</a>',body:(function(){
+        const rows=registeredSops().slice(0,6);
         return '<div class="dt-scroll" style="max-height:none"><table class="dt"><thead><tr><th>Code</th><th>Title</th><th>Section</th><th>Version</th><th>Effective</th><th>Next review</th><th>Owner</th><th>Status</th></tr></thead><tbody>'
-        +registeredSops().slice(0,6).map(s=>{ const overdue=!!s.review && s.review<U.todayISO();
-          return '<tr><td class="mono small">'+U.esc(s.code)+'</td><td class="small">'+U.esc(s.title)+'</td><td class="small">'+U.esc(sopSection(s.code))+'</td><td class="mono xs">'+U.esc(s.version)+'</td><td class="num">'+U.fmtDate(s.effective)+'</td><td class="num">'+U.fmtDate(s.review)+'</td><td class="small">'+U.esc(s.owner)+'</td><td>'+(overdue?'<span class="pill rose">review due</span>':s.acknowledged?'<span class="pill teal">acknowledged</span>':'<span class="pill amber">pending</span>')+'</td></tr>'; }).join('')
+        +(rows.length?rows.map(s=>{ const overdue=!!s.review && s.review<U.todayISO();
+          return '<tr><td class="mono small">'+U.esc(s.code)+'</td><td class="small">'+U.esc(s.title)+'</td><td class="small">'+U.esc(sopSection(s.code))+'</td><td class="mono xs">'+U.esc(s.version)+'</td><td class="num">'+U.fmtDate(s.effective)+'</td><td class="num">'+U.fmtDate(s.review)+'</td><td class="small">'+U.esc(s.owner)+'</td><td>'+(overdue?'<span class="pill rose">review due</span>':s.acknowledged?'<span class="pill teal">acknowledged</span>':'<span class="pill amber">pending</span>')+'</td></tr>'; }).join(''):'<tr><td colspan="8"><div class="quality-empty-row">No SOPs are registered on this device.</div></td></tr>')
         +'</tbody></table></div>';
       })()})+'</div></div>';
 }
@@ -1186,14 +1187,18 @@ function wireBody(){
   const r=rootEl;
   r.querySelectorAll('[data-q-tab]').forEach(b=>b.onclick=()=>{ tab=b.dataset.qTab; paint(); });
   if(tab==='overview'){
-    /* Both lines come from the register: referral TAT month by month, and the EQA
-       scores in the order they were reported. Nothing is smoothed or invented. */
-    const tatSeries=S.referralTATSeries(null,12);
+    /* Each rate is shown under its own start event. The historical KPI remains
+       separate so switching the operational clocks cannot silently redefine it. */
+    const kpiSeries=S.tatComplianceKPISeries(null,12);
+    const referralSeries=S.referralTATSeries(null,12);
+    const testingSeries=S.testingLabTATSeries(null,12);
     const eqaRows=S.eqaSeries('__all');
-    const months=tatSeries.map(x=>x.label);
+    const months=kpiSeries.map(x=>x.label);
     C.line(r.querySelector('#qTrend'),{id:'qTrend',height:250,min:0,max:100,zeroBase:true,series:[
-      {name:'TAT compliance',color:'var(--pos)',values:tatSeries.map(x=>x.compliance)},
-      {name:'PT score',color:'var(--gold)',values:tatSeries.map((x,i)=>{ const r=eqaRows[i]; return r?r.score:null; })}
+      {name:'TAT compliance KPI · legacy reception/collection basis',color:'var(--pos)',values:kpiSeries.map(x=>x.compliance)},
+      {name:'Referral TAT (dispatch to result)',color:'var(--chart-2)',values:referralSeries.map(x=>x.compliance)},
+      {name:'Testing-lab TAT (reception to result)',color:'var(--chart-3)',values:testingSeries.map(x=>x.compliance)},
+      {name:'EQA composite',color:'var(--gold)',values:kpiSeries.map((x,i)=>{ const row=eqaRows[i]; return row?row.score:null; })}
     ],labels:months,yFmt:v=>Math.round(v)+'%',tipFmt:v=>v+'%',smooth:false});
   }
   if(tab==='sops'){

@@ -1,3 +1,9 @@
+# v6.9.216
+
+- Track referred samples through collected → shipped → received → testing → tested → reported. Generating a referral manifest records dispatch and marks an unreceived sample Shipped; staff record the testing laboratory’s actual reception date/time separately before moving a new sample to Testing. Existing lifecycle records are not rewritten.
+- Keep **Referral TAT (dispatch to result)** separate from **Testing-lab TAT (reception to result)**. If actual reception time is unknown at result entry, staff can record “Use the result report date” as an estimate or “Unknown”; both choices and the staff actor are saved and shown. Result entry is not blocked.
+- Preserve the previous TAT compliance KPI definition (reception, falling back to collection, to result); report it separately from the two explicit clocks. Direct status edits cannot substitute for entered results.
+
 # v6.9.214
 
 - Add Admin-only, read-only monthly report history with source-first provenance and a compact report view.
