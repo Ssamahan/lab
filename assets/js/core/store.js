@@ -852,11 +852,17 @@ function generatePlan(monthKey, seedDB){
   const carriedKeys=Object.keys(carried).sort();
   const carriedFrom=carriedKeys[0]||null;
   const carriedThrough=carriedKeys[carriedKeys.length-1]||null;
+  /* Record the incoming week explicitly, including blank/rest cells. On a later
+     regeneration this is the part already taken over from the previous plan, not
+     a fresh set of dates to decide again. */
+  const incomingCarryover=prev&&Array.isArray(prev.dates)
+    ?dates.filter(iso=>iso>=monthKey+'-01'&&iso<=U.addDays(monthKey+'-01',6)&&prev.dates.includes(iso)):[];
+  const carryoverLock=incomingCarryover.length?{sourceMonth:prevKey,from:incomingCarryover[0],through:incomingCarryover[incomingCarryover.length-1]}:null;
   const plan={
     label:U.monthLabel(monthKey), dates,
     staff:staff.map(s=>({name:s.name, id:s.id, codes:grid[s.name]})),
     meta:{date:U.todayISO(), fy:U.fyInfo(monthKey+'-01').label, period:U.monthLabel(monthKey),
-      generated:true, draft:true, carriedFrom, carriedThrough,
+      generated:true, draft:true, carriedFrom, carriedThrough, carryoverLock,
       actingManager:actingRow?actingRow.name:null,
       /* the days owed for nights, including the ones that fell on a weekend and
          are therefore recorded only — the grid stays clean, the debt does not

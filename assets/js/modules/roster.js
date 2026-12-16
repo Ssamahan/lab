@@ -1745,15 +1745,45 @@ function revisionModal(){
  const prior=p.meta&&p.meta.revisions||[];
  UI.modal({title:'Working-plan revision details',sub:'Record the actual revision date and reason. This does not change any shifts or publish the plan.',body:(prior.length?'<div class="hint">'+prior.map(r=>U.esc(r.date)+' · '+U.esc(r.reason)+(r.detail?' — '+U.esc(r.detail):'')).join('<br>')+'</div>':'')+'<div class="form-grid"><div class="field"><label>Revision date</label><input class="input" type="date" id="revisionDate" value="'+U.todayISO()+'"></div><div class="field"><label>Reason</label><select class="select" id="revisionReason"><option>Training requiring multiple staff</option><option>Sick leave</option><option>Other leave</option><option>Staffing change</option><option>Service coverage</option><option>Other</option></select></div><div class="field span2"><label>Details (optional)</label><input class="input" id="revisionDetail" maxlength="120" placeholder="Explain the reason"></div></div>',foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-revision-save>Record revision</button>',onMount:(el,close)=>{el.querySelector('[data-revision-save]').onclick=()=>{if(!LS.auth.guard('edit'))return;const date=el.querySelector('#revisionDate').value,reason=el.querySelector('#revisionReason').value,detail=el.querySelector('#revisionDetail').value.trim();if(!date||!reason)return UI.toast('Enter a date and reason',{type:'warn'});const current=S.db().workingPlans&&S.db().workingPlans[key]&&S.db().workingPlans[key].primary;if(!current||current!==p)return UI.toast('Plan changed; reopen revision details',{type:'warn'});S.commit(d=>{const m=d.workingPlans[key].primary.meta=d.workingPlans[key].primary.meta||{};m.revisions=m.revisions||[];m.revisions.push({date,reason,detail,by:LS.auth.user.name,recordedAt:U.nowISO()});m.revised=true;},{action:'roster.revision',entity:'workingPlans',entityId:key,detail:'Revision '+date+' · '+reason+(detail?' · '+detail:'')});close();paint();UI.toast('Revision details recorded; sync pending',{type:'ok'});};}});
 }
+/* A generated month takes over the first week already planned by the previous month.
+   Keep that saved snapshot when regenerating this month: the fresh generator still
+   rebuilds the rest, but a manual edit to the carried week is not silently undone. */
+function preserveIncomingCarryover(existing,regenerated,key){
+  if(!existing||!regenerated) return regenerated;
+  const meta=existing.meta||{},previousMonth=U.monthKey(U.addDays(key+'-01',-1));
+  const lock=meta.carryoverLock||(meta.carriedFrom?{sourceMonth:previousMonth,from:meta.carriedFrom,through:meta.carriedThrough||meta.carriedFrom}:null);
+  if(!lock||!lock.from) return regenerated;
+  const monthStart=key+'-01',monthLast=U.addDays(monthStart,6);
+  const from=String(lock.from).slice(0,10)<monthStart?monthStart:String(lock.from).slice(0,10);
+  const through=String(lock.through||lock.from).slice(0,10)>monthLast?monthLast:String(lock.through||lock.from).slice(0,10);
+  if(from>through) return regenerated;
+  const existingDates=existing.dates||[],days=(regenerated.dates||[]).filter(date=>date>=from&&date<=through&&existingDates.includes(date));
+  if(!days.length) return regenerated;
+  days.forEach(date=>{
+    const oldDi=existingDates.indexOf(date),newDi=regenerated.dates.indexOf(date);
+    (regenerated.staff||[]).forEach(row=>{
+      const old=(existing.staff||[]).find(x=>(x.id&&row.id&&x.id===row.id)||x.name===row.name);
+      if(old&&old.codes) row.codes[newDi]=old.codes[oldDi]==null?'':old.codes[oldDi];
+    });
+  });
+  regenerated.meta=regenerated.meta||{};
+  regenerated.meta.carryoverLock={sourceMonth:lock.sourceMonth||previousMonth,from,through};
+  if(meta.carriedFrom) regenerated.meta.carriedFrom=meta.carriedFrom;
+  if(meta.carriedThrough) regenerated.meta.carriedThrough=meta.carriedThrough;
+  /* An approved leave remains authoritative even inside a protected carry-over. */
+  S.applyLeaveToPlan(regenerated);
+  return regenerated;
+}
 async function generateMonth(){
   if(!LS.auth.can('edit')&&!LS.auth.guard('roster_generate')) return;
   const key=mk, existing=plan();
   const official=!!(existing&&existing.meta&&existing.meta.official);
+  const preserveCarryover=!!(existing&&existing.meta&&(existing.meta.carryoverLock||existing.meta.carriedFrom));
   const ok=await UI.confirm({
     title:official?'Archive and regenerate '+U.monthLabel(key)+'?':'Generate a draft plan for '+U.monthLabel(key)+'?',
     body:official
-      ? 'This month holds an official plan ('+(existing.meta.label||'published')+'). Generating a draft replaces the grid in force; the current version is archived under plan versions and can be restored. Screens and print-outs will show the new draft as unsigned until you publish it.'
-      : existing?'The current grid is archived first, then rebuilt from staff patterns and approved leave. Every cell stays editable.'
+      ? 'This month holds an official plan ('+(existing.meta.label||'published')+'). Generating a draft replaces the grid in force; the current version is archived under plan versions and can be restored. Screens and print-outs will show the new draft as unsigned until you publish it.'+(preserveCarryover?' The saved first-week carry-over is retained.':'')
+      : existing?'The current grid is archived first, then rebuilt from staff patterns and approved leave.'+(preserveCarryover?' Its already-saved first-week carry-over is retained; every cell stays editable.':' Every cell stays editable.')
         :'Built from staff patterns and approved leave. Nothing is published until you review and edit it.',
     confirm:official?'Archive & regenerate':'Generate draft'});
   if(!ok) return;
@@ -1763,7 +1793,7 @@ async function generateMonth(){
     if(cur){ d.workingPlans[key].versions=(d.workingPlans[key].versions||[]).concat([cur]); }
     /* the leave register is the authority: written over the fresh grid, so a
        carry-over, a sick block or a planned month always appears on the plan */
-    d.workingPlans[key].primary=S.buildPlan(key);
+    d.workingPlans[key].primary=preserveIncomingCarryover(cur,S.buildPlan(key),key);
   },{action:official?'roster.regenerate.official':'roster.generate',entity:'workingPlans',entityId:key,detail:(official?'Archived official plan and generated draft for ':'Draft generated for ')+U.monthLabel(key)});
   paint(); UI.toast('Draft generated · '+(plan()?plan().staff.length:0)+' staff · previous version archived',{type:'ok'});
 }
