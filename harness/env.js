@@ -29,6 +29,21 @@ async function boot(hash, opts){
       if(opts.seed) opts.seed(window);
     } });
   const w=dom.window;
+  /* jsdom's visual RAF interval can have a callback queued as close() tears down the
+     document. Cancel outstanding frames first so a late callback cannot touch the
+     already-closed window (especially under the full serial harness load). */
+  if(w.requestAnimationFrame&&w.cancelAnimationFrame){
+    const nativeRAF=w.requestAnimationFrame.bind(w),nativeCancelRAF=w.cancelAnimationFrame.bind(w),pendingFrames=new Set();
+    w.requestAnimationFrame=callback=>{
+      let id;
+      id=nativeRAF(time=>{pendingFrames.delete(id);callback(time);});
+      pendingFrames.add(id);
+      return id;
+    };
+    w.cancelAnimationFrame=id=>{pendingFrames.delete(id);nativeCancelRAF(id);};
+    const nativeClose=w.close.bind(w);
+    w.close=()=>{for(const id of pendingFrames)nativeCancelRAF(id);pendingFrames.clear();nativeClose();};
+  }
   w.matchMedia=w.matchMedia||(()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}}));
   w.ResizeObserver=w.ResizeObserver||class{observe(){} unobserve(){} disconnect(){}};
   await new Promise(r=>setTimeout(r,700));

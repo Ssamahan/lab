@@ -172,14 +172,14 @@ function applyPM(e){
 function kpis(){
   const f=fleetStats();
   const r=f.response;
-  return '<div class="grid-12 stagger" style="margin-bottom:16px">'
+  return '<div class="grid-12 stagger equipment-summary-kpis" style="margin-bottom:16px">'
    +'<div class="c3">'+UI.stat({label:'Fleet uptime',value:f.uptime,dec:1,unit:'%',icon:'activity',formatted:''+f.uptime,
       note:f.operational+' of '+f.total+' analysers online',spark:C.spark([94,95,96,95,97,96,98,f.uptime],{color:'var(--pos)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'PM due ≤ 30 days',value:f.due,icon:'wrench',formatted:''+f.due,
       note:f.overdue?f.overdue+' already overdue':'On schedule',spark:C.spark([1,2,2,3,2,3,2,f.due],{color:'var(--gold)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Unplanned downtime',value:f.unplanned30,dec:1,unit:'h',icon:'timer',formatted:''+f.unplanned30,
       note:f.open? f.open+' off-site case'+((f.open===1)?'':'s')+' still accruing' : (f.unplanned30? 'Rolling 30 days · curative cases' : 'No downtime logged yet')})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Supplier response',value:r?r.avg:0,dec:1,unit:'h',icon:'mail',formatted:r?(''+r.avg):'—',
+   +'<div class="c3">'+UI.stat({label:'Supplier response',value:r?r.avg:null,dec:1,unit:r?'h':'',icon:'mail',formatted:r?(''+r.avg):'—',
       note:r? 'Median '+hm(r.median)+' · '+r.n+' case'+(r.n===1?'':'s')+(f.awaiting?' · '+f.awaiting+' awaiting':'') : 'No supplier emails logged yet'})+'</div>'
    +'</div>';
 }

@@ -190,7 +190,7 @@ function tableCard(sm){
       +'<span class="grow"></span><span class="xs faint">A test added in Settings → Test menu appears here automatically.</span></div>'
       +'<div class="rep-return-sections" id="repReturnSections" data-return-sections data-view="'+(expanded?'all':'compact')+'">'+sectionMarkup+'</div>',
     foot:'<span>Positives, negatives and age splits are what the district receives · blood supply is on its own table below</span>'
-      +'<span class="mono strong" data-page-tests>'+U.fmtNum(sm.totals.tests)+' tests</span>'});
+      +'<span class="mono strong" data-page-tests>'+reportTestsLabel(sm)+'</span>'});
 }
 /* Which figures of a blood group the return actually carries — 0 counts, blank does not. */
 function bloodPresent(key,g){
@@ -198,11 +198,77 @@ function bloodPresent(key,g){
   const v=((m&&m.blood)||{})[g]||{};
   return S.REPORT_BLOOD_FIELDS.map(f=>f[0]).filter(f=>v[f]!=null);
 }
-function bloodCard(sm){
+function bloodFieldRecorded(key,field){
+  return S.REPORT_GROUPS.some(g=>bloodPresent(key,g).includes(field));
+}
+function bloodAnyRecorded(key){
+  return S.REPORT_GROUPS.some(g=>bloodPresent(key,g).length>0);
+}
+function bloodRateAvailable(sm){
+  return sm.bloodTotals.recv>0&&bloodFieldRecorded(sm.key,'recv')&&bloodFieldRecorded(sm.key,'used');
+}
+function bloodRateLabel(sm){
   const bt=sm.bloodTotals;
-  const usage=bt.recv?Math.round(bt.used/bt.recv*100):0;
+  if(bloodRateAvailable(sm))return Math.round(bt.used/bt.recv*100)+'% of recorded receipts transfused';
+  if(!bloodAnyRecorded(sm.key))return 'No blood-bank figures recorded · rate unavailable';
+  if(!bloodFieldRecorded(sm.key,'recv'))return 'Received-pack figures not recorded · rate unavailable';
+  if(!bt.recv)return 'No packs received · rate unavailable';
+  return 'Transfused-pack figures not recorded · rate unavailable';
+}
+function bloodBadgeText(sm){
+  return bloodRateAvailable(sm)?Math.round(sm.bloodTotals.used/sm.bloodTotals.recv*100)+'% of received packs transfused':'Rate unavailable';
+}
+function bloodBadgeTone(sm){
+  if(!bloodRateAvailable(sm))return 'slate';
+  const usage=Math.round(sm.bloodTotals.used/sm.bloodTotals.recv*100);
+  return usage>=90?'teal':usage>=60?'gold':'amber';
+}
+function bloodTotalText(sm,field){
+  return bloodFieldRecorded(sm.key,field)?U.fmtNum(sm.bloodTotals[field]):'—';
+}
+function bloodEndFieldsPresent(fields){
+  return ['open','recv','used','expired','returned'].every(f=>fields.indexOf(f)>=0);
+}
+function bloodGroupEndText(sm,group){
+  const fields=bloodPresent(sm.key,group);
+  if(!fields.length)return '';
+  return bloodEndFieldsPresent(fields)?U.fmtNum(sm.blood[group].end):'—';
+}
+function bloodEndText(sm){
+  const groups=S.REPORT_GROUPS.map(g=>({group:g,fields:bloodPresent(sm.key,g)})).filter(x=>x.fields.length);
+  return groups.length&&groups.every(x=>bloodEndFieldsPresent(x.fields))?U.fmtNum(sm.bloodTotals.end):'—';
+}
+function bloodFootText(sm){
+  if(!bloodAnyRecorded(sm.key))return 'No blood-bank figures recorded';
+  return bloodTotalText(sm,'recv')+' received · '+bloodTotalText(sm,'used')+' used · '+bloodTotalText(sm,'expired')+' lost';
+}
+function reportTestFiguresRecorded(key){
+  const values=S.reportMonth(key).values||{};
+  return Object.values(values).some(row=>row&&Object.values(row).some(v=>v!=null&&v!==''&&Number.isFinite(+v)));
+}
+function reportPositiveFiguresRecorded(key){
+  const m=S.reportMonth(key);
+  return S.reportLines().some(line=>line.mode!=='quant'&&!line.breakdown&&S.reportRow(m,line).present.pos);
+}
+function reportTestsLabel(sm){
+  return reportTestFiguresRecorded(sm.key)?U.fmtNum(sm.totals.tests)+' tests':'— tests';
+}
+function reportPositivesLabel(sm){
+  return reportPositiveFiguresRecorded(sm.key)?U.fmtNum(sm.totals.qualPositives)+' positives':'— positives';
+}
+function reportLineTotalRecorded(row){
+  const present=row&&row.present||{},mode=row&&row.line&&row.line.mode;
+  if(mode==='quant')return !!present.total;
+  if(mode==='pn'||mode==='pn2')return !!present.pos&&!!present.neg;
+  if(mode==='posage3')return !!present.pos||!!present.a0&&!!present.a1&&!!present.a2;
+  return false;
+}
+function bloodUsedLabel(sm){
+  return bloodFieldRecorded(sm.key,'used')?U.fmtNum(sm.bloodTotals.used)+' packs transfused':'— packs transfused';
+}
+function bloodCard(sm){
   return UI.card({title:'Blood supply',sub:'Section VIII · packs by group type, opening balance to closing balance',icon:'droplet',cls:'rep-blood',
-    tools:'<span data-blood-usage class="pill '+(usage>=90?'teal':usage>=60?'gold':'amber')+'">'+usage+'% of what arrived was transfused</span>',
+    tools:'<span data-blood-usage class="pill '+bloodBadgeTone(sm)+'" title="'+U.esc(bloodRateLabel(sm))+'">'+U.esc(bloodBadgeText(sm))+'</span>',
     body:'<div class="rep-scroll"><table class="rep-table rep-blood-t"><thead><tr>'
       +'<th class="rep-th-exam">Group type</th>'
       +S.REPORT_BLOOD_FIELDS.map(f=>'<th>'+U.esc(f[1])+'</th>').join('')
@@ -213,14 +279,24 @@ function bloodCard(sm){
           +S.REPORT_BLOOD_FIELDS.map(f=>{ const has=carries.indexOf(f[0])>=0;
             return '<td class="rep-td"><input '+((row.review||[]).length?'style="color:#b42318;border-color:#b42318" ':'')+'class="rep-in mono'+(has?' has':'')+'" type="number" min="0" step="1" '
               +(canEdit()?'':'readonly ')+'data-blood-group="'+U.esc(g)+'" data-blood-field="'+f[0]+'" value="'+(has?row[f[0]]:'')+'"></td>';}).join('')
-          +'<td class="rep-total mono" data-blood-end="'+g+'">'+(carries.length?U.fmtNum(row.end):'')+'</td></tr>';
+          +'<td class="rep-total mono" data-blood-end="'+g+'">'+bloodGroupEndText(sm,g)+'</td></tr>';
       }).join('')
       +'<tr class="rep-sum"><td>Sum</td>'
-        +S.REPORT_BLOOD_FIELDS.map(f=>'<td class="mono">'+U.fmtNum(bt[f[0]])+'</td>').join('')
-        +'<td class="mono strong">'+U.fmtNum(bt.end)+'</td></tr>'
+        +S.REPORT_BLOOD_FIELDS.map(f=>'<td class="mono">'+bloodTotalText(sm,f[0])+'</td>').join('')
+        +'<td class="mono strong">'+bloodEndText(sm)+'</td></tr>'
       +'</tbody></table></div>',
-    foot:'<span>Closing balance = opening + received − used − expired/damaged/lost − returned</span>'
-      +'<span class="mono" data-blood-foot>'+U.fmtNum(bt.recv)+' received · '+U.fmtNum(bt.used)+' used · '+U.fmtNum(bt.expired)+' lost</span>'});
+    foot:'<span>Closing balance = opening + received − used − expired/damaged/lost − returned · blanks are not zero</span>'
+      +'<span class="mono" data-blood-foot>'+bloodFootText(sm)+'</span>'});
+}
+function bloodAnalysisBars(sm){
+  if(!bloodAnyRecorded(sm.key))return '<div class="chart-empty" role="status">No blood-bank figures recorded for this period.</div>';
+  const max=Math.max.apply(null,S.REPORT_GROUPS.map(g=>Math.max(sm.blood[g].recv,sm.blood[g].used)).concat([1]));
+  return '<div class="rep-blood-bars">'+S.REPORT_GROUPS.map(g=>{
+    const row=sm.blood[g],fields=bloodPresent(sm.key,g);
+    return '<div class="rep-bb"><span class="rep-bb-g">'+U.esc(g)+'</span>'
+      +'<div class="rep-bb-track"><i class="recv" style="width:'+(row.recv/max*100)+'%"></i><i class="used" style="width:'+(row.used/max*100)+'%"></i></div>'
+      +'<span class="mono xs">'+(fields.includes('used')?U.fmtNum(row.used):'—')+'/'+(fields.includes('recv')?U.fmtNum(row.recv):'—')+'</span></div>';
+  }).join('')+'</div>';
 }
 function populationForMonth(key){
   return S.reportPopulation?S.reportPopulation(key):{value:null,sourceCell:null,tab:null,status:'missing'};
@@ -280,7 +356,7 @@ function identCard(sm){
     body:'<div class="rep-id-grid">'+populationField(sm.key)+rows.map(r=>field(r[1],r[0],r[2])).join('')+'</div>'
       +(m.source?'<div class="xs faint" style="margin-top:8px">'+U.esc(m.source)+'</div>':''),
     foot:'<span>Sent to Gakenke District · HMIS section IX (laboratory) and VIII (blood supply)</span>'
-      +'<span class="mono" data-ident-tests>'+U.fmtNum(sm.totals.tests)+' tests</span>'});
+      +'<span class="mono" data-ident-tests>'+reportTestsLabel(sm)+'</span>'});
 }
 
 /* ——— analysis ————————————————————————————————————— */
@@ -288,20 +364,28 @@ function kpis(sm){
   const t=sm.totals, bt=sm.bloodTotals;
   const ranked=S.reportRankings(sm);
   const top=ranked.requested[0];
-  const rate=t.qualTests?Math.round(t.qualPositives/t.qualTests*1000)/10:0;
   const monthsList=S.reportMonths();
-  const all=monthsList.map(k=>S.reportSummary(k));
+  const hasReport=monthsList.includes(sm.key);
+  const hasTests=hasReport&&reportTestFiguresRecorded(sm.key);
+  const hasPositives=hasReport&&reportPositiveFiguresRecorded(sm.key);
+  const hasBloodUse=hasReport&&bloodFieldRecorded(sm.key,'used');
+  const rate=hasTests&&hasPositives&&t.qualTests?Math.round(t.qualPositives/t.qualTests*1000)/10:null;
+  const all=monthsList.filter(reportTestFiguresRecorded).map(k=>S.reportSummary(k));
   const trend=all.slice().reverse().map(x=>x.totals.tests);
-  const wastage=bt.recv?Math.round((bt.expired+bt.returned)/bt.recv*1000)/10:0;
-  return '<div class="grid-12 stagger" style="margin-bottom:16px">'
-   +'<div class="c3">'+UI.stat({label:'Tests conducted',value:t.tests,icon:'flask-conical',formatted:'0',
-      note:t.examinations+' examinations on the form · '+t.entered+' carried a figure',spark:C.spark(trend.length?trend:[t.tests],{color:'var(--gold)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Positive results',value:t.qualPositives,icon:'activity',formatted:'0',
-      note:rate+'% of the '+U.fmtNum(t.qualTests)+' qualitative tests',spark:C.spark([rate,rate],{color:'var(--rose-400)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Most requested',value:top?top.figure:0,icon:'chart-bar',formatted:'0',
-      note:top?top.label:'—',spark:C.spark([1,1],{color:'var(--teal-400)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Blood packs used',value:bt.used,icon:'droplet',formatted:'0',
-      note:bt.recv+' received · '+wastage+'% lost or returned',spark:C.spark([bt.open,bt.recv,bt.used,bt.end],{color:'var(--rose-500)'})})+'</div>'
+  const wastage=bt.recv&&bloodFieldRecorded(sm.key,'expired')&&bloodFieldRecorded(sm.key,'returned')
+    ?Math.round((bt.expired+bt.returned)/bt.recv*1000)/10:null;
+  const missing='No monthly return recorded for this period';
+  const noTests=hasReport?'No test figures recorded for this period':missing;
+  return '<div class="grid-12 stagger report-summary-kpis" style="margin-bottom:16px">'
+   +'<div class="c3">'+UI.stat({label:'Tests conducted',value:hasTests?t.tests:null,icon:'flask-conical',formatted:hasTests?'0':'—',
+      note:hasTests?t.examinations+' examinations on the form · '+t.entered+' carried a figure':noTests,
+      spark:hasTests&&trend.length?C.spark(trend,{color:'var(--gold)'}):null})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Positive results',value:hasPositives?t.qualPositives:null,icon:'activity',formatted:hasPositives?'0':'—',
+      note:!hasReport?missing:!hasTests?'No test figures recorded for this period':!t.qualTests?'No qualitative tests recorded':!hasPositives?'Positive-result figures not recorded':rate==null?'No qualitative tests recorded':rate+'% of the '+U.fmtNum(t.qualTests)+' qualitative tests'})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Most requested',value:hasTests&&top?top.figure:null,icon:'chart-bar',formatted:hasTests&&top?'0':'—',
+      note:!hasReport?missing:!hasTests?'No test figures recorded for this period':top?top.label:'No tests requested'})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Blood packs used',value:hasBloodUse?bt.used:null,icon:'droplet',formatted:hasBloodUse?'0':'—',
+      note:!hasReport?missing:!hasBloodUse?'Transfused-pack figures not recorded':bt.recv?bt.recv+' received · '+(wastage==null?'loss figures not recorded':wastage+'% lost or returned'):bloodRateLabel(sm)})+'</div>'
    +'</div>';
 }
 function analysis(sm){
@@ -309,40 +393,44 @@ function analysis(sm){
   const top=ranked.requested.slice(0,10);
   const least=ranked.least.filter(r=>r.figure>0).slice(0,10);
   const pos=ranked.positives.slice(0,10);
-  const quiet=(sm.lines||[]).filter(r=>!r.band && !r.line.breakdown && r.total===0);
+  const hasTests=reportTestFiguresRecorded(sm.key);
+  const examRows=(sm.lines||[]).filter(r=>!r.band&&!r.line.breakdown);
+  const knownTotals=examRows.filter(reportLineTotalRecorded);
+  const unknownTotalCount=hasTests?examRows.length-knownTotals.length:0;
+  const quiet=hasTests?knownTotals.filter(r=>r.total===0):[];
+  const quietNote=!hasTests?'No test figures recorded'
+    :quiet.length?quiet.length+' recorded examination'+(quiet.length===1?'':'s')+' show zero tests'+(unknownTotalCount?' · '+unknownTotalCount+' row'+(unknownTotalCount===1?'':'s')+' lack a recorded total':'')
+    :unknownTotalCount?'No recorded zero-test examinations · '+unknownTotalCount+' row'+(unknownTotalCount===1?'':'s')+' lack a recorded total'
+    :'Every examination was used at least once';
   const secs=sm.sections.filter(s=>s.total>0);
   const bt=sm.bloodTotals;
   return '<div class="grid-12" style="gap:14px">'
    +'<div class="c6">'+UI.card({title:'Top 10 requested examinations',sub:'By the number of tests carried out this month',icon:'chart-bar',
       body:'<div id="repTop"></div>',
-      foot:'<span>Full list on the return above</span><span class="mono">'+U.fmtNum(sm.totals.tests)+' tests</span>'})+'</div>'
+      foot:'<span>Full list on the return above</span><span class="mono">'+reportTestsLabel(sm)+'</span>'})+'</div>'
    +'<div class="c6">'+UI.card({title:'Top positive tests',sub:'Qualitative examinations, by the number that came back positive',icon:'activity',
       body:'<div id="repPos"></div>',
-      foot:'<span>Percentages are of the tests of that examination, not of the month</span><span class="mono">'+U.fmtNum(sm.totals.qualPositives)+' positives</span>'})+'</div>'
+      foot:'<span>Percentages are of the tests of that examination, not of the month</span><span class="mono">'+reportPositivesLabel(sm)+'</span>'})+'</div>'
    +'<div class="c6">'+UI.card({title:'Least requested examinations',sub:'The tests that ran fewest times — the ones to look at before ordering habits change',icon:'chart-pie',
       body:'<div id="repLeast"></div>',
-      foot:'<span>'+(quiet.length?quiet.length+' examinations were not requested at all this month':'Every examination was used at least once')+'</span>'
+      foot:'<span>'+U.esc(quietNote)+'</span>'
         +(quiet.length?'<span class="rep-quiet">'+quiet.slice(0,6).map(r=>U.esc(r.line.label)).join(' · ')+(quiet.length>6?' …':'')+'</span>':'')})+'</div>'
    +'<div class="c6">'+UI.card({title:'Blood transfusion',sub:'Packs by group type · received, transfused, closing balance',icon:'droplet',
-      body:'<div class="rep-blood-an"><div class="rep-blood-bars">'+S.REPORT_GROUPS.map(g=>{
-          const row=sm.blood[g]; const max=Math.max.apply(null,S.REPORT_GROUPS.map(x=>Math.max(sm.blood[x].recv,sm.blood[x].used)).concat([1]));
-          return '<div class="rep-bb"><span class="rep-bb-g">'+U.esc(g)+'</span>'
-            +'<div class="rep-bb-track"><i class="recv" style="width:'+(row.recv/max*100)+'%"></i><i class="used" style="width:'+(row.used/max*100)+'%"></i></div>'
-            +'<span class="mono xs">'+row.used+'/'+row.recv+'</span></div>'; }).join('')+'</div>'
+      body:'<div class="rep-blood-an">'+bloodAnalysisBars(sm)
         +'<div class="rep-blood-sum">'
-          +[['Received',bt.recv,'gold'],['Transfused',bt.used,'teal'],['Expired or lost',bt.expired,'rose'],['Returned',bt.returned,'slate'],['Closing balance',bt.end,'gold']]
-            .map(x=>'<div><div class="eyebrow">'+x[0]+'</div><div class="mono strong" style="font-size:1.05rem">'+U.fmtNum(x[1])+'</div></div>').join('')
+          +[['Received','recv'],['Transfused','used'],['Expired or lost','expired'],['Returned','returned'],['Closing balance','end']]
+            .map(x=>'<div><div class="eyebrow">'+x[0]+'</div><div class="mono strong" style="font-size:1.05rem">'+(x[1]==='end'?bloodEndText(sm):bloodTotalText(sm,x[1]))+'</div></div>').join('')
         +'</div>'
-        +'<div class="rep-blood-ring">'+C.ring(bt.recv?Math.round(bt.used/bt.recv*100):0,{size:104,stroke:7})
-          +'<div><div class="small strong">Transfusion rate</div><div class="xs faint">'+(bt.recv-bt.used-bt.expired-bt.returned)+' packs left in the bank · '+bt.expired+' expired · '+bt.returned+' returned</div></div></div>'
+        +'<div class="rep-blood-ring">'+(bloodRateAvailable(sm)?C.ring(Math.round(bt.used/bt.recv*100),{size:104,stroke:7}):'<div class="rep-ring-empty" role="img" aria-label="'+U.esc(bloodRateLabel(sm))+'">—</div>')
+          +'<div><div class="small strong">Transfusion rate</div><div class="xs faint">'+U.esc(bloodRateLabel(sm))+'</div></div></div>'
         +'</div>',
-      foot:'<span>O+ and B+ carried the month</span><span class="mono">'+U.fmtNum(bt.recv)+' packs received</span>'})+'</div>'
+      foot:'<span>Recorded figures only · blank values are unavailable</span><span class="mono">'+bloodTotalText(sm,'recv')+' packs received</span>'})+'</div>'
    +'<div class="c7">'+UI.card({title:'Where the work sits',sub:'Tests by section of the return',icon:'layers',
       body:'<div id="repSections"></div>',
-      foot:'<span>Section totals as printed on the return</span><span class="mono">'+secs.length+' sections used</span>'})+'</div>'
+      foot:'<span>Section totals as printed on the return</span><span class="mono">'+(hasTests?secs.length+' sections used':'No test figures recorded')+'</span>'})+'</div>'
    +'<div class="c5">'+UI.card({title:'Month on month',sub:'Tests conducted, as the returns on file record them',icon:'chart-line',
       body:'<div id="repTrend"></div>',
-      foot:'<span>'+(S.reportMonths().length<2?'One month on file — the line fills as returns are added':'Each point is a monthly return')+'</span>'
+      foot:'<span>'+(S.reportMonths().length===0?'No monthly returns on file':S.reportMonths().length===1?'One month on file — the line fills as returns are added':'Each point is a monthly return')+'</span>'
         +'<span class="mono">'+S.reportMonths().length+' months</span>'})+'</div>'
    +'</div>';
 }
@@ -359,14 +447,21 @@ function drawCharts(root,sm){
   const months=S.reportMonths().slice().reverse();
   const el=root.querySelector('#repTrend');
   if(el){
-    if(months.length<2){
-      el.innerHTML='<div class="rep-trend-single"><div class="rep-trend-v">'+U.fmtNum(sm.totals.tests)+'</div>'
-        +'<div class="xs faint">tests in '+monthLabel(sm.key)+'</div></div>';
+    if(!months.length){
+      el.innerHTML='<div class="chart-empty" role="status">No monthly returns on file.</div>';
+    } else if(months.length<2){
+      const key=months[0],single=S.reportSummary(key);
+      if(!reportTestFiguresRecorded(key))el.innerHTML='<div class="chart-empty" role="status">No test figures recorded for '+U.esc(monthLabel(key))+'.</div>';
+      else el.innerHTML='<div class="rep-trend-single"><div class="rep-trend-v">'+U.fmtNum(single.totals.tests)+'</div>'
+        +'<div class="xs faint">tests in '+U.esc(monthLabel(key))+'</div></div>';
     } else {
       const sums=months.map(k=>S.reportSummary(k));
-      C.line(el,{id:'repTrend',height:238,padLeft:56,series:[
-        {name:'Tests',color:'var(--gold)',values:sums.map(x=>x.totals.tests)},
-        {name:'Positives',color:'var(--rose-400)',values:sums.map(x=>x.totals.qualPositives)}],
+      const tests=sums.map(x=>reportTestFiguresRecorded(x.key)?x.totals.tests:null);
+      const positives=sums.map(x=>reportPositiveFiguresRecorded(x.key)&&x.totals.qualTests?x.totals.qualPositives:null);
+      if(!tests.some(v=>v!=null)&&!positives.some(v=>v!=null))el.innerHTML='<div class="chart-empty" role="status">No test figures in the returns on file.</div>';
+      else C.line(el,{id:'repTrend',height:238,padLeft:56,series:[
+        {name:'Tests',color:'var(--gold)',values:tests},
+        {name:'Positives',color:'var(--rose-400)',values:positives}],
         labels:months.map(monthLabel)});
     }
   }
@@ -425,15 +520,14 @@ function refreshReturnFigures(root,sm){
   if(k) k.innerHTML=kpis(sm);
   if(glance) glance.innerHTML=analysis(sm);
   const set=(selector,text)=>{const el=root.querySelector(selector);if(el)el.textContent=text;};
-  set('[data-strip-tests]',U.fmtNum(sm.totals.tests)+' tests');
-  set('[data-strip-positives]',U.fmtNum(sm.totals.qualPositives)+' positives');
-  set('[data-strip-blood]',U.fmtNum(sm.bloodTotals.used)+' packs transfused');
-  set('[data-page-tests]',U.fmtNum(sm.totals.tests)+' tests');
-  set('[data-ident-tests]',U.fmtNum(sm.totals.tests)+' tests');
-  const bt=sm.bloodTotals, usage=bt.recv?Math.round(bt.used/bt.recv*100):0;
+  set('[data-strip-tests]',reportTestsLabel(sm));
+  set('[data-strip-positives]',reportPositivesLabel(sm));
+  set('[data-strip-blood]',bloodUsedLabel(sm));
+  set('[data-page-tests]',reportTestsLabel(sm));
+  set('[data-ident-tests]',reportTestsLabel(sm));
   const badge=root.querySelector('[data-blood-usage]');
-  if(badge){badge.textContent=usage+'% of what arrived was transfused';badge.className='pill '+(usage>=90?'teal':usage>=60?'gold':'amber');}
-  set('[data-blood-foot]',U.fmtNum(bt.recv)+' received · '+U.fmtNum(bt.used)+' used · '+U.fmtNum(bt.expired)+' lost');
+  if(badge){badge.textContent=bloodBadgeText(sm);badge.className='pill '+bloodBadgeTone(sm);badge.title=bloodRateLabel(sm);}
+  set('[data-blood-foot]',bloodFootText(sm));
   const stool=sm.sections.find(s=>s.key==='stool');
   if(stool) set('[data-stool-samples]',U.fmtNum(stool.total)+' samples analysed');
   sm.sections.forEach(sec=>{
@@ -478,12 +572,12 @@ function wire(root){
       if(inp.value!=='') inp.classList.add('has'); else inp.classList.remove('has');
       const sm=summary();
       const endEl=root.querySelector('[data-blood-end="'+g+'"]');
-      if(endEl) endEl.textContent=bloodPresent(pickMonth(),g).length?U.fmtNum(sm.blood[g].end):'';
+      if(endEl) endEl.textContent=bloodGroupEndText(sm,g);
       const sumRow=root.querySelector('.rep-blood-t .rep-sum');
       if(sumRow){
         const cells=sumRow.querySelectorAll('td');
-        S.REPORT_BLOOD_FIELDS.forEach((fld,i)=>{ if(cells[i+1]) cells[i+1].textContent=U.fmtNum(sm.bloodTotals[fld[0]]); });
-        if(cells[cells.length-1]) cells[cells.length-1].textContent=U.fmtNum(sm.bloodTotals.end);
+        S.REPORT_BLOOD_FIELDS.forEach((fld,i)=>{ if(cells[i+1]) cells[i+1].textContent=bloodTotalText(sm,fld[0]); });
+        if(cells[cells.length-1]) cells[cells.length-1].textContent=bloodEndText(sm);
       }
       refreshReturnFigures(root,sm);
     });
@@ -582,9 +676,9 @@ function head(sm){
      +(S.hasReportSourceMonth&&S.hasReportSourceMonth(sm.key)?'<span class="pill amber" data-report-source-readonly>'
        +(S.hasProtectedReportMonth&&S.hasProtectedReportMonth(sm.key)?'Protected workbook source':'Official workbook aggregate')
        +' · read-only · saved device figures are unchanged</span>':'')
-     +'<span class="pill slate mono" data-strip-tests>'+U.fmtNum(sm.totals.tests)+' tests</span>'
-     +'<span class="pill slate mono" data-strip-positives>'+U.fmtNum(sm.totals.qualPositives)+' positives</span>'
-     +'<span class="pill slate mono" data-strip-blood>'+U.fmtNum(sm.bloodTotals.used)+' packs transfused</span>'
+     +'<span class="pill slate mono" data-strip-tests>'+reportTestsLabel(sm)+'</span>'
+     +'<span class="pill slate mono" data-strip-positives>'+reportPositivesLabel(sm)+'</span>'
+     +'<span class="pill slate mono" data-strip-blood>'+bloodUsedLabel(sm)+'</span>'
      +'<span class="grow"></span><span class="xs faint">Section IX laboratory · section VIII blood supply</span></div>'
     +fetchedLine();
 }

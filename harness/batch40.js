@@ -63,15 +63,15 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   ok(t2.awaitingReception&&!t2.breached,'a sample that has not arrived is not late, it is awaiting reception');
   ok(!t2.started,'its clock has not started');
   const row2=[...doc.querySelectorAll('#smpBody tr[data-row]')].find(tr=>tr.dataset.row==='rx2');
-  ok(/awaiting reception/.test(row2.textContent),'the list says so instead of a countdown');
-  /* an older record with no stamp but a dispatch date keeps its clock running */
+  ok(/awaiting reception/i.test(row2.textContent),'the list says so instead of a countdown');
+  /* A dispatch date and a legacy status do not stand in for reception. */
   w.eval(`LS.store.commit(d=>{ d.samples.push({id:'old1',sampleId:'TB250101A001',patientName:'Legacy Row',patientId:'9001',
     sex:'Male',age:'34',test:'TB Culture',testCode:'TB',cat:'General',hospital:'NRL',healthFacility:'Ruli HC',
     collectionDate:LSU.addDays(LSU.todayISO(),-20),collectionAt:LSU.addDays(LSU.todayISO(),-20)+'T09:00',
     receivedAt:null,sentDate:LSU.addDays(LSU.todayISO(),-19),resultedAt:null,status:'Pending',
     priority:'Routine',tatTargetDays:21,collector:'Reception',source:'register',manifestId:null,tests:['TB Culture']}); },{action:'test.legacy'});`);
   const old1=S().tatFor(db().samples.find(s=>s.id==='old1'));
-  ok(old1.started&&old1.startFrom==='collection'&&!old1.awaitingReception,'a legacy record with a dispatch date still runs its clock');
+  ok(!old1.started&&old1.awaitingReception&&!old1.breached&&old1.startFrom==='unknown','a legacy dispatch without a reception timestamp has no TAT clock');
   /* the wizard carries both fields */
   click([...doc.querySelectorAll('[data-new]')][0]); await tick(250);
   doc.querySelector('#wPid').value='4309';
@@ -80,7 +80,8 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   click(doc.querySelector('[data-wnext]')); await tick(260);
   ok(!!doc.querySelector('#wRecv'),'the register wizard asks for the reception date');
   ok(!!doc.querySelector('#wRecvT'),'and the reception time');
-  ok(doc.querySelector('#wRecvT').value.match(/^\d\d:\d\d$/),'with the clock already in it',doc.querySelector('#wRecvT').value);
+  ok(!!doc.querySelector('#wSent'),'it records dispatch separately');
+  ok(!doc.querySelector('#wRecv').value&&!doc.querySelector('#wRecvT').value,'reception starts blank instead of being assumed at registration');
   const recv=doc.querySelector('#wRecv'); recv.value=w.LSU.addDays(w.LSU.todayISO(),-1);
   doc.querySelector('#wRecvT').value='07:45';
   /* Identify the new record by what the wizard was told, not by the clock: a sample
@@ -101,10 +102,12 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   const tr=[...doc.querySelectorAll('#smpBody tr[data-row]')].find(r=>r.dataset.row==='rx2');
   click(tr.querySelector('[data-edit]')); await tick(240);
   ok(!!doc.querySelector('#edRecv')&&!!doc.querySelector('#edRecvT'),'the record editor has reception date and time');
-  doc.querySelector('#edRecv').value=w.LSU.todayISO();
-  doc.querySelector('#edRecvT').value='11:15';
+  const editAt=new Date(Date.now()-15*60000);
+  doc.querySelector('#edRecv').value=editAt.getFullYear()+'-'+pz(editAt.getMonth()+1)+'-'+pz(editAt.getDate());
+  doc.querySelector('#edRecvT').value=pz(editAt.getHours())+':'+pz(editAt.getMinutes());
+  doc.querySelector('#edStatus').value='Received';
   click(doc.querySelector('[data-save]')); await tick(400);
-  ok(String(db().samples.find(s=>s.id==='rx2').receivedAt).indexOf('T11:15')>0,'correcting reception re-stamps the clock');
+  ok(String(db().samples.find(s=>s.id==='rx2').receivedAt).indexOf('T'+pz(editAt.getHours())+':'+pz(editAt.getMinutes()))>0,'correcting reception re-stamps the clock');
 
   /* ── 7 · one bottle per blood culture, and deleting gives it back ──── */
   const cid=db().catalog.consumables.find(c=>/blood culture/i.test(c.name)).id;
@@ -186,9 +189,19 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   click(doc.querySelector('[data-close]')); await tick(150);
 
   /* ── 10 · the roster reads the working plan for its nights ────────── */
+  const weekDates=S().weekDates(S().weekStart(w.LSU.todayISO()));
+  const plannedStaff=S().activeStaff()[0];
+  S().commit(d=>{
+    weekDates.forEach(iso=>{
+      const month=iso.slice(0,7),dates=w.LSU.monthRange(month),nightDate=weekDates[0];
+      d.workingPlans[month]={versions:[],primary:{label:month,dates,
+        staff:[{id:plannedStaff.id,name:plannedStaff.name,codes:dates.map(day=>day===nightDate?'N':'D')}],
+        meta:{period:month,official:false}}};
+    });
+  },{action:'test.plan.current-week'});
   await go('#/roster'); await tick(300);
   click([...doc.querySelectorAll('[data-view]')].find(b=>b.dataset.view==='week')); await tick(400);
-  const cells=[...doc.querySelectorAll('[data-night]')];
+  const cells=[...doc.querySelectorAll('.weekly-desktop [data-night]')];
   ok(cells.length===7,'the weekly roster has a night for every day');
   const cellA=cells.find(td=>/plan/.test(td.textContent));
   ok(!!cellA,'at least one night is named straight from the working plan');
@@ -243,7 +256,7 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   ok(!doc.querySelector('#smpView .c8'),'no longer squeezed into eight of twelve columns');
   const side=doc.querySelectorAll('#smpView .grid-12 > .c4');
   ok(side.length===3,'the three small cards sit in one row under it ('+side.length+')');
-  const tat=Array.from(doc.querySelectorAll('#smpView .card')).find(c=>/TAT compliance by receiving laboratory/.test(c.textContent));
+  const tat=Array.from(doc.querySelectorAll('#smpView .card')).find(c=>/Referral and testing-lab TAT by receiving laboratory/.test(c.textContent));
   ok(!!tat,'the TAT-by-laboratory table is on the screen');
   ok(!!tat && !tat.closest('.fit-card'),'and no longer sits alone in a narrow fit-to-content box');
   const css=require('fs').readFileSync(require('path').resolve(__dirname,'..','assets/css/modules.css'),'utf8');

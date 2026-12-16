@@ -476,9 +476,9 @@ function throughputCard(){
   const thr=S.monthlyThroughput(12);
   const reg=U.sum(thr,d=>d.registered), res=U.sum(thr,d=>d.resulted);
   const cats=S.throughputCats();
-  return UI.card({title:'Throughput — registered vs resulted',sub:'Past 12 months · monthly buckets, all referral routes',icon:'chart-line',cls:'gold',
+  return UI.card({title:'Throughput — registered vs reported',sub:'Past 12 months · monthly buckets, all referral routes',icon:'chart-line',cls:'gold',
     tools:'<span class="pill teal mono">'+reg+' registered · 12 mo</span>',
-    body:'<div class="legend" style="margin-bottom:6px"><span class="lg"><span class="sw" style="background:var(--gold)"></span>Registered</span><span class="lg"><span class="sw" style="background:var(--chart-2)"></span>Resulted</span></div>'
+    body:'<div class="legend" style="margin-bottom:6px"><span class="lg"><span class="sw" style="background:var(--gold)"></span>Registered</span><span class="lg"><span class="sw" style="background:var(--chart-2)"></span>Reported</span></div>'
       +'<div id="thrChart"></div>'
       +'<div class="row wrap gap-sm" style="margin-top:10px">'+cats.map(c=>'<span class="chip">'+U.esc(c)+'</span>').join('')+'</div>',
     foot:'<span>Monthly buckets — TB culture and viral load report months after registration, so a slow assay shows as a gap between the two lines</span><span class="mono">'+thr[thr.length-1].registered+' this month</span>'});
@@ -537,7 +537,7 @@ function equipmentCard(){
 }
 
 function feedCard(){
-  return UI.card({title:'Live activity',sub:'Registered and resulted, side by side',icon:'radio',
+  return UI.card({title:'Live activity',sub:'Registered and reported, side by side',icon:'radio',
     tools:'<span class="pill teal"><span class="dot live"></span> live</span>',
     body:'<div class="feed feed-fill" id="liveFeed">'+S.feed().map(f=>'<div class="feed-item"><div class="fic '+f.tone+'">'+UI.ic(f.icon,12)+'</div><div class="grow" style="min-width:0"><div class="ftxt">'+f.text+'</div></div><time>'+U.relTime(f.ts)+'</time></div>').join('')+'</div>'});
 }
@@ -760,7 +760,7 @@ M.render=function(root,params){
      +'<div class="dash-card">'+equipmentCard()+'</div>'
      +'<div class="dash-card" data-span="half" data-population-card>'+catchmentCard()+'</div>'
      +'<div class="dash-card" data-span="half">'+worklistCard()+'</div>'
-     +'<div class="dash-card" data-span="wide" id="feedCol">'+feedCard()+'</div>'
+     +'<div class="dash-card" data-span="half" id="feedCol">'+feedCard()+'</div>'
    +'</div>'
    +(onboardingCard()?'<div style="margin-top:16px" id="obCol">'+onboardingCard()+'</div>':'')
    +trustFooter();

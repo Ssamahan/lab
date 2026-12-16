@@ -9,6 +9,7 @@ const scripts=[
  'browser-design165.js',
  'browser-private-results166.js',
  'browser-operational174.js',
+ 'browser-mobile-roster-training219.js',
  'browser-report-live175.js',
  'browser-reviewer-permissions186.js',
  'browser-visitor-snapshot188.js',

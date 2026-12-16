@@ -128,12 +128,12 @@ function compOffCard(p){
   if(!rows.length) return '';
   const tot=rows.reduce((t,r)=>({owed:t.owed+r.owed, written:t.written+r.written, withheld:t.withheld+r.withheld}),{owed:0,written:0,withheld:0});
   return '<div style="margin-top:14px">'+UI.card({title:'Rest owed after nights',sub:'One night worked is one day at home, counted from the morning after the last night',icon:'moon',body:
-    '<div class="dt-scroll" style="max-height:none"><table class="dt"><thead><tr><th>Staff</th><th>Nights worked</th><th>Offs owed</th><th>On the plan</th><th>Not written</th><th>Dates</th></tr></thead><tbody>'
-    +rows.map(r=>'<tr><td><div class="row gap-sm">'+U.avatar(r.name,'sm')+'<span class="small">'+U.esc(r.name)+'</span></div></td>'
-      +'<td class="num">'+r.nights+'</td><td class="num"><b>'+r.owed+'</b></td>'
-      +'<td class="num">'+r.written+(r.pending?'<span class="xs faint"> +'+r.pending+' later</span>':'')+'</td>'
-      +'<td class="num">'+(r.withheld?r.withheld:'—')+'</td>'
-      +'<td class="xs">'+(r.days.concat(r.weekendDays).sort().map(d=>U.fmtDateShort(d)+(r.weekendDays.indexOf(d)>=0?'<span class="faint"> (weekend)</span>':'')).join(' · ')||'—')+'</td></tr>').join('')
+    '<div class="dt-scroll comp-off-scroll" style="max-height:none"><table class="dt comp-off-table"><thead><tr><th>Staff</th><th>Nights worked</th><th>Offs owed</th><th>On the plan</th><th>Not written</th><th>Dates</th></tr></thead><tbody>'
+    +rows.map(r=>'<tr><td data-label="Staff"><div class="row gap-sm">'+U.avatar(r.name,'sm')+'<span class="small">'+U.esc(r.name)+'</span></div></td>'
+      +'<td class="num" data-label="Nights worked">'+r.nights+'</td><td class="num" data-label="Offs owed"><b>'+r.owed+'</b></td>'
+      +'<td class="num" data-label="On the plan">'+r.written+(r.pending?'<span class="xs faint"> +'+r.pending+' later</span>':'')+'</td>'
+      +'<td class="num" data-label="Not written">'+(r.withheld?r.withheld:'—')+'</td>'
+      +'<td class="xs" data-label="Dates">'+(r.days.concat(r.weekendDays).sort().map(d=>U.fmtDateShort(d)+(r.weekendDays.indexOf(d)>=0?'<span class="faint"> (weekend)</span>':'')).join(' · ')||'—')+'</td></tr>').join('')
     +'</tbody></table></div>'
     +'<div class="card-foot"><span>'+tot.owed+' offs owed · '+tot.written+' written on the plan'
       +(tot.withheld?' · '+tot.withheld+' landing on a weekend or public holiday, recorded and not written so the plan stays clean':'')+'. A night block is repaid after its last night.</span></div>'})+'</div>';

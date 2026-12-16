@@ -9,13 +9,16 @@ const binary=require('@sparticuz/chromium');
   await page.goto('http://127.0.0.1:8000/#/roster');
   await page.waitForFunction(()=>window.__lsBooted&&window.LS&&LS.store&&LS.shell);
   await page.evaluate(()=>{
-    LS.sync.stopLive();LS.auth.user={id:'u1',username:'test',name:'Test',role:'Admin'};
+    LS.sync.stopLive();LS.authAdapter.hasServerSession=()=>true;LS.auth.user={id:'server-viewer',username:'viewer',name:'Test viewer',role:'Viewer'};
     ['auth','landing'].forEach(id=>document.getElementById(id).hidden=true);document.getElementById('app').hidden=false;
     const S=LS.store,U=LSU,ds=S.weekDates(S.weekStart(U.todayISO())),p=S.activeStaff()[0];
-    ds.forEach(d=>{const month=d.slice(0,7),dates=ds.filter(x=>x.slice(0,7)===month);S.db().workingPlans[month]={primary:{dates,staff:[{id:p.id,name:p.name,codes:dates.map(()=> 'D')}]}};});
+    [...new Set(ds.map(day=>day.slice(0,7)))].forEach(month=>{
+      const dates=U.monthRange(month);
+      S.db().workingPlans[month]={primary:{dates,staff:[{id:p.id,name:p.name,codes:dates.map(day=>day===ds[0]?'N':'D')}]}};
+    });
     S.db().unitRosters[ds[0]]={weekStart:ds[0],assignments:{[ds[0]]:{Reception:p.name}}};
     S.db().trainings.unshift({id:'mobile219',title:'A very long training title covering infection prevention and advanced laboratory quality assurance across health centres',organizer:'Example organizer',location:'Kigali',start:'2026-01-01',end:'2026-01-02',attendees:[p.id]});
-    LS.auth.user=LS.auth.VISITOR; S.db().trainings.unshift({id:'mobile219',title:'A very long training title covering infection prevention and advanced laboratory quality assurance across health centres',organizer:'Example organizer',location:'Kigali',start:'2026-01-01',end:'2026-01-02',attendees:[]}); LS.shell.route();
+    LS.authAdapter.hasServerSession=()=>true;LS.auth.user={id:'server-viewer',username:'viewer',name:'Test viewer',role:'Viewer'}; LS.shell.route();
   });
   await page.locator('[data-view="week"]').click();
   for(const width of [320,390,700]){
@@ -23,6 +26,19 @@ const binary=require('@sparticuz/chromium');
     const metrics=await page.locator('.weekly-mobile').evaluate(e=>({visible:getComputedStyle(e).display!=='none',scroll:e.scrollWidth,client:e.clientWidth,cards:e.querySelectorAll('.week-day-card').length}));
     if(!metrics.visible||metrics.cards!==7||metrics.scroll>metrics.client+1)throw Error('weekly mobile layout overflow '+width+' '+JSON.stringify(metrics));
     if(!await page.locator('.weekly-mobile .week-day-card').first().getByText('Reception',{exact:true}).isVisible())throw Error('service hidden at '+width);
+  }
+  await page.locator('[data-view="grid"]').click();
+  await page.locator('.comp-off-table tbody tr').first().waitFor();
+  for(const width of [320,390,700]){
+    await page.setViewportSize({width,height:844});
+    const metrics=await page.locator('.comp-off-table').evaluate(table=>{
+      const row=table.tBodies[0].rows[0],wrapper=table.closest('.comp-off-scroll');
+      return {scroll:wrapper.scrollWidth,client:wrapper.clientWidth,table:table.getBoundingClientRect().width,
+        labels:[...row.cells].map(cell=>cell.dataset.label),dateLabel:row.cells[5].dataset.label,
+        header:getComputedStyle(table.tHead).display};
+    });
+    if(metrics.scroll>metrics.client+1||metrics.labels.length!==6||metrics.dateLabel!=='Dates'||
+       (width<=560&&metrics.header!=='none'))throw Error('rest-owed mobile layout '+width+' '+JSON.stringify(metrics));
   }
   await page.evaluate(()=>{location.hash='#/training';LS.shell.route()});
   await page.locator('[data-search-training]').click();

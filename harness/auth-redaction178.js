@@ -52,9 +52,14 @@ const nodeCrypto = require('crypto');
   const je = await login('jeanpaul','intore-rwankuba-teza-59');
   ok(je.needEnroll===true && /^[A-Z2-7]{32}$/.test(je.secret||''), 'two-factor account without a secret is enrolled at sign-in');
   ok((je.otpauth||'').indexOf('otpauth://totp/')===0, 'an otpauth:// URI is offered for the authenticator app');
+  /* Keep the test away from a 30-second rollover: a valid code generated just
+     before a boundary can expire while password verification finishes. */
+  const realNow=w.Date.now, stableNow=Math.floor(Date.now()/30000)*30000+15000;
+  w.Date.now=()=>stableNow;
   const code = await w.eval(`(async()=>window.LSC.totp(${JSON.stringify(je.secret)}))()`);
   const conf = JSON.parse(await w.eval(
     `(async()=>JSON.stringify(await LS.auth.confirmEnrollment({username:'jeanpaul',password:'intore-rwankuba-teza-59',code:${JSON.stringify(String(code))},secret:${JSON.stringify(je.secret)}})))()`));
+  w.Date.now=realNow;
   ok(conf.ok===true, 'the first live code confirms enrolment and opens the session', (conf||{}).reason);
   ok(w.eval("LS.auth.users[2].twoFactor===true && /^[A-Z2-7]{32}$/.test(LS.auth.users[2].totpSecret||'')")===true, 'the secret is saved with the account record');
 
