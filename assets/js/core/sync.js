@@ -672,10 +672,15 @@ SY.tally=function(db){
   const ledger=(db.trainingExpenses)||[];
   const lines=ledger.reduce((t,r)=>t+((r.expenses||[]).length),0);
   const reimb=ledger.reduce((t,r)=>t+((r.reimbursements||[]).length),0);
+  const plan=Array.isArray(db.pbfSchedule)?db.pbfSchedule:[];
   return {samples:n(db.samples), staff:n(db.staff), leaves:n(db.leaves), referrals:n(db.referrals),
     equipment:n(db.equipment), trainings:n(db.trainings), trainingSessions:n(ledger),
     trainingExpenses:lines, trainingReimbursements:reimb,
-    pbfVisits:n(db.pbfVisits), pbfMarks:marks, pbfQuestions:n(db.pbfQuestions), audit:n(db.audit)};
+    pbfVisits:n(db.pbfVisits), pbfMarks:marks, pbfQuestions:n(db.pbfQuestions),
+    pbfSchedule:n(plan), pbfSchedulesVisited:plan.filter(s=>s&&s.status==='visited').length,
+    pbfSchedulesNotVisited:plan.filter(s=>s&&s.status==='notVisited').length,
+    pbfSchedulesPending:plan.filter(s=>s&&s.status!=='visited'&&s.status!=='notVisited').length,
+    audit:n(db.audit)};
 };
 SY.localTally=function(){ return SY.tally(S.db()); };
 
@@ -1061,12 +1066,20 @@ function newer(remote){ return remoteMoved(remote); }
    replaced by a restore point, a reset, or a fresh install. None of those touch the sync
    state, so `lastRevision` keeps saying "I am on revision 1" while the register underneath
    has lost the visits, samples or marks that revision carried. Comparing the recorded
-   counts with what is actually here makes that visible, and the only way back is to take
-   the shared copy again — which is safe, because this only ever reports a *loss*. */
-const COUNTED=['samples','staff','leaves','referrals','equipment','trainings','trainingSessions','trainingExpenses','pbfVisits','pbfMarks'];
+   counts and plan-status baseline with what is actually here makes that visible. A
+   missing baseline also forces one safe refresh; both cases are handled only when no
+   local changes are waiting to go up. */
+const COUNTED=['samples','staff','leaves','referrals','equipment','trainings','trainingSessions','trainingExpenses',
+  'pbfVisits','pbfMarks','pbfSchedule','pbfSchedulesVisited','pbfSchedulesNotVisited','pbfSchedulesPending'];
 function losses(){
-  const was=state().appliedCounts; if(!was) return {total:0, parts:{}};
-  const now=SY.tally(S.db()); const parts={}; let total=0;
+  const was=state().appliedCounts, now=SY.tally(S.db());
+  /* Older builds did not include plan rows or their status in the sync baseline.
+     Until this device fetches once with the richer tally, it cannot distinguish a
+     visited slot from an equally sized stale “not visited” slot. */
+  const pbfBaseline=['pbfSchedule','pbfSchedulesVisited','pbfSchedulesNotVisited','pbfSchedulesPending'];
+  const missingPbfBaseline=!was||pbfBaseline.some(k=>!Object.prototype.hasOwnProperty.call(was,k));
+  if(missingPbfBaseline) return {total:1,parts:{pbfScheduleBaseline:1},was:was||null,now,baselineMissing:true};
+  const parts={}; let total=0;
   COUNTED.forEach(k=>{
     const d=(Number(was[k])||0)-(Number(now[k])||0);
     if(d>0){ parts[k]=d; total+=d; }
@@ -1148,6 +1161,94 @@ function unionRows(local, remote){
   (remote||[]).forEach(y=>{ const k=rowKey(y); if(!k){ if(!out.some(x=>JSON.stringify(x)===JSON.stringify(y))) out.push(y); return; } if(seen[k]) return; seen[k]=1; out.push(y); });
   return out;
 }
+function rowUpdatedAt(row){
+  const raw=row&&(row.updatedAt||row.updated_at||row.modifiedAt||row.lastEditedAt);
+  const time=raw?Date.parse(raw):NaN;
+  return Number.isFinite(time)?time:null;
+}
+function pbfMarkCount(visit){
+  const answers=isPlainObj(visit&&visit.answers)?visit.answers:{};
+  return Object.keys(answers).filter(id=>answers[id]!=null&&answers[id]!=='').length;
+}
+function pbfVisitQuality(visit){
+  const answers=isPlainObj(visit&&visit.answers)?visit.answers:{};
+  const qids=Array.isArray(visit&&visit.qids)&&visit.qids.length?visit.qids:Object.keys((visit&&visit.qmax)||{});
+  const marked=pbfMarkCount(visit);
+  const complete=marked>0&&!visit.pending&&(!qids.length||qids.every(id=>answers[id]!=null&&answers[id]!==''));
+  return {complete,marked};
+}
+function preferredRecord(local,remote,quality){
+  const localAt=rowUpdatedAt(local), remoteAt=rowUpdatedAt(remote);
+  if(localAt!==null&&remoteAt!==null&&localAt!==remoteAt) return remoteAt>localAt?remote:local;
+  if(quality){
+    const l=quality(local), r=quality(remote);
+    if(r.complete!==l.complete) return r.complete?remote:local;
+    if(r.marked!==l.marked) return r.marked>l.marked?remote:local;
+  }
+  return local;
+}
+function samePbfVisit(a,b){
+  if(!a||!b) return false;
+  if(a.id!=null&&b.id!=null&&String(a.id)===String(b.id)) return true;
+  if(String(a.hcName||'')!==String(b.hcName||'')||String(a.quarter||'')!==String(b.quarter||'')
+    ||String(a.fy||'')!==String(b.fy||'')) return false;
+  const ad=String(a.date||'').slice(0,10), bd=String(b.date||'').slice(0,10);
+  if(ad&&bd) return ad===bd;
+  return (!ad&&pbfMarkCount(a)===0)||(!bd&&pbfMarkCount(b)===0);
+}
+function mergePbfVisit(local,remote){
+  const preferred=preferredRecord(local,remote,pbfVisitQuality), other=preferred===remote?local:remote;
+  const merged=Object.assign({},other,preferred);
+  merged.answers=Object.assign({},other.answers||{},preferred.answers||{});
+  const preferredQids=Array.isArray(preferred.qids)&&preferred.qids.length?preferred.qids:null;
+  const otherQids=Array.isArray(other.qids)&&other.qids.length?other.qids:null;
+  if(preferredQids||otherQids) merged.qids=(preferredQids||otherQids).slice();
+  if(isPlainObj(preferred.qmax)||isPlainObj(other.qmax)) merged.qmax=Object.assign({},other.qmax||{},preferred.qmax||{});
+  return merged;
+}
+function mergePbfVisits(local,remote){
+  const out=(local||[]).slice();
+  (remote||[]).forEach(row=>{
+    const at=out.findIndex(existing=>samePbfVisit(existing,row));
+    if(at<0) out.push(row);
+    else out[at]=mergePbfVisit(out[at],row);
+  });
+  return out;
+}
+function scheduleStatusRank(status){ return status==='visited'?3:status==='notVisited'?2:1; }
+function samePbfSchedule(a,b){
+  if(!a||!b) return false;
+  if(a.id!=null&&b.id!=null&&String(a.id)===String(b.id)) return true;
+  return String(a.hcName||'')===String(b.hcName||'')&&String(a.quarter||'')===String(b.quarter||'')
+    &&String(a.fy||'')===String(b.fy||'')&&String(a.plannedDate||'').slice(0,10)===String(b.plannedDate||'').slice(0,10);
+}
+function mergePbfScheduleRow(local,remote,visits){
+  const localAt=rowUpdatedAt(local), remoteAt=rowUpdatedAt(remote);
+  let preferred=local;
+  if(localAt!==null&&remoteAt!==null&&localAt!==remoteAt) preferred=remoteAt>localAt?remote:local;
+  else if(scheduleStatusRank(remote.status)>scheduleStatusRank(local.status)) preferred=remote;
+  const other=preferred===remote?local:remote;
+  const merged=Object.assign({},other,preferred);
+  const linkedId=preferred.visitId||(preferred.status==='visited'?other.visitId:null);
+  const visit=linkedId&&(visits||[]).find(v=>String(v.id)===String(linkedId));
+  if(visit&&preferred.status!=='notVisited'){
+    merged.status='visited'; merged.visitId=visit.id;
+    if(visit.date) merged.visitedAt=String(visit.date).slice(0,10);
+  } else if(scheduleStatusRank(remote.status)>scheduleStatusRank(local.status)
+    &&!(localAt!==null&&remoteAt!==null&&localAt>remoteAt)){
+    merged.status=remote.status;
+  }
+  return merged;
+}
+function mergePbfSchedule(local,remote,visits){
+  const out=(local||[]).slice();
+  (remote||[]).forEach(row=>{
+    const at=out.findIndex(existing=>samePbfSchedule(existing,row));
+    if(at<0) out.push(row);
+    else out[at]=mergePbfScheduleRow(out[at],row,visits);
+  });
+  return out;
+}
 function mergeDoc(local, remote){
   if(!isPlainObj(local)) return remote;
   if(!isPlainObj(remote)) return local;
@@ -1162,6 +1263,14 @@ function mergeDoc(local, remote){
       if(Array.isArray(local.catalog[k])&&Array.isArray(remote.catalog[k])) out.catalog[k]=unionRows(local.catalog[k],remote.catalog[k]);
     });
   }
+  /* PBF visits and plan slots are mutable lifecycle records, not immutable rows.
+     A stale app copy can carry an empty placeholder or “not visited” row with the
+     same id as a completed website entry. Reconcile those rows instead of letting
+     the local stale object hide the newer evaluation during an automatic combine. */
+  if(Array.isArray(local.pbfVisits)||Array.isArray(remote.pbfVisits))
+    out.pbfVisits=mergePbfVisits(local.pbfVisits||[],remote.pbfVisits||[]);
+  if(Array.isArray(local.pbfSchedule)||Array.isArray(remote.pbfSchedule))
+    out.pbfSchedule=mergePbfSchedule(local.pbfSchedule||[],remote.pbfSchedule||[],out.pbfVisits||[]);
   /* the questionnaire and the domains are lists of objects with a key: same rule */
   ['pbfQuestions','pbfDomains','services'].forEach(k=>{
     if(Array.isArray(local[k])&&Array.isArray(remote[k])) out[k]=unionRows(local[k],remote[k]);
@@ -1316,8 +1425,12 @@ SY.sync=async function(opts){
           if(again&&again.data){
             await applyRemote(again);
             setState({conflictAt:U.nowISO(), restoredAt:U.nowISO(),
-              conflictNote:'This device had fewer records than the shared copy ('+lost.total+' missing) — the register was taken from the cloud again, and the copy it was showing is in restore points.'});
-            if(!quiet) UI.toast('The register on this device had lost records the shared copy still holds — it has been brought back',{type:'ok',duration:6000});
+              conflictNote:lost.baselineMissing
+                ?'This version could not compare PBF plan-slot states, so it checked the shared register again; the previous device copy is in restore points.'
+                :'This device had fewer records than the shared copy ('+lost.total+' missing) — the register was taken from the cloud again, and the copy it was showing is in restore points.'});
+            if(!quiet) UI.toast(lost.baselineMissing
+              ?'This device checked its PBF plan slots against the shared copy again — its previous copy is in restore points.'
+              :'The register on this device had lost records the shared copy still holds — it has been brought back',{type:'ok',duration:6000});
             return {ok:true, action:'restored', lost};
           }
         }
@@ -1907,9 +2020,9 @@ SY.offline=function(){
   if(typeof navigator!=='undefined'&&navigator.onLine===false) return true;
   return !!state().netDown;
 };
-/* The one badge every surface shows, from the same four words: Offline / Syncing /
-   Synced / Failed (plus "N to sync" when work is queued and nothing is wrong). cause is
-   plain words for a person; lastSyncedAt is the last real exchange with the shared copy. */
+/* One badge every surface can trust: Offline / Syncing / Failed, queued work, and a
+   time-bounded “Up to date”. A past exchange is not current sync proof; after three
+   minutes without a check the badge turns to “Not checking”. */
 SY.badge=function(){
   if(!SY.configured()) return {tone:'local', label:'On this device', cause:null, retryIn:null, queued:0, lastSyncedAt:null};
   const st=state();
@@ -1920,9 +2033,17 @@ SY.badge=function(){
   if(st.asking) return Object.assign(base,{tone:'failed', label:'Needs your decision', cause:'Two devices changed the register. Answer the question on screen to finish this sync.'});
   if(st.lastError) return Object.assign(base,{tone:'failed', label:'Failed', retryIn:st.gaveUp?null:base.retryIn});
   if(info.count>0) return Object.assign(base,{tone:'pending', label:info.count+' to sync'});
-  if(base.lastSyncedAt) return Object.assign(base,{tone:'synced', label:'Synced'});
-  if(st.lastCheckAt) return Object.assign(base,{tone:'synced', label:'Synced · checked '+U.relTime(st.lastCheckAt)});
-  return Object.assign(base,{tone:'pending', label:'Not synced yet'});
+  const contacts=[['sent',st.lastPushAt],['received',st.lastPullAt],['checked',st.lastCheckAt]];
+  let latest=null;
+  contacts.forEach(([kind,at])=>{ if(at&&(!latest||String(at)>=String(latest.at))) latest={kind,at}; });
+  if(!latest) return Object.assign(base,{tone:'pending', label:'Not synced yet'});
+  const contactAge=Date.now()-new Date(latest.at).getTime();
+  if(!Number.isFinite(contactAge)||contactAge>180000)
+    return Object.assign(base,{tone:'pending', label:'Not checking · last '+latest.kind+' '+U.relTime(latest.at), lastContactAt:latest.at, contactKind:latest.kind});
+  const label=latest.kind==='checked'?'Up to date · checked '+U.relTime(latest.at)
+    :latest.kind==='received'?'Up to date · received '+U.relTime(latest.at)
+    :'Sent '+U.relTime(latest.at);
+  return Object.assign(base,{tone:'synced', label, lastContactAt:latest.at, contactKind:latest.kind});
 };
 /* A manual retry starts the count again: a person pressing Retry is a fresh decision. */
 SY.retryNow=function(opts){ setState({nextTryAt:null, failCount:0, gaveUp:false, netDown:false, lastError:null}); return SY.sync(Object.assign({auto:false, quiet:false}, opts||{})); };

@@ -6,6 +6,9 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  try{
   w.LS.sync.stopLive();await go('#/revenue');
   const root=w.document.querySelector('#app'),key='labSystems.travelClearances.local.v1';
+  const financeTabs=[...root.querySelectorAll('[data-finance-tab]')].map(b=>b.dataset.financeTab);
+  assert.deepEqual(financeTabs,['training','travel','combined']);assert.equal(root.querySelector('[data-finance-tab=training]').getAttribute('aria-pressed'),'true');assert.match(root.textContent,/Training revenue/);
+  root.querySelector('[data-finance-tab=combined]').click();
   assert.match(root.textContent,/Combined overview/);assert.match(root.textContent,/Expenses vs reimbursements received/);assert.match(root.textContent,/Combined analysis/);root.querySelector('[data-finance-tab=travel]').click();
   assert.match(root.textContent,/Travel clearances/);assert.match(root.textContent,/not backed up or synced/);
   const training=JSON.stringify(w.LS.store.db().trainings),expenses=JSON.stringify(w.LS.store.db().trainingExpenses),queue=w.LS.store.pendingChanges();

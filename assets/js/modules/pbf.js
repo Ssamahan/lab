@@ -375,9 +375,24 @@ function quarterOpen(sc){
   if(sc.status==='notVisited') return false;
   return !sc.plannedDate || String(sc.plannedDate).slice(0,10)>=U.todayISO();
 }
+function cycleNumber(row){
+  const fy=String(row&&row.fy||'').match(/\d{4}/), q=String(row&&row.quarter||'').match(/q\s*([1-4])/i);
+  return fy&&q?Number(fy[0])*4+Number(q[1]):null;
+}
+function visitSupersedesNotVisited(sc,visit){
+  if(!visit||(!visit.date&&visit.pending!==false&&!Object.keys(visit.answers||{}).some(id=>visit.answers[id]!=null&&visit.answers[id]!==''))) return false;
+  const plannedCycle=cycleNumber(sc), visitCycle=cycleNumber(visit);
+  if(plannedCycle!=null&&visitCycle!=null&&plannedCycle!==visitCycle) return visitCycle>plannedCycle;
+  const plannedQuarter=String(sc.quarter||'').match(/q\s*([1-4])/i), visitQuarter=String(visit.quarter||'').match(/q\s*([1-4])/i);
+  if((!plannedCycle||!visitCycle)&&plannedQuarter&&visitQuarter&&plannedQuarter[1]!==visitQuarter[1])
+    return Number(visitQuarter[1])>Number(plannedQuarter[1]);
+  const visitDate=String(visit.date||'').slice(0,10);
+  const scheduleDate=String(sc.plannedDate||sc.confirmedAt||'').slice(0,10);
+  return !visitDate||!scheduleDate||visitDate>=scheduleDate;
+}
 function centreState(name){
   const vs=visitsFor(name), last=vs[0], sc=latestSchedule(name);
-  if(sc && sc.status==='notVisited' && (!last || String(sc.quarter||'')>=String(last.quarter||'')))
+  if(sc && sc.status==='notVisited' && !visitSupersedesNotVisited(sc,last))
     return {key:'not-visited',label:'Not visited',detail:'confirmed '+U.fmtDate(sc.confirmedAt||sc.plannedDate)+(sc.reason?' · '+sc.reason:''),pill:'rose',schedule:sc};
   if(last){
     const card=scorecardOf(last);
