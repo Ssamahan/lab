@@ -194,33 +194,36 @@ function tableCard(sm){
 }
 /* Which figures of a blood group the return actually carries — 0 counts, blank does not. */
 function bloodPresent(key,g){
-  const m=S.reportMonth(key);
-  const v=((m&&m.blood)||{})[g]||{};
-  return S.REPORT_BLOOD_FIELDS.map(f=>f[0]).filter(f=>v[f]!=null);
+  const row=bloodReading(key).groups.find(item=>item.group===g);
+  return row?S.REPORT_BLOOD_FIELDS.map(f=>f[0]).filter(field=>row[field]!==null):[];
 }
 function bloodCard(sm){
-  const bt=sm.bloodTotals;
-  const usage=bt.recv?Math.round(bt.used/bt.recv*100):0;
-  return UI.card({title:'Blood supply',sub:'Section VIII · packs by group type, opening balance to closing balance',icon:'droplet',cls:'rep-blood',
-    tools:'<span data-blood-usage class="pill '+(usage>=90?'teal':usage>=60?'gold':'amber')+'">'+usage+'% of what arrived was transfused</span>',
+  const blood=bloodReading(sm.key);
+  const carry=S.reportBloodCarryForward?S.reportBloodCarryForward(sm.key):null;
+  const eligible=(carry&&carry.groups||[]).filter(row=>row.status==='opening-missing'&&row.expectedOpening!==null);
+  const carryButton=canEdit()&&carry
+    ?'<button class="btn xs rep-carry-blood" type="button" data-carry-blood-open data-carry-previous="'+U.esc(carry.previousKey||'')+'" data-carry-count="'+eligible.length+'"'+(eligible.length?'':' hidden')+' title="Use calculable previous closing balances only; existing openings stay unchanged">Carry forward '+eligible.length+' opening balance'+(eligible.length===1?'':'s')+'</button>':'';
+  return UI.card({title:'Blood supply',sub:'Section VIII · source figures by group; closing balance is calculated only from complete inputs',icon:'droplet',cls:'rep-blood',
+    tools:carryButton+'<span data-blood-usage class="pill slate">'+U.esc(bloodUsageText(blood))+'</span>',
     body:'<div class="rep-scroll"><table class="rep-table rep-blood-t"><thead><tr>'
       +'<th class="rep-th-exam">Group type</th>'
       +S.REPORT_BLOOD_FIELDS.map(f=>'<th>'+U.esc(f[1])+'</th>').join('')
       +'<th class="rep-th-total">Present at the end</th></tr></thead><tbody>'
-      +S.REPORT_GROUPS.map(g=>{ const row=sm.blood[g];
-        const carries=bloodPresent(sm.key,g);
-        return '<tr class="rep-row'+(carries?'':' rep-zero')+'" data-blood="'+g+'"><td class="rep-exam"><span class="rep-no">'+U.esc(g)+'</span></td>'
+      +S.REPORT_GROUPS.map(g=>{ const row=sm.blood[g],reading=blood.groups.find(x=>x.group===g);
+        const carries=bloodPresent(sm.key,g),closing=reading&&reading.end!==null;
+        const close=closing?U.fmtNum(reading.end)+(reading.shortfall?'†':''):'';
+        return '<tr class="rep-row'+(carries.length?'':' rep-zero')+'" data-blood="'+g+'"><td class="rep-exam"><span class="rep-no">'+U.esc(g)+'</span></td>'
           +S.REPORT_BLOOD_FIELDS.map(f=>{ const has=carries.indexOf(f[0])>=0;
             return '<td class="rep-td"><input '+((row.review||[]).length?'style="color:#b42318;border-color:#b42318" ':'')+'class="rep-in mono'+(has?' has':'')+'" type="number" min="0" step="1" '
               +(canEdit()?'':'readonly ')+'data-blood-group="'+U.esc(g)+'" data-blood-field="'+f[0]+'" value="'+(has?row[f[0]]:'')+'"></td>';}).join('')
-          +'<td class="rep-total mono" data-blood-end="'+g+'">'+(carries.length?U.fmtNum(row.end):'')+'</td></tr>';
+          +'<td class="rep-total mono" data-blood-end="'+g+'"'+(reading&&reading.shortfall?' title="Recorded outflow exceeds opening stock plus receipts by '+U.fmtNum(reading.shortfall)+' packs"':'')+'>'+close+'</td></tr>';
       }).join('')
-      +'<tr class="rep-sum"><td>Sum</td>'
-        +S.REPORT_BLOOD_FIELDS.map(f=>'<td class="mono">'+U.fmtNum(bt[f[0]])+'</td>').join('')
-        +'<td class="mono strong">'+U.fmtNum(bt.end)+'</td></tr>'
-      +'</tbody></table></div>',
-    foot:'<span>Closing balance = opening + received − used − expired/damaged/lost − returned</span>'
-      +'<span class="mono" data-blood-foot>'+U.fmtNum(bt.recv)+' received · '+U.fmtNum(bt.used)+' used · '+U.fmtNum(bt.expired)+' lost</span>'});
+      +'<tr class="rep-sum"><td>Recorded subtotal</td>'
+        +S.REPORT_BLOOD_FIELDS.map(f=>'<td class="mono" data-blood-total="'+f[0]+'">'+bloodMetricText(blood.metrics[f[0]])+'</td>').join('')
+        +'<td class="mono strong" data-blood-total="end">'+bloodMetricText(blood.metrics.end)+'</td></tr>'
+      +'</tbody></table></div><p class="xs faint">A typed 0 is a figure. A blank remains missing. For a new month, each opening balance is the previous month’s closing; the carry-forward action uses only calculable, non-shortfall balances and leaves existing openings unchanged. † Closing results below zero are clamped to 0 and indicate a recorded outflow shortfall.</p>',
+    foot:'<span>Closing = opening + received − used − expired/damaged/lost − returned</span>'
+      +'<span class="mono" data-blood-foot>Received '+bloodMetricText(blood.metrics.recv)+' · used '+bloodMetricText(blood.metrics.used)+'</span>'});
 }
 function populationForMonth(key){
   return S.reportPopulation?S.reportPopulation(key):{value:null,sourceCell:null,tab:null,status:'missing'};
@@ -283,16 +286,40 @@ function identCard(sm){
       +'<span class="mono" data-ident-tests>'+U.fmtNum(sm.totals.tests)+' tests</span>'});
 }
 
+/* Blood fields are a return, not a stock of assumed zeroes. Keep the eight
+   group readings separate so the analysis can tell a typed zero from a blank. */
+function bloodReading(key){
+  return S.reportBloodReading(key);
+}
+function bloodMetricText(metric){
+  if(!metric||!metric.known)return '—';
+  return U.fmtNum(metric.value)+(metric.complete?'':' · subtotal '+metric.known+'/'+(S.REPORT_GROUPS||[]).length+' groups');
+}
+function bloodMetricNote(metric){
+  if(!metric||!metric.known)return 'Not recorded for any blood group; blank is not zero.';
+  if(metric.complete)return 'Complete · all '+(S.REPORT_GROUPS||[]).length+' blood groups recorded.';
+  return 'Recorded subtotal only · '+metric.known+'/'+(S.REPORT_GROUPS||[]).length+' groups; blank groups are excluded, not treated as zero.';
+}
+function bloodUsageText(blood){
+  const used=blood.metrics.used,received=blood.metrics.recv;
+  if(!used.complete||!received.complete)return 'Transfusion rate unavailable · '+used.known+'/'+S.REPORT_GROUPS.length+' use groups, '+received.known+'/'+S.REPORT_GROUPS.length+' receipt groups recorded.';
+  if(received.value===0)return 'Transfusion rate unavailable · zero receipts recorded.';
+  return 'Transfusion rate · '+Math.round(used.value/received.value*1000)/10+'% of complete recorded receipts used · monthly aggregate, not patient-level.';
+}
 /* ——— analysis ————————————————————————————————————— */
 function kpis(sm){
-  const t=sm.totals, bt=sm.bloodTotals;
+  const t=sm.totals;
   const ranked=S.reportRankings(sm);
   const top=ranked.requested[0];
   const rate=t.qualTests?Math.round(t.qualPositives/t.qualTests*1000)/10:0;
   const monthsList=S.reportMonths();
   const all=monthsList.map(k=>S.reportSummary(k));
   const trend=all.slice().reverse().map(x=>x.totals.tests);
-  const wastage=bt.recv?Math.round((bt.expired+bt.returned)/bt.recv*1000)/10:0;
+  const blood=bloodReading(sm.key),used=blood.metrics.used,received=blood.metrics.recv;
+  const bloodNote=bloodMetricNote(used)+' Receipts: '+bloodMetricText(received)+' packs recorded.';
+  const bloodStat=UI.stat({label:'Blood packs used',value:used.known?used.value:0,icon:'droplet',formatted:used.known?U.fmtNum(used.value):'—',
+    note:bloodNote});
+  const bloodHtml=used.known?bloodStat:bloodStat.replace('data-count="0"','data-count-missing="1"');
   return '<div class="grid-12 stagger" style="margin-bottom:16px">'
    +'<div class="c3">'+UI.stat({label:'Tests conducted',value:t.tests,icon:'flask-conical',formatted:'0',
       note:t.examinations+' examinations on the form · '+t.entered+' carried a figure',spark:C.spark(trend.length?trend:[t.tests],{color:'var(--gold)'})})+'</div>'
@@ -300,9 +327,29 @@ function kpis(sm){
       note:rate+'% of the '+U.fmtNum(t.qualTests)+' qualitative tests',spark:C.spark([rate,rate],{color:'var(--rose-400)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Most requested',value:top?top.figure:0,icon:'chart-bar',formatted:'0',
       note:top?top.label:'—',spark:C.spark([1,1],{color:'var(--teal-400)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Blood packs used',value:bt.used,icon:'droplet',formatted:'0',
-      note:bt.recv+' received · '+wastage+'% lost or returned',spark:C.spark([bt.open,bt.recv,bt.used,bt.end],{color:'var(--rose-500)'})})+'</div>'
+   +'<div class="c3">'+bloodHtml+'</div>'
    +'</div>';
+}
+function reportBloodPreview(blood){
+  const groups=blood.groups,fields=(S.REPORT_BLOOD_FIELDS||[]).map(x=>x[0]);
+  const observed=groups.flatMap(row=>[row.recv,row.used]).filter(value=>value!==null);
+  const max=Math.max.apply(null,observed.concat([1]));
+  const bars=groups.map(row=>{
+    const received=row.recv===null?'':'<i class="recv" style="width:'+(row.recv/max*100)+'%"></i>';
+    const used=row.used===null?'':'<i class="used" style="width:'+(row.used/max*100)+'%"></i>';
+    return '<div class="rep-bb"><span class="rep-bb-g">'+U.esc(row.group)+'</span>'
+      +'<div class="rep-bb-track">'+received+used+'</div><span class="mono xs">'+(row.used===null?'—':U.fmtNum(row.used))+'/'+(row.recv===null?'—':U.fmtNum(row.recv))+'</span></div>';
+  }).join('');
+  const summary=[['Received','recv'],['Used','used'],['Expired / damaged / lost','expired'],['Returned','returned'],['Calculated closing','end']]
+    .map(([label,key])=>'<div><div class="eyebrow">'+label+'</div><div class="mono strong" style="font-size:1.05rem">'+bloodMetricText(blood.metrics[key])+'</div></div>').join('');
+  const known=groups.filter(row=>row.used!==null);
+  const top=known.slice().sort((a,b)=>b.used-a.used)[0]||null;
+  const topNote=!top||top.used===0?'No positive use recorded among '+known.length+'/'+groups.length+' groups.'
+    :(blood.metrics.used.complete?'Highest used group: ':'Highest recorded use among '+known.length+'/'+groups.length+' groups: ')+top.group+' · '+U.fmtNum(top.used)+' packs.';
+  const cells=groups.reduce((sum,row)=>sum+fields.filter(field=>row[field]!==null).length,0),total=groups.length*fields.length;
+  return '<div class="rep-blood-an"><div class="rep-blood-bars">'+bars+'</div>'
+    +'<div class="rep-blood-sum">'+summary+'</div>'
+    +'<div class="rep-blood-notes"><b>'+U.esc(topNote)+'</b><span>'+cells+'/'+total+' blood-return fields recorded. A dash is missing; a recorded 0 remains visible. Partial subtotals exclude blank groups.</span></div></div>';
 }
 function analysis(sm){
   const ranked=S.reportRankings(sm);
@@ -311,7 +358,7 @@ function analysis(sm){
   const pos=ranked.positives.slice(0,10);
   const quiet=(sm.lines||[]).filter(r=>!r.band && !r.line.breakdown && r.total===0);
   const secs=sm.sections.filter(s=>s.total>0);
-  const bt=sm.bloodTotals;
+  const blood=bloodReading(sm.key);
   return '<div class="grid-12" style="gap:14px">'
    +'<div class="c6">'+UI.card({title:'Top 10 requested examinations',sub:'By the number of tests carried out this month',icon:'chart-bar',
       body:'<div id="repTop"></div>',
@@ -323,20 +370,10 @@ function analysis(sm){
       body:'<div id="repLeast"></div>',
       foot:'<span>'+(quiet.length?quiet.length+' examinations were not requested at all this month':'Every examination was used at least once')+'</span>'
         +(quiet.length?'<span class="rep-quiet">'+quiet.slice(0,6).map(r=>U.esc(r.line.label)).join(' · ')+(quiet.length>6?' …':'')+'</span>':'')})+'</div>'
-   +'<div class="c6">'+UI.card({title:'Blood transfusion',sub:'Packs by group type · received, transfused, closing balance',icon:'droplet',
-      body:'<div class="rep-blood-an"><div class="rep-blood-bars">'+S.REPORT_GROUPS.map(g=>{
-          const row=sm.blood[g]; const max=Math.max.apply(null,S.REPORT_GROUPS.map(x=>Math.max(sm.blood[x].recv,sm.blood[x].used)).concat([1]));
-          return '<div class="rep-bb"><span class="rep-bb-g">'+U.esc(g)+'</span>'
-            +'<div class="rep-bb-track"><i class="recv" style="width:'+(row.recv/max*100)+'%"></i><i class="used" style="width:'+(row.used/max*100)+'%"></i></div>'
-            +'<span class="mono xs">'+row.used+'/'+row.recv+'</span></div>'; }).join('')+'</div>'
-        +'<div class="rep-blood-sum">'
-          +[['Received',bt.recv,'gold'],['Transfused',bt.used,'teal'],['Expired or lost',bt.expired,'rose'],['Returned',bt.returned,'slate'],['Closing balance',bt.end,'gold']]
-            .map(x=>'<div><div class="eyebrow">'+x[0]+'</div><div class="mono strong" style="font-size:1.05rem">'+U.fmtNum(x[1])+'</div></div>').join('')
-        +'</div>'
-        +'<div class="rep-blood-ring">'+C.ring(bt.recv?Math.round(bt.used/bt.recv*100):0,{size:104,stroke:7})
-          +'<div><div class="small strong">Transfusion rate</div><div class="xs faint">'+(bt.recv-bt.used-bt.expired-bt.returned)+' packs left in the bank · '+bt.expired+' expired · '+bt.returned+' returned</div></div></div>'
-        +'</div>',
-      foot:'<span>O+ and B+ carried the month</span><span class="mono">'+U.fmtNum(bt.recv)+' packs received</span>'})+'</div>'
+   +'<div class="c6">'+UI.card({title:'Blood transfusion',sub:'Recorded monthly figures by blood group · blank values remain missing',icon:'droplet',
+      tools:'<a class="more" href="#/transfusion?month='+encodeURIComponent(sm.key)+'">Full analysis '+UI.ic('arrow-right',12)+'</a>',
+      body:reportBloodPreview(blood),
+      foot:'<span>Used figures · '+blood.metrics.used.known+'/'+S.REPORT_GROUPS.length+' groups</span><span class="mono">Received · '+blood.metrics.recv.known+'/'+S.REPORT_GROUPS.length+'</span>'})+'</div>'
    +'<div class="c7">'+UI.card({title:'Where the work sits',sub:'Tests by section of the return',icon:'layers',
       body:'<div id="repSections"></div>',
       foot:'<span>Section totals as printed on the return</span><span class="mono">'+secs.length+' sections used</span>'})+'</div>'
@@ -419,6 +456,16 @@ function updateReportStatus(root,sm){
     else chip.insertAdjacentHTML('beforeend','<span class="rep-win-detail">'+U.esc(info.detail)+'</span>');
   }else if(detail)detail.remove();
 }
+function refreshBloodCarryControl(root,key){
+  const button=root.querySelector('[data-carry-blood-open]');
+  if(!button||!S.reportBloodCarryForward)return;
+  const check=S.reportBloodCarryForward(key),eligible=(check.groups||[]).filter(row=>row.status==='opening-missing'&&row.expectedOpening!==null);
+  const count=eligible.length;
+  button.hidden=!count;
+  button.dataset.carryCount=String(count);
+  button.dataset.carryPrevious=check.previousKey||'';
+  button.textContent='Carry forward '+count+' opening balance'+(count===1?'':'s');
+}
 function refreshReturnFigures(root,sm){
   updateReportStatus(root,sm);
   const k=root.querySelector('#repKpis'), glance=root.querySelector('#repGlance');
@@ -427,13 +474,22 @@ function refreshReturnFigures(root,sm){
   const set=(selector,text)=>{const el=root.querySelector(selector);if(el)el.textContent=text;};
   set('[data-strip-tests]',U.fmtNum(sm.totals.tests)+' tests');
   set('[data-strip-positives]',U.fmtNum(sm.totals.qualPositives)+' positives');
-  set('[data-strip-blood]',U.fmtNum(sm.bloodTotals.used)+' packs transfused');
+  const blood=bloodReading(sm.key);
+  refreshBloodCarryControl(root,sm.key);
+  set('[data-strip-blood]',bloodMetricText(blood.metrics.used)+' packs used');
   set('[data-page-tests]',U.fmtNum(sm.totals.tests)+' tests');
   set('[data-ident-tests]',U.fmtNum(sm.totals.tests)+' tests');
-  const bt=sm.bloodTotals, usage=bt.recv?Math.round(bt.used/bt.recv*100):0;
-  const badge=root.querySelector('[data-blood-usage]');
-  if(badge){badge.textContent=usage+'% of what arrived was transfused';badge.className='pill '+(usage>=90?'teal':usage>=60?'gold':'amber');}
-  set('[data-blood-foot]',U.fmtNum(bt.recv)+' received · '+U.fmtNum(bt.used)+' used · '+U.fmtNum(bt.expired)+' lost');
+  set('[data-blood-usage]',bloodUsageText(blood));
+  set('[data-blood-foot]','Received '+bloodMetricText(blood.metrics.recv)+' · used '+bloodMetricText(blood.metrics.used));
+  S.REPORT_BLOOD_FIELDS.forEach(field=>set('[data-blood-total="'+field[0]+'"]',bloodMetricText(blood.metrics[field[0]])));
+  set('[data-blood-total="end"]',bloodMetricText(blood.metrics.end));
+  blood.groups.forEach(row=>{
+    const end=root.querySelector('[data-blood-end="'+row.group+'"]');
+    if(!end)return;
+    end.textContent=row.end===null?'':U.fmtNum(row.end)+(row.shortfall?'†':'');
+    if(row.shortfall)end.title='Recorded outflow exceeds opening stock plus receipts by '+U.fmtNum(row.shortfall)+' packs';
+    else end.removeAttribute('title');
+  });
   const stool=sm.sections.find(s=>s.key==='stool');
   if(stool) set('[data-stool-samples]',U.fmtNum(stool.total)+' samples analysed');
   sm.sections.forEach(sec=>{
@@ -477,17 +533,18 @@ function wire(root){
       S.reportBlood(pickMonth(),g,f,inp.value);
       if(inp.value!=='') inp.classList.add('has'); else inp.classList.remove('has');
       const sm=summary();
-      const endEl=root.querySelector('[data-blood-end="'+g+'"]');
-      if(endEl) endEl.textContent=bloodPresent(pickMonth(),g).length?U.fmtNum(sm.blood[g].end):'';
-      const sumRow=root.querySelector('.rep-blood-t .rep-sum');
-      if(sumRow){
-        const cells=sumRow.querySelectorAll('td');
-        S.REPORT_BLOOD_FIELDS.forEach((fld,i)=>{ if(cells[i+1]) cells[i+1].textContent=U.fmtNum(sm.bloodTotals[fld[0]]); });
-        if(cells[cells.length-1]) cells[cells.length-1].textContent=U.fmtNum(sm.bloodTotals.end);
-      }
       refreshReturnFigures(root,sm);
     });
   });
+  const carryOpen=root.querySelector('[data-carry-blood-open]');
+  if(carryOpen)carryOpen.onclick=()=>{
+    if(!canEdit())return UI.toast('This monthly return is read-only',{type:'warn'});
+    const result=S.reportBloodCarryForwardApply&&S.reportBloodCarryForwardApply(pickMonth());
+    if(!result||!result.ok)return UI.toast('No calculable previous closing balances are available to carry forward',{type:'warn'});
+    const count=result.groups.length;
+    UI.toast('Carried '+count+' opening balance'+(count===1?'':'s')+' from '+monthLabel(result.previousKey)+'; existing openings were left unchanged and unavailable balances stayed blank',{type:'ok',duration:6500});
+    renderInner(root);
+  };
   root.querySelectorAll('[data-meta]').forEach(inp=>{
     inp.addEventListener('change',()=>{ if(canEdit()) S.reportMeta(pickMonth(),inp.dataset.meta,inp.value); });
   });
@@ -540,7 +597,7 @@ function addLineModal(){
 
 /* ——— paint ————————————————————————————————— */
 function head(sm){
-  const list=S.reportMonths();
+  const list=S.reportMonths(),blood=bloodReading(sm.key);
   const opts=(list.length?list:[pickMonth()]).map(k=>'<option value="'+k+'"'+(k===pickMonth()?' selected':'')+'>'+monthLabel(k)+'</option>').join('');
   const onFile=list.filter(key=>reportMonthHasRecord(key,S.reportMonth(key),S.reportMonthSource?S.reportMonthSource(key):'local'));
   const drafts=Math.max(0,list.length-onFile.length);
@@ -584,7 +641,7 @@ function head(sm){
        +' · read-only · saved device figures are unchanged</span>':'')
      +'<span class="pill slate mono" data-strip-tests>'+U.fmtNum(sm.totals.tests)+' tests</span>'
      +'<span class="pill slate mono" data-strip-positives>'+U.fmtNum(sm.totals.qualPositives)+' positives</span>'
-     +'<span class="pill slate mono" data-strip-blood>'+U.fmtNum(sm.bloodTotals.used)+' packs transfused</span>'
+     +'<span class="pill slate mono" data-strip-blood>'+bloodMetricText(blood.metrics.used)+' packs used</span>'
      +'<span class="grow"></span><span class="xs faint">Section IX laboratory · section VIII blood supply</span></div>'
     +fetchedLine();
 }
@@ -923,7 +980,7 @@ function monthTable(){
   if(!all.length) return UI.empty({art:'search',title:'No returns yet',body:'Open a month, or load one from the spreadsheet, and the history starts here.'});
   const rows=[];
   all.forEach((m,i)=>{
-    const prev=all[i+1];
+    const prev=all[i+1],blood=bloodReading(m.key);
     const pct=prev&&prev.tests?Math.round((m.tests-prev.tests)/prev.tests*1000)/10:null;
     const rate=m.qualTests?Math.round(m.positives/m.qualTests*1000)/10:0;
     const population=populationForMonth(m.key),pop=population.value;
@@ -938,11 +995,11 @@ function monthTable(){
       +'<td class="num mono">'+fmtRate(perThousand(m.tests))+'</td>'
       +'<td class="num mono">'+fmtRate(perThousand(m.positives))+'</td>'
       +'<td class="num mono">'+(m.samples?U.fmtNum(m.samples):'—')+'</td>'
-      +'<td class="num mono">'+(m.bloodKnown?U.fmtNum(m.bloodUsed):'—')+'</td>'
-      +'<td class="num mono">'+(m.bloodKnown?U.fmtNum(m.bloodEnd):'—')+'</td>'
+      +'<td class="num mono" title="'+U.esc(bloodMetricNote(blood.metrics.used))+'">'+bloodMetricText(blood.metrics.used)+'</td>'
+      +'<td class="num mono" title="'+U.esc(bloodMetricNote(blood.metrics.end))+'">'+bloodMetricText(blood.metrics.end)+'</td>'
       +'<td class="num">'+(canEdit()&&!(S.hasReportSourceMonth&&S.hasReportSourceMonth(m.key))?'<button class="rep-del" data-delete-month="'+U.esc(m.key)+'" title="Delete '+U.esc(monthLabel(m.key))+' from the record" aria-label="Delete '+U.esc(monthLabel(m.key))+'">'+UI.ic('trash-2',12)+'</button>':'')+'</td></tr>');
   });
-  return '<div class="dt-scroll"><table class="dt rep-hist"><thead><tr><th>Month / source</th><th>Tests</th><th>Change</th><th>Positives</th><th>Positivity</th><th>Population used</th><th>Tests / 1,000</th><th>Positives / 1,000</th><th>Stool samples</th><th>Packs used</th><th>Packs left</th><th></th></tr></thead>'
+  return '<div class="dt-scroll"><table class="dt rep-hist"><thead><tr><th>Month / source</th><th>Tests</th><th>Change</th><th>Positives</th><th>Positivity</th><th>Population used</th><th>Tests / 1,000</th><th>Positives / 1,000</th><th>Stool samples</th><th>Packs used · groups recorded</th><th>Calculated closing · groups complete</th><th></th></tr></thead>'
     +'<tbody>'+rows.join('')+'</tbody></table></div>';
 }
 function populationMonthWarnings(){
@@ -995,6 +1052,15 @@ function populationDataHealthCard(){
     body:entries.length?'<ul class="rep-data-health">'+entries.join('')+'</ul>':'<div class="rep-cmp-none">No missing population values, carried figures, or flagged month-to-month changes are on the loaded source.</div>',
     foot:'<span>Blank cells stay missing; carried values name their earlier source month. Population changes are normally expected in January.</span>'});
 }
+function bloodPeriodMetric(list,field){
+  const monthly=(list||[]).map(month=>bloodReading(month.key).metrics[field]);
+  const complete=monthly.filter(metric=>metric.complete);
+  return {value:complete.length?U.sum(complete,metric=>metric.value):null,complete:complete.length,total:monthly.length};
+}
+function bloodPeriodText(metric){
+  const count=metric.complete||0;
+  return count?U.fmtNum(metric.value)+' · '+count+'/'+metric.total+' complete months':'— · 0/'+metric.total+' complete months';
+}
 function yearTable(){
   const r=S.reportRollup(),keys=S.reportMonths().slice().sort(),byYear=Object.create(null);
   keys.forEach(key=>{
@@ -1021,23 +1087,26 @@ function yearTable(){
       +'<td class="num mono">'+changeText+'</td><td class="num mono">'+pctText+'</td>'
       +'<td title="'+U.esc(provenance)+'">'+U.esc(provenance)+'</td></tr>';
   }).join('');
-  const row=(x,unit,prev)=>{
+  const row=(x,prev)=>{
     const pct=prev&&prev.avg?Math.round((x.avg-prev.avg)/prev.avg*1000)/10:null;
+    const recv=bloodPeriodMetric(x.list,'recv'),used=bloodPeriodMetric(x.list,'used');
     return '<tr><td class="rep-m">'+U.esc(x.key)+'</td><td class="num mono">'+x.months+'</td>'
       +'<td class="num mono">'+U.fmtNum(x.tests)+'</td><td class="num mono">'+U.fmtNum(x.avg)+'</td>'
       +'<td class="num">'+dirTag(pct)+'</td><td class="num mono">'+x.positivity+'%</td>'
-      +'<td class="num mono">'+U.fmtNum(x.bloodRecv)+'</td><td class="num mono">'+U.fmtNum(x.bloodUsed)+'</td></tr>';
+      +'<td class="num mono" title="Complete eight-group months only">'+bloodPeriodText(recv)+'</td>'
+      +'<td class="num mono" title="Complete eight-group months only">'+bloodPeriodText(used)+'</td></tr>';
   };
-  const body=list=>list.map((x,i)=>row(x,'',list[i+1])).join('');
-  return '<div class="dt-scroll"><table class="dt rep-hist"><thead><tr><th>Year</th><th>Months</th><th>Tests</th><th>Average a month</th><th>Change</th><th>Positivity</th><th>Packs received</th><th>Packs used</th></tr></thead><tbody>'
+  const body=list=>list.map((x,i)=>row(x,list[i+1])).join('');
+  return '<div class="dt-scroll"><table class="dt rep-hist"><thead><tr><th>Year</th><th>Months</th><th>Tests</th><th>Average a month</th><th>Change</th><th>Positivity</th><th>Received · complete-month subtotal</th><th>Used · complete-month subtotal</th></tr></thead><tbody>'
     +body(r.years)+'</tbody></table></div>'
     +'<h4 style="margin:14px 0 5px">Catchment population by calendar year</h4>'
     +'<div class="dt-scroll"><table class="dt rep-hist" aria-label="Annual catchment population"><thead><tr><th>Year</th><th>Population</th><th>Change vs previous year</th><th>Change %</th><th>Source tab / cell</th></tr></thead><tbody>'
     +annualRows+'</tbody></table></div>'
     +'<p class="xs faint" style="margin:6px 0">The first stated figure in each year is shown. Carried and missing values are not treated as independent annual observations; provenance names the original tab and cell.</p>'
     +'<div class="xs faint" style="margin-top:8px">Financial year (July–June) as the district reports it:</div>'
-    +'<div class="dt-scroll"><table class="dt rep-hist" style="margin-top:4px"><thead><tr><th>Financial year</th><th>Months</th><th>Tests</th><th>Average a month</th><th>Change</th><th>Positivity</th><th>Packs received</th><th>Packs used</th></tr></thead><tbody>'
-    +body(r.fy.slice().reverse())+'</tbody></table></div>';
+    +'<div class="dt-scroll"><table class="dt rep-hist" style="margin-top:4px"><thead><tr><th>Financial year</th><th>Months</th><th>Tests</th><th>Average a month</th><th>Change</th><th>Positivity</th><th>Received · complete-month subtotal</th><th>Used · complete-month subtotal</th></tr></thead><tbody>'
+    +body(r.fy.slice().reverse())+'</tbody></table></div>'
+    +'<p class="xs faint" style="margin-top:7px">Blood volume subtotals include only months with complete figures for all eight groups for that measure. Incomplete months are excluded, not treated as zero.</p>';
 }
 // HMIS numbers locate rows on the return; they are not part of the test name.
 function testLabel(line){
@@ -1137,7 +1206,7 @@ function sectionsOverTime(){
     +'</tbody></table></div>';
 }
 function analysisTab(sm){
-  const all=S.reportSeries();
+  const all=S.reportSeries(),blood=bloodReading(sm.key);
   const deltas=S.reportDeltaSeries();
   const cur=deltas.find(x=>x.key===sm.key)||{};
   return historyStatus()+'<div class="rep-panel">'
@@ -1163,21 +1232,23 @@ function analysisTab(sm){
     +'</div>'
     +'<div style="margin-top:14px">'+compareTestsCard(sm)+'</div>'
     +'<div style="margin-top:14px">'+groupTrendCard()+'</div>'
-    +(all.length>1?('<div class="grid-12" style="gap:14px;margin-top:14px">'
+    +(all.length?('<div class="grid-12" style="gap:14px;margin-top:14px">'
       +'<div class="c6">'+UI.card({title:'Positivity through the months',sub:'Positive results as a share of the qualitative tests in the same month',icon:'chart-pie',
         body:'<div id="repPositivity"></div>',
         foot:'<span>'+(cur.positivesChange!=null?('positives '+(cur.positivesChange>0?'+':'')+U.fmtNum(cur.positivesChange)+' on '+U.esc(monthLabel(cur.prevKey))):'')+'</span>'
           +'<span class="mono">'+U.fmtNum(sm.totals.qualPositives)+' positive</span>'})+'</div>'
-      +'<div class="c6">'+UI.card({title:'The blood bank over time',sub:'Packs received and transfused, month by month',icon:'droplet',
+      +'<div class="c6">'+UI.card({title:'The blood bank over time',sub:'Packs received and used · complete eight-group monthly totals only',icon:'droplet',
         body:'<div id="repBloodTrend"></div>',
         foot:'<span>'+(function(){
             const missing=all.filter(m=>!m.bloodKnown).map(m=>m.label);
-            return missing.length
-              ? 'No blood-supply block for '+missing.slice(0,3).join(', ')+(missing.length>3?' and '+(missing.length-3)+' more':'')
-                +' — load the workbook again and section VIII comes in with it'
-              : 'Opening + received − used − expired − returned = closing';
+            const partial=all.filter(m=>m.bloodKnown&&(m.bloodRecv===null||m.bloodUsed===null)).map(m=>m.label);
+            const notes=[];
+            if(missing.length)notes.push('No blood-supply block for '+missing.slice(0,3).join(', ')+(missing.length>3?' and '+(missing.length-3)+' more':'')+' — load the workbook again and section VIII comes in with it');
+            if(partial.length)notes.push(partial.length+' month'+(partial.length===1?' has':'s have')+' incomplete group figures and is left out of the trend');
+            if(!notes.length)notes.push('All plotted monthly totals require recorded figures for all eight groups.');
+            return notes.join(' · ');
           })()+'</span>'
-          +'<span class="mono">'+(sm.bloodKnown?U.fmtNum(sm.bloodTotals.used)+' packs used this month':'no blood bank on file')+'</span>'})+'</div>'
+          +'<span class="mono">'+(blood.metrics.used.known?bloodMetricText(blood.metrics.used)+' packs used this month':'no blood-bank figures recorded')+'</span>'})+'</div>'
     +'</div>'):'')
     +mapCard(sm.key)
     +'<div class="grid-12" style="gap:14px;margin-top:14px">'
@@ -1212,18 +1283,21 @@ function drawHistoryCharts(root,sm){
   }
   /* positivity: positive results as a share of that month's qualitative tests */
   const pos=root.querySelector('#repPositivity');
-  if(pos&&all.length>1){
+  if(pos&&all.length<2)pos.innerHTML='<div class="rep-cmp-none">At least two monthly returns are needed to draw a positivity trend.</div>';
+  else if(pos){
     C.line(pos,{id:'repPositivity',height:200,padLeft:52,zeroBase:true,yFmt:v=>Math.round(v)+'%',
       series:[{name:'Positivity',color:'var(--rose-400)',values:all.map(m=>m.qualTests?Math.round(m.positives/m.qualTests*1000)/10:null)}],
       labels:all.map(m=>m.label)});
   }
   /* the blood bank, received against transfused */
   const bl=root.querySelector('#repBloodTrend');
-  if(bl&&all.length>1){
-    C.line(bl,{id:'repBloodTrend',height:200,padLeft:44,
-      series:[{name:'Received',color:'var(--gold)',values:all.map(m=>m.bloodKnown?m.bloodRecv:null)},
-              {name:'Transfused',color:'var(--teal-400)',values:all.map(m=>m.bloodKnown?m.bloodUsed:null)}],
-      labels:all.map(m=>m.label)});
+  if(bl){
+    const series=[
+      {name:'Received',color:'var(--gold)',values:all.map(m=>m.bloodRecv)},
+      {name:'Used',color:'var(--teal-400)',values:all.map(m=>m.bloodUsed)}
+    ].filter(item=>item.values.filter(value=>value!==null).length>=2);
+    if(!series.length)bl.innerHTML='<div class="rep-cmp-none">Not enough complete monthly figures to draw a trend. At least two months with all eight groups recorded for a measure are required; partial values remain gaps.</div>';
+    else C.line(bl,{id:'repBloodTrend',height:200,padLeft:44,series,labels:all.map(m=>m.label)});
   }
   const bg=root.querySelector('#repBloodGroup');
   if(bg) bg.onchange=()=>{bloodTrendGroup=bg.value;renderInner(root);};
@@ -2219,22 +2293,38 @@ function deleteMonthModal(key){
 function newMonthModal(){
   if(!canEdit()) return UI.toast('Sign in to open a month',{type:'warn'});
   const next=(function(){ const last=months()[0]; const d=U.parseISO(last+'-01'); d.setMonth(d.getMonth()+1); return d.toISOString().slice(0,7); })();
-  UI.modal({title:'Open a month',sub:'The form keeps its lines; only the figures start empty.',width:'min(460px,100%)',
+  UI.modal({title:'Open a month',sub:'The form keeps its lines; examination figures start empty. Blood opening balances can be carried forward when available.',width:'min(460px,100%)',
     body:'<div class="form-grid"><div class="field span2"><label>Month</label><input class="input mono" type="month" id="nmKey" value="'+next+'"></div><div class="field span2" id="nmPopulationField"><label>Catchment population for this calendar year (optional)</label><input class="input mono" type="number" min="0" max="1000000000" step="1" id="nmPopulation"></div></div>'
-      +'<div class="hint" style="margin-top:8px">Test and blood figures start empty. Population is not copied from another month; the workbook source records its own figure, or a blank that needs follow-up.</div>',
+      +'<div class="hint nm-carry-hint" id="nmCarryField" hidden><label><input type="checkbox" id="nmCarry" checked> <b data-nm-carry-label></b></label><div class="xs faint">Only blank openings are filled from calculable, non-shortfall previous closings. Existing figures and unknown balances are left unchanged; uncheck to leave openings blank.</div></div>'
+      +'<div class="hint" style="margin-top:8px">Test figures start empty. When available, the previous calendar month’s calculated closing balances can be carried into blank openings. Population is not copied from another month; use the workbook figure or leave it blank for follow-up.</div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>Open the month</button>',
     onMount:(el,close)=>{
       const month=el.querySelector('#nmKey'), pop=el.querySelector('#nmPopulation'), field=el.querySelector('#nmPopulationField');
+      const carryField=el.querySelector('#nmCarryField'),carry=el.querySelector('#nmCarry'),carryLabel=el.querySelector('[data-nm-carry-label]');
       const showPopulation=()=>{field.hidden=!month.value.endsWith('-01');};
-      month.addEventListener('change',showPopulation); showPopulation();
+      const showCarry=()=>{
+        const key=month.value,isNew=!!key&&S.reportMonths().indexOf(key)<0;
+        const check=S.reportBloodCarryForward?S.reportBloodCarryForward(key):null;
+        const eligible=(check&&check.groups||[]).filter(row=>row.status==='opening-missing'&&row.expectedOpening!==null);
+        const allowed=isNew&&eligible.length&&!(S.hasReportSourceMonth&&S.hasReportSourceMonth(key));
+        carryField.hidden=!allowed;
+        carry.checked=!!allowed;
+        if(allowed)carryLabel.textContent='Carry forward '+eligible.length+' opening balance'+(eligible.length===1?'':'s')+' from '+monthLabel(check.previousKey);
+      };
+      month.addEventListener('change',()=>{showPopulation();showCarry();});
+      showPopulation(); showCarry();
       el.querySelector('[data-save]').onclick=()=>{
         const k=month.value;
         if(!k) return UI.toast('Choose a month',{type:'warn'});
         if(k.endsWith('-01')&&pop.value!==''&&(!Number.isSafeInteger(Number(pop.value))||Number(pop.value)<0||Number(pop.value)>1000000000)) return UI.toast('Enter a valid population',{type:'warn'});
         const population=k.endsWith('-01')&&pop.value!==''?Number(pop.value):null;
+        const carryOnOpen=!carryField.hidden&&carry.checked;
         S.commit(db=>{ db.reporting=db.reporting||{lines:[],months:{}}; if(!db.reporting.months[k]) db.reporting.months[k]={month:k,meta:population===null?{}:{catchment:population},values:{},blood:{},notes:''}; },
           {action:'report.month',entity:'reporting',entityId:k,detail:'Monthly return opened for '+k});
-        monthKey=k; close(); UI.toast('Return opened for '+monthLabel(k),{type:'ok'}); renderInner(rootEl);
+        const carried=carryOnOpen&&S.reportBloodCarryForwardApply?S.reportBloodCarryForwardApply(k):null;
+        monthKey=k; close();
+        UI.toast('Return opened for '+monthLabel(k)+(carried&&carried.ok?' · carried '+carried.groups.length+' opening balance'+(carried.groups.length===1?'':'s')+' from '+monthLabel(carried.previousKey):''),{type:'ok',duration:6500});
+        renderInner(rootEl);
       };
     }});
 }

@@ -3,13 +3,13 @@
    Strategy: precache the shell + core, stale-while-revalidate for modules,
    navigation fallback to index.html so deep links work with no network.
    ========================================================================== */
-const VERSION = 'v6.9.265';
+const VERSION = 'v6.9.266';
 const SHELL = 'lab-shell-' + VERSION;
 const RUNTIME = 'lab-runtime-' + VERSION;
 
 /* What the console needs to *open*: the shell, the four stylesheets, the twelve core
    modules, the two icons and the two fonts the first screen actually draws.
-   Everything else — the sixteen screens (847 KB), the export engine (91 KB), the
+   Everything else — the seventeen screens (about 869 KB), the export engine (91 KB), the
    register sheets and the nine remaining font files — is fetched the first time it is
    used, and kept by the runtime cache from then on. Precache used to include all of it,
    which meant a first visit downloaded about 2.5 MB in the background while the page
@@ -20,37 +20,37 @@ const RUNTIME = 'lab-runtime-' + VERSION;
 const CORE = [
   './',
   './index.html',
-  './assets/js/core/github-pages-redirect.js?v=6.9.265',
+  './assets/js/core/github-pages-redirect.js?v=6.9.266',
   './reset.html',  // The standalone recovery utility must survive an offline shell failure.
   './manifest.json',
-  './assets/css/tokens.css?v=6.9.265',
-  './assets/css/app.css?v=6.9.265',
-  './assets/css/splash.css?v=6.9.265',
-  './assets/css/modules.css?v=6.9.265',
-  './assets/css/landing.css?v=6.9.265',
-  './assets/data/plan-archive.js?v=6.9.265',
-  './assets/js/core/icons.js?v=6.9.265',
-  './assets/js/core/seed.js?v=6.9.265',
-  './assets/js/core/utils.js?v=6.9.265',
-  './assets/js/core/store.js?v=6.9.265',
-  './assets/js/core/ui.js?v=6.9.265',
-  './assets/js/core/charts.js?v=6.9.265',
-  './assets/js/core/sheets.js?v=6.9.265',
-  './assets/js/core/crypto.js?v=6.9.265',
-  './assets/js/core/device-backup.js?v=6.9.265',
-  './assets/js/core/i18n.js?v=6.9.265',
-  './assets/js/core/auth.js?v=6.9.265',
-  './assets/js/core/auth-adapter.js?v=6.9.265',
-  './assets/js/core/login-page.js?v=6.9.265',
-  './assets/js/core/landing.js?v=6.9.265',
-  './assets/js/core/shared.js?v=6.9.265',
-  './assets/js/core/bff-client.js?v=6.9.265',
-  './assets/js/core/shell.js?v=6.9.265',
-  './assets/js/core/admin-transport.js?v=6.9.265',
-  './assets/js/core/sync.js?v=6.9.265',
-  './assets/js/core/private-names.js?v=6.9.265',
-  './assets/js/core/boot.js?v=6.9.265',
-  './assets/js/core/watchdog.js?v=6.9.265',
+  './assets/css/tokens.css?v=6.9.266',
+  './assets/css/app.css?v=6.9.266',
+  './assets/css/splash.css?v=6.9.266',
+  './assets/css/modules.css?v=6.9.266',
+  './assets/css/landing.css?v=6.9.266',
+  './assets/data/plan-archive.js?v=6.9.266',
+  './assets/js/core/icons.js?v=6.9.266',
+  './assets/js/core/seed.js?v=6.9.266',
+  './assets/js/core/utils.js?v=6.9.266',
+  './assets/js/core/store.js?v=6.9.266',
+  './assets/js/core/ui.js?v=6.9.266',
+  './assets/js/core/charts.js?v=6.9.266',
+  './assets/js/core/sheets.js?v=6.9.266',
+  './assets/js/core/crypto.js?v=6.9.266',
+  './assets/js/core/device-backup.js?v=6.9.266',
+  './assets/js/core/i18n.js?v=6.9.266',
+  './assets/js/core/auth.js?v=6.9.266',
+  './assets/js/core/auth-adapter.js?v=6.9.266',
+  './assets/js/core/login-page.js?v=6.9.266',
+  './assets/js/core/landing.js?v=6.9.266',
+  './assets/js/core/shared.js?v=6.9.266',
+  './assets/js/core/bff-client.js?v=6.9.266',
+  './assets/js/core/shell.js?v=6.9.266',
+  './assets/js/core/admin-transport.js?v=6.9.266',
+  './assets/js/core/sync.js?v=6.9.266',
+  './assets/js/core/private-names.js?v=6.9.266',
+  './assets/js/core/boot.js?v=6.9.266',
+  './assets/js/core/watchdog.js?v=6.9.266',
   './assets/favicon-32.png',
   './assets/favicon-192.png',
   './assets/favicon-512.png',
@@ -60,9 +60,9 @@ const CORE = [
 
 /* The rest, brought in after the first screen is open (see the WARM message). */
 const LATER = [
-  './assets/js/core/xlsxread.js?v=6.9.265',
-  './assets/js/core/training-maps.js?v=6.9.265',
-  './assets/data/rwanda-districts.geojson?v=6.9.265',
+  './assets/js/core/xlsxread.js?v=6.9.266',
+  './assets/js/core/training-maps.js?v=6.9.266',
+  './assets/data/rwanda-districts.geojson?v=6.9.266',
   './assets/fonts/inter-latin-500-normal.woff2',
   './assets/fonts/inter-latin-600-normal.woff2',
   './assets/fonts/inter-latin-700-normal.woff2',
@@ -71,10 +71,10 @@ const LATER = [
   './assets/fonts/ibm-plex-mono-latin-600-normal.woff2'
 ];
 
-/* The sixteen console screens, by name. Their URLs carry the version, so they are the
+/* The seventeen console screens, by name. Their URLs carry the version, so they are the
    same strings the shell asks for and a cached copy can never answer with the wrong one. */
 const MODULES = [
-  'dash', 'samples', 'stock', 'report', 'training', 'revenue', 'roster',
+  'dash', 'samples', 'stock', 'report', 'transfusion', 'training', 'revenue', 'roster',
   'leave', 'eqa', 'pbf', 'quality', 'equipment', 'staff',
   'security', 'design', 'roadmap'
 ];

@@ -441,6 +441,15 @@
 .fifo-next .lr-title{color:var(--text-strong);font-weight:600}
 .fifo-ring .avatar,.avatar.fifo-ring{box-shadow:0 0 0 2px var(--gold),0 0 0 4px rgba(201,168,76,.22);border-radius:50%}
 .fifo-ring{position:relative}
+.training-fifo-help{margin-bottom:10px;border:1px solid var(--border);border-radius:9px;background:var(--surface-2)}
+.training-fifo-help>summary{display:flex;align-items:center;gap:8px;min-height:42px;padding:9px 12px;cursor:pointer;list-style:none;color:var(--text-strong);font-size:11.5px;font-weight:650}
+.training-fifo-help>summary::-webkit-details-marker{display:none}
+.training-fifo-help>summary::before{content:"+";display:grid;place-items:center;flex:none;width:20px;height:20px;border:1px solid var(--border);border-radius:6px;color:var(--gold);font-size:15px;line-height:1}
+.training-fifo-help[open]>summary::before{content:"−"}
+.training-fifo-help>summary:focus-visible{outline:2px solid var(--gold-bright);outline-offset:2px;border-radius:8px}
+.training-fifo-help-content{padding:0 13px 9px;border-top:1px solid var(--border);color:var(--text-muted);font-size:11px;line-height:1.55}
+.training-fifo-help-content p{margin:8px 0}
+.training-fifo-help-content p:last-child{margin-bottom:2px}
 
 
 /* ——— Who is on leave now ————————————————————————————— */
@@ -1293,6 +1302,14 @@ body{font-family:var(--font-ui);background:var(--bg);color:var(--text)}
 .rep-card .card-head{align-items:center;gap:10px}
 .rep-card .card-head .card-tool{flex-wrap:wrap;justify-content:flex-end}
 .rep-card .card-tool .btn{min-height:31px}
+.rep-blood [data-blood-usage]{max-width:270px;white-space:normal;text-align:center;line-height:1.35}
+.rep-blood .rep-carry-blood{white-space:nowrap}
+.rep-blood .rep-carry-blood[hidden]{display:none!important}
+.nm-carry-hint{margin-top:10px;padding:9px 11px;border:1px solid var(--border-gold);border-radius:8px;background:var(--surface-2);color:var(--text-muted)}
+.nm-carry-hint[hidden]{display:none!important}
+.nm-carry-hint label{display:flex;align-items:flex-start;gap:8px;color:var(--text-strong);cursor:pointer}
+.nm-carry-hint input{flex:none;margin:2px 0 0;accent-color:var(--gold)}
+.nm-carry-hint .xs{display:block;margin:5px 0 0 24px;line-height:1.4}
 .rep-compact-note{display:flex;align-items:flex-start;gap:8px;margin:2px 0 9px;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2);color:var(--text-dim);font-size:10.5px;line-height:1.45}
 .rep-compact-mark{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:5px;background:var(--surface-3);color:var(--gold)}
 .rep-exam-toggle{white-space:nowrap}
@@ -1330,3 +1347,69 @@ body{font-family:var(--font-ui);background:var(--bg);color:var(--text)}
   .rep-card .card-tool .btn{flex:1 1 auto}
 }
 @media(prefers-reduced-motion:reduce){.rep-win-chip{transition:none}}
+
+/* Blood transfusion analysis: source-first, responsive, with missing values explicit. */
+.transfusion-page-head{align-items:flex-start;gap:16px;margin-bottom:12px}
+.transfusion-page-head>.actions{display:flex;align-items:flex-end;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.transfusion-month-picker{display:grid;gap:4px;min-width:160px}
+.transfusion-month-picker .select{min-width:160px}
+.transfusion-status{display:flex;align-items:flex-start;gap:8px;flex-direction:column;margin:0 0 13px;padding:10px 13px;border:1px solid var(--border);border-left:3px solid var(--info);border-radius:9px;background:var(--surface-2);color:var(--text-muted);font-size:11px;line-height:1.45}
+.transfusion-status b{color:var(--text-strong);font-size:12px}
+.transfusion-status.complete{border-left-color:var(--pos);background:var(--pos-soft)}
+.transfusion-status.partial{border-left-color:var(--warn);background:var(--warn-soft)}
+.transfusion-status.missing{border-left-color:var(--text-faint)}
+.transfusion-kpis .kpi-foot{align-items:flex-start}
+.transfusion-kpis .kpi-foot>div{min-width:0}
+.transfusion-coverage-number{display:flex;align-items:baseline;gap:7px;margin-bottom:8px;color:var(--text-muted);font-size:11px}
+.transfusion-coverage-number b{color:var(--text-strong);font-family:var(--font-mono);font-size:24px;line-height:1}
+.transfusion-progress{height:7px;overflow:hidden;border-radius:99px;background:var(--surface-3)}
+.transfusion-progress i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--teal-400),var(--gold));transition:width .3s ease}
+.transfusion-coverage-meta{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;color:var(--text-muted);font-size:10px}
+.transfusion-definition{margin:10px 0 0;color:var(--text-faint);font-size:10.5px;line-height:1.5}
+.transfusion-ratio-row{padding:7px 0;border-bottom:1px solid var(--border)}
+.transfusion-ratio-row:last-of-type{border-bottom:0}
+.transfusion-ratio-row>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;align-items:baseline}
+.transfusion-ratio-row span{color:var(--text-muted);font-size:11px}
+.transfusion-ratio-row b{color:var(--text-strong);font-family:var(--font-mono);font-size:16px;text-align:right}
+.transfusion-ratio-row small{grid-column:1/-1;color:var(--text-faint);font-size:10px;line-height:1.4}
+.transfusion-group-use #transfusionUseByGroup{min-height:84px}
+.transfusion-trend-legend{display:flex;gap:9px 14px;flex-wrap:wrap;margin:0 0 8px;color:var(--text-muted);font-size:10px}
+.transfusion-trend-legend span{display:inline-flex;align-items:center;gap:5px}
+.transfusion-trend-legend i{width:9px;height:9px;border-radius:50%}
+.transfusion-chart-state{display:grid;gap:5px;min-height:116px;align-content:center;padding:13px 15px;border:1px dashed var(--border-strong);border-radius:8px;background:var(--surface-2);color:var(--text-muted);font-size:11px;line-height:1.5}
+.transfusion-chart-state b{color:var(--text-strong);font-size:12px}
+.transfusion-table-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.transfusion-table{width:100%;border-collapse:collapse;font-size:11px}
+.transfusion-table th,.transfusion-table td{padding:7px 9px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle}
+.transfusion-table thead th{position:sticky;top:0;background:var(--surface-2);color:var(--text-muted);font-size:10px;font-weight:650;line-height:1.35}
+.transfusion-table thead th span{font-weight:500;color:var(--text-faint)}
+.transfusion-table tbody th{font-weight:600}
+.transfusion-table caption{caption-side:top}
+.transfusion-ledger-table{min-width:940px}
+.transfusion-comparison-table{min-width:740px}
+.transfusion-group-name{color:var(--text-strong);font-family:var(--font-mono);font-size:12px}
+.transfusion-ledger-table tfoot th,.transfusion-ledger-table tfoot td{border-top:2px solid var(--border-strong);background:var(--surface-2);font-weight:650}
+.transfusion-ledger-table tfoot td>span:first-child{display:block;font-family:var(--font-mono);font-size:11px}
+.transfusion-coverage-count{display:block;margin-top:2px;color:var(--text-faint);font-size:9px;white-space:nowrap}
+.transfusion-missing{color:var(--text-faint)}
+.transfusion-partial{color:var(--warn);font-size:10px;font-variant-numeric:tabular-nums}
+.transfusion-delta{font-size:10px;font-variant-numeric:tabular-nums}
+.transfusion-delta.up{color:var(--warn)}
+.transfusion-delta.down{color:var(--pos)}
+.transfusion-delta.flat{color:var(--text-muted)}
+.transfusion-shortfall th,.transfusion-shortfall td{background:var(--crit-soft)}
+.transfusion-shortfall .transfusion-group-name,.transfusion-shortfall td:last-child{color:var(--crit)}
+.transfusion-ledger-grid .card-foot{flex-wrap:wrap;gap:7px 14px}
+@media(max-width:760px){
+  .transfusion-page-head>.actions{justify-content:flex-start;width:100%}
+  .transfusion-month-picker{flex:1 1 160px}
+  .transfusion-month-picker .select{width:100%}
+  .transfusion-status{padding:9px 10px}
+  .transfusion-coverage-meta{display:grid;gap:4px}
+}
+.transfusion-carry-summary{display:flex;align-items:flex-start;gap:5px 12px;flex-wrap:wrap;margin:0 0 10px;padding:8px 10px;border:1px solid var(--border);border-radius:7px;background:var(--surface-2);color:var(--text-muted);font-size:10.5px;line-height:1.45}
+.transfusion-carry-summary b{color:var(--text-strong);font-size:11px}
+.transfusion-carry-table{min-width:650px}
+.transfusion-carry-match{color:var(--pos);font-weight:600}
+.transfusion-carry-warn{color:var(--warn);font-weight:600}
+@media(prefers-reduced-motion:reduce){.transfusion-progress i{transition:none}}

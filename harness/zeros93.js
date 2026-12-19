@@ -56,6 +56,8 @@ const click=el=>el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('cl
   await go('#/reports'); await tick(400);
   const sel=doc.querySelector('#repMonth');
   if(sel){ sel.value='2026-11'; sel.dispatchEvent(new w.Event('change')); await tick(400); }
+  const expand=doc.querySelector('[data-toggle-examinations]');
+  if(expand){click(expand);await tick(200);}
   const cell=(lineId,field)=>doc.querySelector('.rep-in[data-line="'+lineId+'"][data-field="'+field+'"]');
   const total=(lineId)=>doc.querySelector('[data-total="'+lineId+'"]');
 
@@ -97,7 +99,7 @@ const click=el=>el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('cl
 
   /* ── 5 · the printed return ─────────────────────────────────────────── */
   /* the real figures are put back, so the page is the one the district receives */
-  S.reportImportMonth('2026-11',m.values,{});
+  S.reportSet('2026-11','x64','total',1364);
   w.TextEncoder=require('util').TextEncoder;
   const pages=w.LS.sheets.reportSheets(S.reportSummary('2026-11'));
   const svg=pages.join('');
@@ -120,6 +122,7 @@ const click=el=>el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('cl
   ok(!/—/.test(sheetXml),'the workbook carries no dash in place of a figure');
   ok(!/\u2014/.test(sheetXml),'nor an escaped one');
   ok(/<v>0<\/v>/.test(sheetXml),'a written 0 is a 0 in the workbook too');
+  ok(sheetXml.includes('2/8'),'the workbook labels partial blood totals with group coverage');
 
   /* ── 6 · the rules reach the source, so a later edit cannot undo them ─ */
   const fs=require('fs'), path=require('path');

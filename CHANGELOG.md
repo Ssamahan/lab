@@ -1,3 +1,8 @@
+# v6.9.266
+
+- Add Blood Transfusion reconciliation and analysis with completeness-aware blood-group balances, shortfall evidence, blank-only carry-forward, coverage labels, and monthly report/print/export support.
+- Replace placeholder Training KPI comparisons and trends with matched fiscal-year comparisons and evidence-gated monthly trends; correct FIFO ordering by current wait and prior-session gap while preserving the manager-confirmed starting order.
+
 # v6.9.265
 
 - Open Training Revenue on its Training dashboard first; keep Combined and Travel dashboards available as following views.

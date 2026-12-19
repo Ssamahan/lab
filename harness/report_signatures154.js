@@ -1,7 +1,10 @@
 const {boot,ok,done}=require('./env');
 (async()=>{
  const {w}=await boot('#/dash');w.TextEncoder=TextEncoder;w.LS.sync.stopLive();await w.LS.shell.ensureCore('sheets');
- const S=w.LS.store,SH=w.LS.sheets;const rep=S.reportSummary('2026-10');
+ const S=w.LS.store,SH=w.LS.sheets;
+ S.commit(db=>{db.reporting=db.reporting||{lines:[],months:{}};db.reporting.months['2026-10']={month:'2026-10',meta:{},values:{x64:{total:10855}},blood:{},notes:''};},{action:'test.report-signatures-fixture'});
+ S.clearPending();
+ const rep=S.reportSummary('2026-10');
  const before=JSON.stringify(S.db().reporting);const pages=SH.reportSheets(rep);const all=pages.join(''),last=pages[pages.length-1];
  ok(last.includes('Prepared by')&&last.includes('Kelvin SAMAHANI')&&last.includes('Laboratory Manager'),'export names Kelvin as preparer');
  ok(last.includes('Validated by')&&last.includes('Francois Xavier NTAMUGABUMWE')&&last.includes('Data Manager'),'export names Francois as validator');

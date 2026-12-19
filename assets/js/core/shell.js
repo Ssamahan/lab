@@ -4,12 +4,12 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.265';
+const APP_VERSION='6.9.266';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
   dash:'layout-dashboard', samples:'flask-conical', stock:'package', training:'graduation-cap', revenue:'wallet',
-  reports:'clipboard-list', roster:'calendar-days', leave:'calendar-clock', eqa:'target', pbf:'award', quality:'shield-check',
+  reports:'clipboard-list', transfusion:'droplet', roster:'calendar-days', leave:'calendar-clock', eqa:'target', pbf:'award', quality:'shield-check',
   equipment:'microscope', staff:'users', security:'lock', design:'palette', roadmap:'rocket'
 };
 const ROUTES={
@@ -17,6 +17,7 @@ const ROUTES={
   samples:{title:'Referred Samples',sub:'Register · chain of custody · manifest · TAT',group:'Operations',icon:ICON.samples,file:'samples'},
   stock:{title:'Stock & Supplies',sub:'Consumables · lots · expiry · forecasts',group:'Operations',icon:ICON.stock,file:'stock'},
   reports:{title:'Monthly Reports',sub:'HMIS return · the form, the analysis, the export',group:'Operations',icon:ICON.reports,file:'report'},
+  transfusion:{title:'Blood Transfusion',sub:'Blood-bank returns · eight groups · receipts, use, losses & reconciliation',group:'Operations',icon:ICON.transfusion,file:'transfusion'},
   training:{title:'Training Roster',sub:'FIFO queue · registry · competency history',group:'People',icon:ICON.training,file:'training'},
   revenue:{title:'Training Revenue',sub:'Expenses · reimbursements · balance',group:'People',icon:ICON.revenue,file:'revenue',permission:'revenue'},
   roster:{title:'Working Plan',sub:'Shift grid · coverage · fairness',group:'Scheduling',icon:ICON.roster,file:'roster'},
@@ -750,7 +751,8 @@ function shortcutMeta(){
 }
 SH.releaseNotes=function(){
   const rows=[
-    ['6.1','Register depth','12-month throughput, weekly service roster, editable sample/equipment records, past maintenance, EQA round entry, question-level PBF visits and custom training expenses.','current'],
+    [APP_VERSION,'Blood Transfusion & training rotation','Completeness-aware blood-bank reconciliation and reporting, with evidence-based training KPIs and a FIFO queue ordered by waiting time.','current'],
+    ['6.1','Register depth','12-month throughput, weekly service roster, editable sample/equipment records, past maintenance, EQA round entry, question-level PBF visits and custom training expenses.','prev'],
     ['6.0','Flagship console','New shell, 15 modules, Ink/Porcelain themes, command palette, Kigali clock, security center, design system and this roadmap.','prev'],
     ['5.3','Register depth','Referred-sample manifest printing, stock lot drill-down, leave Gantt, PBF draft scores.','prev'],
     ['5.0','Quality layer','ISO 15189 checklist, SOP register, incident log, EQA z-scores with traffic lights.','prev'],

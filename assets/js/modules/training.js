@@ -76,16 +76,56 @@ function scope(){
   return S.db().trainings.filter(t=>!q || [t.title,t.trainer,t.organizer,t.location,t.facilityName,t.facilityType,t.fieldCatchment,t.start,t.end,(t.fieldCenters||[]).join(' '),(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join(' ')].join(' ').toLowerCase().indexOf(q.toLowerCase())>=0);
 }
 function kpis(){
-  const db=S.db(); const active=S.activeStaff();
-  const year=U.fyLabel().slice(0,4);
-  const ytd=db.trainings.filter(t=>completedTraining(t)&&String(t.start).startsWith(year));
-  const certified=db.trainings.filter(t=>completedTraining(t)&&certGiven(t)).length;
+  const db=S.db(),active=S.activeStaff(),today=U.todayISO(),fy=U.fyInfo(today);
+  const year=Number(fy.start.slice(0,4));
+  const priorStart=(year-1)+'-07-01';
+  const priorEnd=(function(){
+    const parts=today.split('-').map(Number),year=parts[0]-1,month=parts[1],day=parts[2];
+    const lastDay=new Date(Date.UTC(year,month,0)).getUTCDate();
+    return year+'-'+String(month).padStart(2,'0')+'-'+String(Math.min(day,lastDay)).padStart(2,'0');
+  })();
+  const completed=db.trainings.filter(t=>completedTraining(t)&&/^\d{4}-\d{2}-\d{2}$/.test(String(t.start||'')));
+  const inRange=(records,start,end)=>records.filter(t=>String(t.start)>=start&&String(t.start)<=end);
+  const current=inRange(completed,fy.start,today),previous=inRange(completed,priorStart,priorEnd);
+  const metric={
+    sessions:{value:rows=>rows.length,active:rows=>rows.length>0,color:'var(--gold)',singular:'session',plural:'sessions'},
+    staff:{value:rows=>U.uniq(rows.flatMap(t=>Array.isArray(t.attendees)?t.attendees:[]).filter(Boolean)).length,
+      active:rows=>rows.some(t=>(t.attendees||[]).some(Boolean)),color:'var(--pos)',singular:'staff member',plural:'staff members'},
+    certified:{value:rows=>rows.filter(certGiven).length,active:rows=>rows.some(certGiven),color:'var(--gold)',singular:'certified session',plural:'certified sessions'}
+  };
+  const monthKeys=(function(){
+    const d=new Date(Date.UTC(+today.slice(0,4),+today.slice(5,7)-1,1)); d.setUTCMonth(d.getUTCMonth()-11);
+    return Array.from({length:12},()=>{const key=d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0');d.setUTCMonth(d.getUTCMonth()+1);return key;});
+  })();
+  const monthRecords=monthKeys.map(key=>({key,rows:completed.filter(t=>String(t.start).slice(0,7)===key)}));
+  const comparison=(spec)=>{
+    const now=spec.value(current),then=spec.value(previous);
+    if(!previous.length)return {value:now,delta:null,note:'FY '+fy.label+' to date · no completed training records in the matched period last FY; comparison unavailable.'};
+    const change=now-then,pct=then===0?null:Math.round(change/then*100);
+    const mark=change>0?'+':'',unit=Math.abs(change)===1?spec.singular:spec.plural;
+    return {value:now,delta:pct,note:'FY '+fy.label+' to date · same period last FY: '+U.fmtNum(then)+' → '+U.fmtNum(now)+' ('+mark+U.fmtNum(change)+' '+unit+(pct===null?' · percentage unavailable from zero':(' · '+(pct>0?'+':'')+pct+'%'))+').' };
+  };
+  const trend=(spec)=>{
+    const values=monthRecords.map(x=>spec.value(x.rows));
+    const activeMonths=monthRecords.filter(x=>spec.active(x.rows)).length;
+    const supported=activeMonths>=2;
+    return {spark:supported?C.spark(values,{color:spec.color}):null,
+      note:supported?'Monthly completed records · last 12 calendar months; months without a matching record show 0 in this register, not proof that unrecorded training did not occur.'
+        :'Monthly trend unavailable · '+(activeMonths?activeMonths+' month has':'no months have')+' matching records in the last 12 calendar months; at least two are needed.'};
+  };
+  const cards=[
+    {key:'sessions',label:'Trainings this FY',icon:'graduation-cap'},
+    {key:'staff',label:'Staff trained this FY',icon:'users'},
+    {key:'certified',label:'Certified sessions this FY',icon:'award'}
+  ].map(item=>{
+    const spec=metric[item.key],cmp=comparison(spec),tr=trend(spec);
+    const note=cmp.note+' · '+tr.note;
+    return '<div class="c3">'+UI.stat({label:item.label,value:cmp.value,icon:item.icon,formatted:'0',delta:cmp.delta,note,spark:tr.spark})+'</div>';
+  });
   const waiting=active.map(s=>waitingDays(s));
-  return '<div class="grid-12 stagger" style="margin-bottom:16px">'
-   +'<div class="c3">'+UI.stat({label:'Trainings this FY',value:ytd.length,icon:'graduation-cap',formatted:'0',delta:12,note:U.sum(ytd,t=>(t.attendees||[]).length)+' attendances',spark:C.spark([3,5,4,7,6,8,7,9,8,10],{color:'var(--gold)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Staff trained',value:U.uniq(db.trainings.filter(completedTraining).flatMap(t=>t.attendees||[])).length,icon:'users',formatted:'0',note:'Across completed sessions',spark:C.spark([2,3,3,4,5,5,6,6,6,6],{color:'var(--pos)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Certified',value:certified,icon:'award',formatted:'0',note:'Sessions that issued certificates',spark:C.spark([1,2,4,5,7,9,10,12,13,14],{color:'var(--gold)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'FIFO wait (max)',value:Math.min(Math.max.apply(null,waiting),999),unit:'days',icon:'hourglass',formatted:'0',note:'Longest since last training',spark:C.spark(waiting.slice(0,10),{color:'var(--amber)'})})+'</div></div>';
+  const maxWait=waiting.length?Math.min(Math.max.apply(null,waiting),999):0;
+  cards.push('<div class="c3">'+UI.stat({label:'FIFO wait (max)',value:maxWait,unit:'days',icon:'hourglass',formatted:'0',note:'Longest current wait among active staff · point-in-time queue snapshot; historical FIFO snapshots are not stored.'})+'</div>');
+  return '<div class="grid-12 stagger training-kpis" style="margin-bottom:16px">'+cards.join('')+'</div>';
 }
 /* A future booking is visible, but it does not spend a FIFO turn before its start
    date. That person stays eligible for an earlier session; only once the planned
@@ -126,24 +166,45 @@ function fifoData(){
       &&!cancelledTraining(t)&&!completedTraining(t)&&String(t.start||'')<=today&&String(t.end||t.start)>=today)
       .sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0]||null;
     return {s,last,days,all,lastAny,why,count:all.length,
-      counted:all.filter(countsForFifo).length,booked:bookedFor(s.id),activeQualifyingBooking,gap:previousGap(s,last)}; })
-    .sort((a,b)=>{
-      // Manager-confirmed queue as at 11 November 2026; later completed turns
-      // and genuinely new staff join behind the existing order, in date order.
-      const baseline=['s5','szy5ldejuej','sik67mpn5sy','s3','s4','s1','s6','s9'];
-      const anchor='2026-11-11';
-      const key=x=>{
-        const i=baseline.indexOf(x.s.id);
-        const lastEnd=x.last&&String(x.last.end||x.last.start);
-        const newer=x.last&&(lastEnd>anchor||typeof x.last.fifoTurnProcessed==='boolean')?lastEnd:null;
-        if(x.activeQualifyingBooking)return '2|'+String(x.activeQualifyingBooking.start)+'|'+String(i<0?999:i).padStart(3,'0');
-        if(newer)return '1|'+newer+'|'+String(i<0?999:i).padStart(3,'0');
-        if(i<0)return '1|'+(x.s.joinDate&&x.s.joinDate>anchor?x.s.joinDate:anchor)+'|'+String(x.s.name);
-        return '0|'+String(i).padStart(3,'0');
-      };
-      return key(a).localeCompare(key(b));
-    });
-  return all;
+      counted:all.filter(countsForFifo).length,booked:bookedFor(s.id),activeQualifyingBooking,gap:previousGap(s,last)}; });
+  /* The manager-confirmed order is the starting queue until the register has a
+     qualifying completed turn. Keep it by both stable ID and name: imported stores
+     may use a different ID for the same staff member. */
+  const baseline=[
+    ['s5','Patrick ISHIMWE'],['szy5ldejuej','Bernadette MUHAWENIMANA'],
+    ['sik67mpn5sy','Jeanne Claudine UWAYISABA'],['s3','Beatrice NGEZEKURE'],
+    ['s4','Aurelie YANSONEYE'],['s1','Kelvin SAMAHANI'],
+    ['s6','Jean Paul NSENGIYUMVA'],['s9','Dieudonne NIYIDUHABYOSE']
+  ];
+  const baselineRank=x=>baseline.findIndex(([id,name])=>x.s.id===id
+    ||String(x.s.name||'').trim().toLowerCase()===name.toLowerCase());
+  const managerOrder=(a,b)=>{
+    const ai=baselineRank(a),bi=baselineRank(b);
+    if(ai!==bi){ if(ai<0)return 1; if(bi<0)return -1; return ai-bi; }
+    return String(a.s.joinDate||'').localeCompare(String(b.s.joinDate||''))
+      ||String(a.s.name||'').localeCompare(String(b.s.name||''));
+  };
+  const hasCompletedTurns=all.some(x=>x.last);
+  return all.sort((a,b)=>{
+    /* A session moves its attendees behind the waiting queue only once it starts. */
+    const activeA=!!a.activeQualifyingBooking,activeB=!!b.activeQualifyingBooking;
+    if(activeA!==activeB)return activeA?1:-1;
+    if(activeA&&activeB)return String(a.activeQualifyingBooking.start).localeCompare(String(b.activeQualifyingBooking.start))||managerOrder(a,b);
+    if(!hasCompletedTurns)return managerOrder(a,b);
+    /* A reconciled turn is newer than imported baseline history; order those turns
+       by their completion dates so the most recently served staff wait at the back. */
+    const processedA=!!(a.last&&typeof a.last.fifoTurnProcessed==='boolean');
+    const processedB=!!(b.last&&typeof b.last.fifoTurnProcessed==='boolean');
+    if(processedA!==processedB)return processedA?1:-1;
+    if(processedA&&processedB)return String(a.last.end||a.last.start).localeCompare(String(b.last.end||b.last.start))||managerOrder(a,b);
+    /* With legacy history on file, longest current wait comes first. A shared last
+       session is resolved by the shorter wait each person had before that session. */
+    const waitA=(a.last||a.s.joinDate)?a.days:-1,waitB=(b.last||b.s.joinDate)?b.days:-1;
+    if(waitA!==waitB)return waitB-waitA;
+    const gapA=Number.isFinite(a.gap)?a.gap:Infinity,gapB=Number.isFinite(b.gap)?b.gap:Infinity;
+    if(gapA!==gapB)return gapA-gapB;
+    return managerOrder(a,b);
+  });
 }
 /* Once an eligible training is completed, any still-future FIFO booking for one
    of its attendees passes to the next active person in the recalculated queue.
@@ -205,9 +266,13 @@ function processCompletedFifoTurns(){
 function fifoView(){
   const all=fifoData();
   const nextName=all.length?all[0].s.name:'';
-  return '<div class="grid-12"><div class="c7">'+UI.card({title:'FIFO training queue',sub:'Manager-confirmed rotation · new staff follow the most recently served queue members',icon:'git-branch',
+  return '<div class="grid-12"><div class="c7">'+UI.card({title:'FIFO training queue',icon:'git-branch',
       tools:'<button class="btn sm" data-flow-download>'+UI.ic('download',13)+'Download flow</button> <button class="btn sm primary" data-schedule>'+UI.ic('plus',13)+'Schedule training</button>',
-      body:'<div class="xs faint" style="margin:0 0 8px">The confirmed queue starts with Patrick, Bernadette and Claudine. New staff join behind those already in the rotation. Later qualifying completed trainings move attendees to the back. Future bookings stay visible but keep a person in their current place until the training start date; once underway, they move to the back. If they complete another qualifying training first, their later FIFO booking automatically passes to the next person, with the change audited. Shorter, post-specific or in-house bookings do not change queue order. A turn is a lab-team training held externally for at least three days.</div>'
+      body:'<details class="training-fifo-help"><summary>How the FIFO queue works</summary>'
+        +'<div class="training-fifo-help-content"><p><b>Rotation.</b> The manager-confirmed order is the starting queue until a qualifying completed turn is on file. After that, the longest current wait leads; staff who shared a session are ordered by the shorter wait they had before it. A new staff member’s wait starts on their join date.</p>'
+        +'<p><b>Upcoming sessions.</b> A future booking stays visible but does not move its attendee before the planned start date. If that attendee takes an earlier qualifying turn first, the later booking passes to the next eligible person and the handoff is audited.</p>'
+        +'<p><b>What counts.</b> A turn is a lab-team training held externally for at least three days. Shorter, post-specific, non-lab or in-house sessions do not change queue order. Once a qualifying session starts, its attendees move to the back while it is underway.</p>'
+        +'<p><b>Starting order.</b> Patrick, Bernadette and Claudine lead the manager-confirmed queue. Later qualifying turns update it.</p></div></details>'
         +'<div class="fifo-flow">'+all.map((x,i)=>{ const pct=Math.min(100,x.days/365*100);
         const isNext=i===0;
         return '<div class="list-row'+(isNext?' fifo-next':'')+'">'
@@ -220,7 +285,7 @@ function fifoView(){
         +(x.why?'<div class="xs" style="color:var(--warn);margin-top:2px">last: '+U.esc(x.why)+'</div>':'')+'</div>'
         +'<div style="width:96px"><div class="meter '+(x.days>365?'rose':x.days>240?'amber':'teal')+'"><i style="width:'+Math.min(100,pct)+'%"></i></div><div class="xs faint" style="margin-top:3px">'+(x.last?'returned '+U.fmtDate(x.last.end||x.last.start):(x.s.joinDate?'since '+U.fmtDate(x.s.joinDate):'never'))+'</div></div>'
         +'<span class="mono xs" style="width:56px;text-align:right;color:'+(x.days>365?'var(--crit)':'var(--text-muted)')+'">'+(x.days>=999?'—':x.days+'d')+'</span></div>'; }).join('')+'</div>',
-      foot:'<span>Confirmed starting order as at 11 November 2026 · later qualifying turns update it · future bookings keep their place until the start date</span><span class="mono">'+(nextName?'next: '+U.esc(nextName):all.length+' staff')+'</span>'})+'</div>'
+      foot:'<span>Current queue order · next eligible person</span><span class="mono">'+(nextName?'next: '+U.esc(nextName):all.length+' staff')+'</span>'})+'</div>'
    +'<div class="c5"><div class="col" style="gap:14px">'
      +UI.card({title:'Training by year',sub:'Sessions recorded, year by year',icon:'chart-bar',tools:'<a class="more" href="#/training?tab=history" style="color:var(--gold)">History '+UI.ic('arrow-right',12)+'</a>',body:'<div id="trYears"></div>'})
      +UI.card({title:'Upcoming & planned',sub:'Scheduled competency activity',icon:'calendar-days',body:(function(){
