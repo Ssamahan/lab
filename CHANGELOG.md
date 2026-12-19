@@ -1,3 +1,8 @@
+# v6.9.215
+
+- Keep staff in their current FIFO position while a qualifying future training is booked; move them to the back only when the scheduled start date arrives. Show the hold/reached state in the on-screen flow and downloaded flow sheet.
+- Let training records keep an optional trainer through edit, search, staff projection, print and CSV export; hide uncertified labels when no certificate was issued; sort the registry with upcoming sessions first and past sessions newest-first.
+
 # v6.9.214
 
 - Add Admin-only, read-only monthly report history with source-first provenance and a compact report view.

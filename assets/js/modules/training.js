@@ -88,13 +88,15 @@ function kpis(){
    +'<div class="c3">'+UI.stat({label:'Certified',value:certified,icon:'award',formatted:'0',note:'Sessions that issued certificates',spark:C.spark([1,2,4,5,7,9,10,12,13,14],{color:'var(--gold)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'FIFO wait (max)',value:Math.min(Math.max.apply(null,waiting),999),unit:'days',icon:'hourglass',formatted:'0',note:'Longest since last training',spark:C.spark(waiting.slice(0,10),{color:'var(--amber)'})})+'</div></div>';
 }
-/* A session that has been booked but not yet attended. Somebody whose next turn is
-   already in the diary is not due another one, so they stand at the foot of the
-   queue until the session is over — which is why the manager, booked for a session
-   on Monday, is last on the list rather than somewhere in the middle of it. */
+/* A future booking is visible, but it does not spend a FIFO turn before its start
+   date. That person stays eligible for an earlier session; only once the planned
+   date arrives do we place them at the back while the session is underway. */
 const bookedFor=id=>S.db().trainings
   .filter(t=>(t.attendees||[]).includes(id) && !cancelledTraining(t) && !completedTraining(t) && String(t.end||t.start)>=U.todayISO())
   .sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0]||null;
+const bookingQueueNote=t=>!countsForFifo(t)?'This booking does not change FIFO order'
+  :String(t.start||'')>U.todayISO()?'Keeps this queue position until the start date'
+  :'The session has started; the turn is at the back while it is underway';
 /* Two people who went to the same session are level on days served, so the earlier
    history separates them: the number of days each of them had waited to reach that
    shared session. The one with the fewer days goes first — they were served sooner
@@ -120,8 +122,12 @@ function fifoData(){
       :isInHouse(lastAny)?'held at Ruli DH — does not count'
       :trainingDays(lastAny)<=2?'only '+trainingDays(lastAny)+' day'+(trainingDays(lastAny)===1?'':'s')+' — does not count'
       :null;
+    const today=U.todayISO();
+    const activeQualifyingBooking=S.db().trainings.filter(t=>(t.attendees||[]).includes(s.id)&&countsForFifo(t)
+      &&!cancelledTraining(t)&&!completedTraining(t)&&String(t.start||'')<=today&&String(t.end||t.start)>=today)
+      .sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0]||null;
     return {s,last,days,all,lastAny,why,count:all.length,
-      counted:all.filter(countsForFifo).length,booked:bookedFor(s.id),qualifyingBooking:S.db().trainings.filter(t=>(t.attendees||[]).includes(s.id)&&countsForFifo(t)&&!cancelledTraining(t)&&!completedTraining(t)&&String(t.end||t.start)>=U.todayISO()).sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0],gap:previousGap(s,last)}; })
+      counted:all.filter(countsForFifo).length,booked:bookedFor(s.id),activeQualifyingBooking,gap:previousGap(s,last)}; })
     .sort((a,b)=>{
       // Manager-confirmed queue as at 11 November 2026; later completed turns
       // and genuinely new staff join behind the existing order, in date order.
@@ -130,7 +136,7 @@ function fifoData(){
       const key=x=>{
         const i=baseline.indexOf(x.s.id);
         const newer=x.last&&String(x.last.end||x.last.start)>anchor?String(x.last.end||x.last.start):null;
-        if(x.qualifyingBooking)return '2|'+String(x.qualifyingBooking.start)+'|'+String(i<0?999:i).padStart(3,'0');
+        if(x.activeQualifyingBooking)return '2|'+String(x.activeQualifyingBooking.start)+'|'+String(i<0?999:i).padStart(3,'0');
         if(newer)return '1|'+newer+'|'+String(i<0?999:i).padStart(3,'0');
         if(i<0)return '1|'+(x.s.joinDate&&x.s.joinDate>anchor?x.s.joinDate:anchor)+'|'+String(x.s.name);
         return '0|'+String(i).padStart(3,'0');
@@ -144,7 +150,7 @@ function fifoView(){
   const nextName=all.length?all[0].s.name:'';
   return '<div class="grid-12"><div class="c7">'+UI.card({title:'FIFO training queue',sub:'Manager-confirmed rotation · new staff follow the most recently served queue members',icon:'git-branch',
       tools:'<button class="btn sm" data-flow-download>'+UI.ic('download',13)+'Download flow</button> <button class="btn sm primary" data-schedule>'+UI.ic('plus',13)+'Schedule training</button>',
-      body:'<div class="xs faint" style="margin:0 0 8px">The confirmed queue starts with Patrick, Bernadette and Claudine. New staff join behind those already in the rotation. Later qualifying completed trainings move attendees to the back; qualifying bookings are shown at the back; shorter or in-house bookings are shown without changing queue order. A turn is a lab-staff training held externally for at least three days; non-lab training remains recorded without changing the rotation.</div>'
+      body:'<div class="xs faint" style="margin:0 0 8px">The confirmed queue starts with Patrick, Bernadette and Claudine. New staff join behind those already in the rotation. Later qualifying completed trainings move attendees to the back. Future bookings stay visible but keep a person in their current place until the training start date; once underway, they move to the back. Shorter or in-house bookings do not change queue order. A turn is a lab-staff training held externally for at least three days; non-lab training remains recorded without changing the rotation.</div>'
         +'<div class="fifo-flow">'+all.map((x,i)=>{ const pct=Math.min(100,x.days/365*100);
         const isNext=i===0;
         return '<div class="list-row'+(isNext?' fifo-next':'')+'">'
@@ -152,12 +158,12 @@ function fifoView(){
         +U.avatar(x.s.name,isNext?'sm fifo-ring':'sm')
         +'<div class="lr-main"><div class="lr-title">'+U.esc(x.s.name)+(isNext?' <span class="pill gold" style="font-size:8.5px;padding:1px 6px">next</span>':'')
         +(S.isRolePost(x.s)?' <span class="pill gold" style="font-size:8.5px;padding:1px 6px" title="'+U.esc(S.postOf(x.s))+' — a session aimed at this post is called to them by name">post</span>':'')
-        +(x.booked?' <span class="pill teal" style="font-size:8.5px;padding:1px 6px" title="'+U.esc(x.booked.title)+'">booked '+U.fmtDate(x.booked.start)+'</span>':'')+'</div>'
+        +(x.booked?' <span class="pill teal" style="font-size:8.5px;padding:1px 6px" title="'+U.esc(x.booked.title+' · '+bookingQueueNote(x.booked))+'">booked '+U.fmtDate(x.booked.start)+'</span>':'')+'</div>'
         +'<div class="lr-sub">'+U.esc(S.postOf(x.s)||x.s.role)+' · '+x.count+' session'+(x.count===1?'':'s')+' · '+x.counted+' counted</div>'
         +(x.why?'<div class="xs" style="color:var(--warn);margin-top:2px">last: '+U.esc(x.why)+'</div>':'')+'</div>'
         +'<div style="width:96px"><div class="meter '+(x.days>365?'rose':x.days>240?'amber':'teal')+'"><i style="width:'+Math.min(100,pct)+'%"></i></div><div class="xs faint" style="margin-top:3px">'+(x.last?'returned '+U.fmtDate(x.last.end||x.last.start):(x.s.joinDate?'since '+U.fmtDate(x.s.joinDate):'never'))+'</div></div>'
         +'<span class="mono xs" style="width:56px;text-align:right;color:'+(x.days>365?'var(--crit)':'var(--text-muted)')+'">'+(x.days>=999?'—':x.days+'d')+'</span></div>'; }).join('')+'</div>',
-      foot:'<span>Confirmed starting order as at 11 November 2026 · later qualifying turns update it · qualifying bookings appear last</span><span class="mono">'+(nextName?'next: '+U.esc(nextName):all.length+' staff')+'</span>'})+'</div>'
+      foot:'<span>Confirmed starting order as at 11 November 2026 · later qualifying turns update it · future bookings keep their place until the start date</span><span class="mono">'+(nextName?'next: '+U.esc(nextName):all.length+' staff')+'</span>'})+'</div>'
    +'<div class="c5"><div class="col" style="gap:14px">'
      +UI.card({title:'Training by year',sub:'Sessions recorded, year by year',icon:'chart-bar',tools:'<a class="more" href="#/training?tab=history" style="color:var(--gold)">History '+UI.ic('arrow-right',12)+'</a>',body:'<div id="trYears"></div>'})
      +UI.card({title:'Upcoming & planned',sub:'Scheduled competency activity',icon:'calendar-days',body:(function(){
@@ -167,7 +173,7 @@ function fifoView(){
    +'</div></div></div>';
 }
 /* The flow sheet uses the same letterhead and signatures as the working plan. */
-function flowRows(){return fifoData().map(r=>({name:r.s.name,detail:(S.postOf(r.s)||r.s.role||'')+' · '+(r.booked?'Booked '+U.fmtDate(r.booked.start):r.last?'Returned '+U.fmtDate(r.last.end||r.last.start):r.s.joinDate?'Since '+U.fmtDate(r.s.joinDate):'No training date recorded')}));}
+function flowRows(){return fifoData().map(r=>({name:r.s.name,detail:(S.postOf(r.s)||r.s.role||'')+' · '+(r.booked?'Booked '+U.fmtDate(r.booked.start)+' · '+bookingQueueNote(r.booked):r.last?'Returned '+U.fmtDate(r.last.end||r.last.start):r.s.joinDate?'Since '+U.fmtDate(r.s.joinDate):'No training date recorded')}));}
 function downloadFlow(){
  UI.modal({title:'Download training flow',sub:'A dated, unsigned queue snapshot with space for review and signatures.',body:'<p class="small">Choose a format. The file contains staff names and should be shared appropriately.</p>',foot:'<button class="btn" data-close>Cancel</button><button class="btn" data-flow-format="svg">SVG</button><button class="btn" data-flow-format="png">PNG</button><button class="btn primary" data-flow-format="pdf">PDF</button>',onMount:(el,close)=>el.querySelectorAll('[data-flow-format]').forEach(b=>b.onclick=async()=>{
   const fmt=b.dataset.flowFormat;b.disabled=true;

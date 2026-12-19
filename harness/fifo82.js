@@ -1,9 +1,5 @@
-/* v6.9.82 — request #55: the training queue is read from the history, honestly.
-   Aurelie and Beatrice attended the weekly skills training in Musanze on
-   20–24/07/2026, so the next turns belong to Bernadette and Jeanne Claudine;
-   Bernadette joined on 14 September 2026, not 2024. Somebody who is already
-   booked for a session stands at the foot of the list until that session is over
-   — which is why the manager, booked for Monday, is last. */
+/* v6.9.215 — future bookings keep a person's FIFO position until the training
+   start date arrives; a qualifying session underway moves them to the back. */
 const {boot,ok,done}=require('./env');
 const fs=require('fs'), path=require('path');
 const root=path.resolve(__dirname,'..');
@@ -80,16 +76,24 @@ const srcSt=fs.readFileSync(path.join(root,'assets/js/core/store.js'),'utf8');
     return U.daysBetween(prev?(prev.end||prev.start):(S.staffById(id).joinDate),last.start); };
   ok(gap('s4')<gap('s3'),'her earlier wait was the shorter of the two ('+gap('s4')+' vs '+gap('s3')+' days)');
 
-  /* ── 5 · a booked session puts that person last ──────────────────────── */
-  const mon=U.addDays(U.todayISO(),2);
+  /* ── 5 · a future booking holds the turn until its start date ────────── */
+  const mon=U.addDays(U.todayISO(),2), end=U.addDays(U.todayISO(),6);
+  const orderBeforeBooking=q.map(x=>x.name), managerPosition=orderBeforeBooking.indexOf('Kelvin SAMAHANI');
   w.eval(`LS.store.commit(x=>{ x.trainings.unshift({id:'trMonday',title:'Training booked for Monday',organizer:'RBC',location:'Kigali',
-    start:'${mon}',end:'${U.addDays(U.todayISO(),6)}',attendees:['s1'],status:'scheduled'}); },{action:'test.book'});`);
+    start:'${mon}',end:'${end}',attendees:['s1'],status:'scheduled'}); },{action:'test.book'});`);
   await go('#/training'); await tick(320);
   q=queue();
-  ok(q[q.length-1].name==='Kelvin SAMAHANI','the manager, booked for a session, is last on the list',q[q.length-1].name);
-  ok(q[q.length-1].booked,'his row says the session is booked');
+  ok(q.map(x=>x.name).join('|')===orderBeforeBooking.join('|'),'the future booking does not change anybody\u2019s place before its start date',q.map(x=>x.name).join('|'));
+  ok(q[managerPosition].name==='Kelvin SAMAHANI'&&q[managerPosition].booked,'the manager stays in his place and the upcoming session remains visible');
   ok(q.filter(x=>x.booked).length===1,'nobody else is marked booked');
-  ok(/booked/.test(srcTr)&&/U\.todayISO\(\)/.test(srcTr),'a booked session is one still ahead of today');
+  ok(/start date/.test(srcTr)&&/activeQualifyingBooking/.test(srcTr),'the flow explains that a booking changes position only when it starts');
+  U.todayISO=()=>mon;
+  await go('#/training'); await tick(320);
+  q=queue();
+  ok(q[q.length-1].name==='Kelvin SAMAHANI','once the planned date is reached, the attendee moves to the back',q[q.length-1].name);
+  ok(q[q.length-1].booked,'the started session remains visible in the flow');
+  U.todayISO=()=>today;
+  await go('#/training'); await tick(320);
 
   /* ── 6 · what does not count is still said plainly ───────────────────── */
   w.eval("LS.store.commit(x=>{ x.trainings.unshift({id:'trInHouse',title:'In-house bench briefing',organizer:'Ruli DH',location:'Ruli DH',start:'"+U.addDays(U.todayISO(),-3)+"',end:'"+U.addDays(U.todayISO(),-3)+"',attendees:['s10'],status:'completed'}); },{action:'test.inhouse'});");
