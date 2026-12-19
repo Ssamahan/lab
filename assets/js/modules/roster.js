@@ -879,6 +879,48 @@ function manualAssignmentIssues(name,iso,svc,assignments){
     issues.push('Combined '+group.label+' post already has another person');
   return U.uniq(issues);
 }
+function allocationShiftFor(who,iso){
+  const state=S.shiftState(who,iso)||{}, kind=state.kind||'unknown';
+  const labels={day:'Day',night:'Night',daynight:'Day + night',secondcall:'2C',off:'Off',training:'Training',leave:'Leave',exited:'Inactive',unknown:'No shift'};
+  return {kind,label:labels[kind]||'Off'};
+}
+function allocationStaffCard(staff,iso,selected,action){
+  const name=String(staff&&staff.name||''), shift=allocationShiftFor(staff,iso);
+  return '<button type="button" class="allocation-staff-card'+(selected?' selected':'')+'" data-'+action+'="'+U.esc(name)+'" aria-pressed="'+(selected?'true':'false')+'" aria-label="'+U.esc(name+' · '+shift.label)+'">'
+    +U.avatar(name,'sm')+'<span class="allocation-staff-copy"><span class="allocation-staff-name">'+U.esc(name)+'</span>'
+    +'<span class="allocation-shift-chip is-'+U.esc(shift.kind)+'">'+U.esc(shift.label)+'</span></span>'
+    +'<span class="allocation-staff-mark" aria-hidden="true">'+UI.ic('check',12)+'</span></button>';
+}
+function assignedPeopleOn(start,iso){
+  const map=allocationOf(start)[iso]||{}, serviceNames=new Set(rosterServices().map(sv=>sv.name)), byName={};
+  Object.keys(map).filter(svc=>serviceNames.has(svc)&&map[svc]).forEach(svc=>{
+    const name=String(map[svc]); byName[name]=byName[name]||[]; byName[name].push(svc);
+  });
+  return Object.keys(byName).sort((a,b)=>a.localeCompare(b)).map(name=>({name,services:byName[name].sort((a,b)=>a.localeCompare(b))}));
+}
+function commitStationSwap(start,iso,svcA,a,svcB,b,reason){
+  if(!svcA||!svcB||svcA===svcB||!a||!b||a===b) return {ok:false,message:'Choose two different staff allocations to swap.'};
+  const current=allocationOf(start)[iso]||{};
+  if(current[svcA]!==a||current[svcB]!==b) return {ok:false,message:'The roster changed while this dialog was open. Review the current assignments and try again.'};
+  const next=Object.assign({},current); next[svcA]=b; next[svcB]=a;
+  const issuesA=manualAssignmentIssues(b,iso,svcA,next), issuesB=manualAssignmentIssues(a,iso,svcB,next);
+  const by=(LS.auth.user&&LS.auth.user.name)||'', at=U.nowISO(), note=String(reason||'').trim(), conflict=!!(issuesA.length||issuesB.length);
+  S.commit(d=>{
+    d.unitRosters=d.unitRosters||{};
+    if(!d.unitRosters[start]) d.unitRosters[start]={weekStart:start,assignments:{}};
+    const w=d.unitRosters[start]; w.assignments=w.assignments||{}; w.assignments[iso]=w.assignments[iso]||{};
+    const day=w.assignments[iso]; day[svcA]=b; day[svcB]=a;
+    w.overrides=w.overrides||{}; w.overrides[iso]=w.overrides[iso]||{};
+    delete w.overrides[iso][svcA]; delete w.overrides[iso][svcB];
+    [[svcA,b,issuesA],[svcB,a,issuesB]].forEach(([svc,name,issues])=>{
+      if(issues.length) w.overrides[iso][svc]={by,at,why:note||('Admin station swap · '+issues.join('; ')),rule:issues.join('; '),kind:'admin-swap'};
+    });
+    w.auto=w.auto||{}; w.auto[iso]=w.auto[iso]||{};
+    delete w.auto[iso][svcA]; delete w.auto[iso][svcB];
+  },{action:'roster.swap.stations',entity:'unitRosters',entityId:start,
+    detail:U.fmtDate(iso)+' · '+a+' ('+svcA+') ↔ '+b+' ('+svcB+')'+(conflict?' · manual rule override':'')+(note?' · '+note:'')});
+  return {ok:true,conflict};
+}
 function servicePicker(iso,svc){
   if(!LS.auth.guard('edit')) return;
   /* Saturday, Sunday and a public holiday carry one duty for the whole unit: the
@@ -892,6 +934,10 @@ function servicePicker(iso,svc){
   const {duty:onDuty,core,alone}=dutyContext(iso);
   const active=S.activeStaff(), others=active.filter(s=>!onDuty.some(d=>d.id===s.id));
   const inactiveCurrent=st&&st.status!=='active'?[st]:[];
+  const seenStaff=new Set(), staffChoices=[...onDuty,...others,...inactiveCurrent].filter(s=>{
+    if(!s||seenStaff.has(s.id)) return false; seenStaff.add(s.id); return true;
+  });
+  const swapRows=assignedPeopleOn(start,iso).filter(row=>row.name!==current);
   const rules=benchPlan();
   const legacyWhyBlocked=s=>{
     if(!reserveAllowed(rules[s.name]||{},reserveCount(rules[s.name],{duty:onDuty,core}))) return 'reserve · '+reserveCount(rules[s.name],{duty:onDuty,core})+' other/core staff (limit '+rules[s.name].reserveMax+')';
@@ -901,27 +947,110 @@ function servicePicker(iso,svc){
       return s.name+' is '+(state.label||'not on duty').toLowerCase()+' that day according to the working plan';
     return '';
   };
-  const whyBlocked=s=>admin?manualAssignmentIssues(s.name,iso,svc,allocationOf(start)[iso]||{}).join(' · '):legacyWhyBlocked(s);
-  const opt=s=>{
-    const why=whyBlocked(s);
-    return '<option value="'+U.esc(s.name)+'"'+(st&&st.id===s.id?' selected':'')+(why?' data-blocked="1"':'')+'>'
-      +U.esc(s.name)+' · '+U.esc(S.shiftState(s,iso).label)+(why?' — '+U.esc(why):'')+'</option>';
-  };
-  UI.modal({title:'Assign '+svc,sub:U.fmtDate(iso)+' · '+U.DOWL[U.dow(iso)]+' · week of '+weekNavLabel(start),width:'min(560px,100%)',
-    body:'<div class="field"><label for="alStaff">Staff member on this service</label><select class="select" id="alStaff" aria-label="Staff member on this service"><option value="">— Unassigned —</option><optgroup label="On duty this day">'+onDuty.map(opt).join('')+'</optgroup><optgroup label="Other staff / not on duty">'+others.map(opt).join('')+'</optgroup>'+(inactiveCurrent.length?'<optgroup label="Existing assignment · inactive">'+inactiveCurrent.map(opt).join('')+'</optgroup>':'')+'</select></div>'
-      +'<div class="field" style="margin-top:12px"><label for="alWhy">'+(admin?'Override reason / note (optional)':'Reason (only needed for a recorded override)')+'</label><input class="input" id="alWhy" placeholder="e.g. cover needed on this station"></div>'
-      +'<div class="hint" style="margin-top:12px">'+(admin?'Admin edit: choose any active staff member, including yourself. A choice that conflicts with the working plan or bench rules is saved as a dated, attributed override. Auto-allocate keeps its existing rules.':'Bench rules are enforced. Someone outside the day roster, on a restricted bench, or over the reserve threshold can be selected only after confirming a recorded override.')+'</div>'
-      +(alone?'<div class="hint" style="margin-top:6px">Only one person is on this unit today, so alone-only benches are open.</div>':''),
-    foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>'+UI.ic('check',15)+'Save assignment</button>',
+  const shift=st?allocationShiftFor(st,iso):null;
+  const currentCard=current
+    ?'<div class="allocation-current-person">'+U.avatar(current,'sm')+'<span class="allocation-current-name">'+U.esc(current)+'</span><span class="allocation-shift-chip is-'+U.esc(shift.kind)+'">'+U.esc(shift.label)+'</span></div>'
+    :'<div class="allocation-current-empty"><span class="allocation-empty-avatar">'+UI.ic('minus',12)+'</span><span>Unassigned</span></div>';
+  const unassignedCard='<button type="button" class="allocation-staff-card allocation-unassigned-card'+(!current?' selected':'')+'" data-al-staff="" aria-pressed="'+(!current?'true':'false')+'" aria-label="Unassigned">'
+    +'<span class="allocation-empty-avatar">'+UI.ic('minus',12)+'</span><span class="allocation-staff-copy"><span class="allocation-staff-name">Unassigned</span></span>'
+    +'<span class="allocation-staff-mark" aria-hidden="true">'+UI.ic('check',12)+'</span></button>';
+  const staffCards=staffChoices.map(person=>allocationStaffCard(person,iso,person.name===current,'al-staff')).join('');
+  const swapCards=swapRows.map(row=>allocationStaffCard(S.staffByName(row.name)||{name:row.name},iso,false,'al-swap-staff')).join('');
+  const swapPanel=admin&&current
+    ?'<section class="allocation-panel" data-allocation-panel="swap" role="tabpanel" hidden>'
+      +'<div class="allocation-swap-summary"><div class="allocation-swap-slot">'
+      +'<span class="allocation-swap-kicker">Current</span><div class="allocation-swap-person">'+U.avatar(current,'sm')+'<span class="allocation-swap-name">'+U.esc(current)+'</span>'
+      +'<span class="allocation-shift-chip is-'+U.esc(shift.kind)+'">'+U.esc(shift.label)+'</span></div><span class="allocation-swap-post">'+U.esc(svc)+'</span></div>'
+      +'<span class="allocation-swap-link" aria-hidden="true">'+UI.ic('arrow-right-left',15)+'</span>'
+      +'<div class="allocation-swap-slot allocation-swap-target" id="alSwapTo"><span class="allocation-swap-kicker">Swap with</span><span class="allocation-swap-placeholder">Choose staff</span></div></div>'
+      +'<input type="hidden" id="alSwapStaff" value="">'
+      +'<div class="allocation-swap-caption">Staff on this day</div><div class="allocation-staff-grid" id="alSwapPeople">'
+      +(swapCards||'<div class="allocation-empty-state">No other assigned staff today.</div>')+'</div>'
+      +'<div class="field allocation-swap-service-wrap" id="alSwapServiceWrap" hidden><label for="alSwapService">Their allocation</label><select class="select" id="alSwapService"></select></div>'
+      +'<div class="allocation-swap-preview" id="alSwapPreview" role="status">Choose another assigned staff member.</div></section>'
+    :'';
+  const dateLine='<span class="allocation-date">'+U.esc(U.DOWL[U.dow(iso)]+' · '+U.fmtDate(iso))+'</span><span class="allocation-shift-chip is-day">Day</span>';
+  UI.modal({eyebrow:'WEEKLY ALLOCATION',title:svc,sub:dateLine,width:'min(620px,100%)',
+    body:'<div class="allocation-modal"><div class="allocation-current"><div><span class="allocation-current-label">Assigned now</span>'+currentCard+'</div>'
+      +'<span class="allocation-service-mark">'+UI.ic('flask-conical',15)+'</span></div>'
+      +'<input type="hidden" id="alStaff" value="'+U.esc(current)+'">'
+      +'<div class="allocation-mode-switch" role="tablist" aria-label="Allocation action">'
+      +'<button type="button" class="allocation-mode-tab" role="tab" aria-selected="true" data-allocation-mode="assign">Assign</button>'
+      +(admin&&current?'<button type="button" class="allocation-mode-tab" role="tab" aria-selected="false" data-allocation-mode="swap">Swap staff</button>':'')+'</div>'
+      +'<section class="allocation-panel" data-allocation-panel="assign" role="tabpanel"><div class="allocation-staff-grid" role="group" aria-label="Choose staff member">'
+      +unassignedCard+staffCards+'</div></section>'+swapPanel
+      +'<details class="allocation-note"><summary>Add a note</summary><input class="input" id="alWhy" placeholder="Optional note" autocomplete="off"></details></div>',
+    foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>'+UI.ic('check',15)+'Save allocation</button>'
+      +(admin&&current?'<button class="btn primary" data-swap-apply hidden>'+UI.ic('arrow-right-left',15)+'Swap allocations</button>':''),
     onMount:(el,close)=>{
+      const setMode=mode=>{
+        el.querySelectorAll('[data-allocation-mode]').forEach(tab=>tab.setAttribute('aria-selected',tab.dataset.allocationMode===mode?'true':'false'));
+        el.querySelectorAll('[data-allocation-panel]').forEach(panel=>{ panel.hidden=panel.dataset.allocationPanel!==mode; });
+        const assign=el.querySelector('[data-save]'), swap=el.querySelector('[data-swap-apply]');
+        if(assign) assign.hidden=mode!=='assign'; if(swap) swap.hidden=mode!=='swap';
+      };
+      el.querySelectorAll('[data-allocation-mode]').forEach(tab=>tab.onclick=()=>setMode(tab.dataset.allocationMode));
+      const staffInput=el.querySelector('#alStaff');
+      const setStaff=name=>{
+        staffInput.value=name;
+        el.querySelectorAll('[data-al-staff]').forEach(card=>{
+          const selected=card.dataset.alStaff===name;
+          card.classList.toggle('selected',selected); card.setAttribute('aria-pressed',selected?'true':'false');
+        });
+      };
+      el.querySelectorAll('[data-al-staff]').forEach(card=>card.onclick=()=>setStaff(card.dataset.alStaff));
+      const swapInput=el.querySelector('#alSwapStaff'), swapService=el.querySelector('#alSwapService');
+      const swapServiceWrap=el.querySelector('#alSwapServiceWrap'), swapPreview=el.querySelector('#alSwapPreview'), swapTo=el.querySelector('#alSwapTo');
+      const swapSave=el.querySelector('[data-swap-apply]');
+      const refreshSwap=preserveChoice=>{
+        if(!swapInput||!swapService) return;
+        const name=swapInput.value, row=assignedPeopleOn(start,iso).find(item=>item.name===name), previousService=preserveChoice?swapService.value:'', currentAssignments=allocationOf(start)[iso]||{};
+        const services=row?row.services.filter(name=>name!==svc&&(currentAssignments[name]===row.name)):[];
+        if(services.length===1){
+          swapService.innerHTML='<option value="'+U.esc(services[0])+'">'+U.esc(services[0])+'</option>';
+          swapService.value=services[0]; swapServiceWrap.hidden=true;
+        }else if(services.length>1){
+          swapService.innerHTML='<option value="">Choose allocation</option>'+services.map(name=>'<option value="'+U.esc(name)+'">'+U.esc(name)+'</option>').join('');
+          swapService.value=services.includes(previousService)?previousService:''; swapServiceWrap.hidden=false;
+        }else{
+          swapService.innerHTML='<option value="">No allocation</option>'; swapService.value=''; swapServiceWrap.hidden=true;
+        }
+        const serviceB=services.length===1?services[0]:swapService.value;
+        const ready=!!(name&&row&&services.includes(serviceB)&&currentAssignments[svc]===current&&currentAssignments[serviceB]===name);
+        if(swapSave) swapSave.disabled=!ready;
+        if(name&&row){
+          const person=S.staffByName(name)||{name}, personShift=allocationShiftFor(person,iso);
+          swapTo.innerHTML='<span class="allocation-swap-kicker">Swap with</span><div class="allocation-swap-person">'+U.avatar(name,'sm')
+            +'<span class="allocation-swap-name">'+U.esc(name)+'</span><span class="allocation-shift-chip is-'+U.esc(personShift.kind)+'">'+U.esc(personShift.label)+'</span></div>'
+            +(serviceB?'<span class="allocation-swap-post">'+U.esc(serviceB)+'</span>':'<span class="allocation-swap-post muted">Choose allocation</span>');
+          swapPreview.innerHTML=ready
+            ?'<span>'+U.esc(current)+' <small>'+U.esc(svc)+'</small></span><b aria-hidden="true">'+UI.ic('arrow-right-left',14)+'</b><span>'+U.esc(name)+' <small>'+U.esc(serviceB)+'</small></span>'
+            :(services.length>1?'Choose the service to exchange.':'That staff member has no other assigned service.');
+        }else{
+          swapTo.innerHTML='<span class="allocation-swap-kicker">Swap with</span><span class="allocation-swap-placeholder">Choose staff</span>';
+          swapPreview.textContent='Choose another assigned staff member.';
+        }
+      };
+      if(swapInput){
+        el.querySelectorAll('[data-al-swap-staff]').forEach(card=>card.onclick=()=>{
+          swapInput.value=card.dataset.alSwapStaff;
+          el.querySelectorAll('[data-al-swap-staff]').forEach(option=>{
+            const selected=option.dataset.alSwapStaff===swapInput.value;
+            option.classList.toggle('selected',selected); option.setAttribute('aria-pressed',selected?'true':'false');
+          });
+          refreshSwap();
+        });
+        swapService.onchange=()=>refreshSwap(true);
+        refreshSwap(false);
+      }
       el.querySelector('[data-save]').onclick=async()=>{
-        const name=el.querySelector('#alStaff').value, adminNow=canManageManualAssignments();
+        const name=staffInput.value, adminNow=canManageManualAssignments();
         const existing=Object.assign({},allocationOf(start)[iso]||{});
         if(name&&!adminNow&&S.codeFor(S.staffByName(name),iso)==='UO') return UI.toast('UO is unattended off; this person cannot be allocated.',{type:'warn'});
         if(name&&!adminNow&&S.trainingFor(name,iso)) return UI.toast('This person is scheduled for training on this date and cannot be allocated to a bench.',{type:'warn'});
         if(name&&!adminNow&&rules[name]&&rules[name].reserve&&!reserveAllowed(rules[name],reserveCount(rules[name],{duty:onDuty,core}))) return UI.toast('Reserve staff are not assigned to a bench when three other staff are on day duty; the manager can help at lunch.',{type:'warn'});
         if(name&&!adminNow&&dutyContext(iso).planCount>2&&((svc==='Parasitology'&&existing.Reception===name)||(svc==='Reception'&&existing.Parasitology===name))) return UI.toast('Reception cannot also cover Parasitology unless only two staff are on duty.',{type:'warn'});
-        const why=el.querySelector('#alWhy').value.trim(), who=name?S.staffByName(name):null;
+        const why=(el.querySelector('#alWhy').value||'').trim(), who=name?S.staffByName(name):null;
         const next=Object.assign({},existing); if(name) next[svc]=name; else delete next[svc];
         const issues=who&&adminNow?manualAssignmentIssues(name,iso,svc,next):[];
         const ruleReason=adminNow?issues.join('; '):(who?legacyWhyBlocked(who):'');
@@ -945,6 +1074,17 @@ function servicePicker(iso,svc){
            detail:svc+' · '+U.fmtDate(iso)+' → '+(name||'unassigned')+(mustOverride?' · OVERRIDE: '+ruleReason:'')+(why?' · '+why:'')});
         close(); paint();
         UI.toast(name?(mustOverride?'Allocated with a recorded override':'Allocated to '+name):'Allocation cleared',{type:mustOverride?'warn':'ok'});
+      };
+      if(swapSave) swapSave.onclick=()=>{
+        if(!LS.auth.guard('settings')) return;
+        const name=swapInput.value, row=assignedPeopleOn(start,iso).find(item=>item.name===name), currentAssignments=allocationOf(start)[iso]||{};
+        const services=row?row.services.filter(name=>name!==svc&&currentAssignments[name]===row.name):[];
+        const serviceB=services.length===1?services[0]:swapService.value;
+        const reason=(el.querySelector('#alWhy').value||'').trim();
+        const result=commitStationSwap(start,iso,svc,current,serviceB,name,reason);
+        if(!result.ok) return UI.toast(result.message,{type:'warn'});
+        close(); paint();
+        UI.toast(result.conflict?'Allocations swapped · rule conflicts recorded':'Allocations swapped',{type:result.conflict?'warn':'ok'});
       };
     }});
 }
