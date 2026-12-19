@@ -1,3 +1,7 @@
+# v6.9.269
+
+- Swap the complete service sets of two staff members, not just one pair of stations. Choose multiple eligible weekdays in the current week; all of both staff members’ assignments move together on each selected date. Dates without allocations for both staff are disabled. Swap audit and Auto-allocate separation are preserved.
+
 # v6.9.268
 
 - Add contextual staff-to-staff service swaps inside the allocation editor; a single existing allocation is exchanged automatically, while multiple allocations require an explicit choice. Refresh the staff picker with a premium, compact name-and-shift design and Day/Night labels without clock hours. Auto-allocate rules remain unchanged.

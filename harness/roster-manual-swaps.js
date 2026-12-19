@@ -13,12 +13,12 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  const byMonth={};dates.forEach(iso=>(byMonth[iso.slice(0,7)]=byMonth[iso.slice(0,7)]||[]).push(iso));
  Object.keys(byMonth).forEach(month=>{const monthDates=byMonth[month];db.workingPlans[month]={primary:{dates:monthDates,staff:people.map(s=>({id:s.id,name:s.name,codes:monthDates.map(iso=>iso===date&&s===uo?'UO':'D')})),meta:{}},versions:[]};});
  const originalBio=others[0].name,other=others[1].name,other2=others[2].name;
- const assignments={[date]:{Biochemistry:originalBio,Reception:uo.name,Hematology:other,Serology:other,Phlebotomy:others[2].name,'TB/Molecular':trainee.name,Parasitology:other2}};
- db.unitRosters[start]={weekStart:start,assignments,auto:{[date]:Object.assign({},assignments[date])},overrides:{}};
+ const assignments={[date]:{Biochemistry:originalBio,Reception:uo.name,Hematology:other,Serology:other,Phlebotomy:others[2].name,'TB/Molecular':trainee.name,Parasitology:other2},[dates[1]]:{Reception:uo.name,Hematology:other,Serology:other}};
+ db.unitRosters[start]={weekStart:start,assignments,auto:{[date]:Object.assign({},assignments[date]),[dates[1]]:Object.assign({},assignments[dates[1]])},overrides:{}};
  w.LS.auth.user={id:'u1',name:manager.name,role:'Admin'};
  const beforePlans=JSON.stringify(db.workingPlans),host=doc.querySelector('#roBody').parentElement;
  w.LS.modules.roster.render(host,{tab:'week',month:'2026-11'});
- assert(doc.querySelector('[data-swap-stations]'),'admin sees the direct station-swap action');
+ assert(doc.querySelector('[data-swap-staff]'),'admin sees the direct staff-swap action');
  assert.equal(doc.querySelector('[data-wcell="'+date+'|Biochemistry"]').getAttribute('role'),'button','service cells are keyboard-accessible');
 
  // Admin can put themself on a service even though the manager is beyond the reserve threshold.
@@ -42,26 +42,33 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  assert.match(week.overrides[date]['TB/Molecular'].rule,/training/i,'training conflict is recorded on the cell');
  assert.equal(JSON.stringify(db.workingPlans),beforePlans,'manual roster edits do not rewrite working plans');
 
- // Select two people, choose one of the second person’s multiple stations, and swap only that pair.
- doc.querySelector('[data-swap-stations]').click();await wait(10);
+ // Selecting two staff swaps their complete service sets, including multiple services for one person.
+ doc.querySelector('[data-swap-staff]').click();await wait(10);
  modal=doc.querySelector('.modal-scrim:last-child');
- const pA=modal.querySelector('#ssPersonA'),pB=modal.querySelector('#ssPersonB'),sA=modal.querySelector('#ssStationA'),sB=modal.querySelector('#ssStationB');
+ const pA=modal.querySelector('#ssPersonA'),pB=modal.querySelector('#ssPersonB');
+ assert(!modal.querySelector('#ssStationA'),'the new swap flow does not ask for one station at a time');
  pA.value=uo.name;pA.dispatchEvent(new w.Event('change',{bubbles:true}));
  pB.value=other;pB.dispatchEvent(new w.Event('change',{bubbles:true}));
- assert.equal(sA.value,'Reception');assert(['Hematology','Serology'].includes(sB.value));sB.value='Hematology';sB.dispatchEvent(new w.Event('change',{bubbles:true}));
- assert(modal.querySelector('#ssPreview').textContent.includes('Hematology'),'swap preview names both selected stations');
+ const globalOtherDate=[...modal.querySelectorAll('[data-ss-date]')].find(x=>x.value===dates[1]);assert(globalOtherDate&&!globalOtherDate.disabled);globalOtherDate.checked=true;globalOtherDate.dispatchEvent(new w.Event('change',{bubbles:true}));
+ assert(modal.querySelector('#ssPreview').textContent.includes('Reception')&&modal.querySelector('#ssPreview').textContent.includes('Hematology')&&modal.querySelector('#ssPreview').textContent.includes('Serology')&&modal.querySelector('#ssPreview').textContent.includes('2 days'),'preview shows each staff member receiving the other’s full service set on both dates');
+ assert.equal(modal.querySelector('[data-swap-apply]').disabled,false);
  modal.querySelector('[data-swap-apply]').click();await wait(25);
  week=db.unitRosters[start];a=week.assignments[date];
- assert.equal(a.Reception,other);assert.equal(a.Hematology,uo.name);assert.equal(a.Serology,other,'other stations remain unchanged');
- assert.equal(week.overrides[date].Hematology.kind,'admin-swap');
+ assert.equal(a.Reception,other);assert.equal(a.Hematology,uo.name);assert.equal(a.Serology,uo.name,'all of the second person’s services move to the first person');
+ assert.equal(week.assignments[dates[1]].Reception,other);assert.equal(week.assignments[dates[1]].Hematology,uo.name);assert.equal(week.assignments[dates[1]].Serology,uo.name,'the chosen second date receives the same complete staff-set swap');
+ assert.equal(week.overrides[date].Hematology.kind,'admin-swap');assert.equal(week.overrides[date].Serology.kind,'admin-swap');
  assert.match(week.overrides[date].Hematology.rule,/UO is unattended off/);
- assert(!week.auto[date].Reception&&!week.auto[date].Hematology,'swapped cells become manual');
- assert.equal(week.auto[date].Serology,other,'unselected automatic assignments are preserved');
+ assert.equal(db.audit[0].action,'roster.swap.stations','the existing roster-swap audit action remains compatible');
+ assert.equal(db.audit[0].actor,manager.name,'the swap audit remains attributed to the administering staff member');
+ assert.match(db.audit[0].detail,/Reception/);assert.match(db.audit[0].detail,/Hematology/);assert.match(db.audit[0].detail,/Serology/);
+ assert(!week.auto[date].Reception&&!week.auto[date].Hematology&&!week.auto[date].Serology,'every exchanged service becomes manual');
+ assert(!week.auto[dates[1]].Reception&&!week.auto[dates[1]].Hematology&&!week.auto[dates[1]].Serology,'all swapped services on the second date become manual');
+ assert.equal(week.assignments[date].Phlebotomy,others[2].name,'unrelated staff allocations are unchanged');
 
  // A Manager still sees the selected off-duty assignment and cannot bypass the hard UO check.
  w.LS.auth.user={id:'manager-user',name:'Roster Manager',role:'Manager'};
  w.LS.modules.roster.render(host,{tab:'week',month:'2026-11'});
- assert(!doc.querySelector('[data-swap-stations]'),'direct station swaps are admin-only');
+ assert(!doc.querySelector('[data-swap-staff]'),'direct staff swaps are admin-only');
  doc.querySelector('[data-wcell="'+date+'|Hematology"]').click();await wait(10);
  modal=doc.querySelector('.modal-scrim:last-child');picker=modal.querySelector('#alStaff');
  assert(!modal.querySelector('[data-allocation-mode="swap"]'),'inline staff swaps are admin-only');
@@ -70,11 +77,15 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  assert.equal(week.assignments[date].Hematology,before,'non-admin cannot use the admin override path');
  assert.equal(JSON.stringify(db.workingPlans),beforePlans);
 
- // The service editor itself exposes a one-click staff swap and shows shift names without clock hours.
+ // The service editor swaps full service sets and allows several eligible dates in one action.
  w.LS.auth.user={id:'u1',name:manager.name,role:'Admin'};
- const inlineDate=dates[1],inlineA=others[0].name,inlineB=others[1].name;
- week.assignments[inlineDate]={Reception:inlineA,Hematology:inlineB};
- week.auto[inlineDate]={Reception:inlineA,Hematology:inlineB};
+ const inlineDate=dates[1],multiDate=dates[2],unavailableDate=dates[3],inlineA=others[0].name,inlineB=others[1].name,unrelated=others[2].name;
+ [inlineDate,multiDate].forEach(day=>{
+  week.assignments[day]={Reception:inlineA,Biochemistry:inlineB,Serology:inlineB,Hematology:unrelated};
+  week.auto[day]=Object.assign({},week.assignments[day]);
+ });
+ week.assignments[unavailableDate]={Reception:inlineA,Hematology:unrelated};
+ week.auto[unavailableDate]=Object.assign({},week.assignments[unavailableDate]);
  w.LS.modules.roster.render(host,{tab:'week',month:'2026-11'});
  doc.querySelector('[data-wcell="'+inlineDate+'|Reception"]').click();await wait(10);
  modal=doc.querySelector('.modal-scrim:last-child');
@@ -82,23 +93,19 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  assert(!/08:00|17:00/.test(modal.textContent),'staff chips show shift names without clock hours');
  modal.querySelector('[data-allocation-mode="swap"]').click();
  const inlineTarget=[...modal.querySelectorAll('[data-al-swap-staff]')].find(x=>x.dataset.alSwapStaff===inlineB);assert(inlineTarget,'the other assigned staff member is offered');inlineTarget.click();
- assert(modal.querySelector('#alSwapServiceWrap').hidden,'a single existing service is inferred automatically');
- assert.equal(modal.querySelector('[data-swap-apply]').disabled,false,'the direct swap is ready after choosing the second staff member');
- assert(modal.querySelector('#alSwapPreview').textContent.includes('Reception')&&modal.querySelector('#alSwapPreview').textContent.includes('Hematology'),'the popup previews both exchanged allocations');
- modal.querySelector('[data-swap-apply]').click();await wait(25);
- assert.equal(week.assignments[inlineDate].Reception,inlineB);assert.equal(week.assignments[inlineDate].Hematology,inlineA);
- assert(!week.auto[inlineDate].Reception&&!week.auto[inlineDate].Hematology,'contextual swaps convert only the exchanged slots to manual');
-
- // A colleague with multiple service posts must choose which one to exchange.
- const multiDate=dates[2];week.assignments[multiDate]={Reception:inlineA,Hematology:inlineB,Serology:inlineB};week.auto[multiDate]={Reception:inlineA,Hematology:inlineB,Serology:inlineB};
- w.LS.modules.roster.render(host,{tab:'week',month:'2026-11'});
- doc.querySelector('[data-wcell="'+multiDate+'|Reception"]').click();await wait(10);
- modal=doc.querySelector('.modal-scrim:last-child');modal.querySelector('[data-allocation-mode="swap"]').click();
- [...modal.querySelectorAll('[data-al-swap-staff]')].find(x=>x.dataset.alSwapStaff===inlineB).click();
- assert.equal(modal.querySelector('#alSwapServiceWrap').hidden,false,'multiple assigned services are shown for an explicit choice');
- assert.equal(modal.querySelector('[data-swap-apply]').disabled,true,'the service choice is required before swapping');
- const swapPost=modal.querySelector('#alSwapService');swapPost.value='Hematology';swapPost.dispatchEvent(new w.Event('change',{bubbles:true}));
- assert.equal(modal.querySelector('[data-swap-apply]').disabled,false);modal.querySelector('[data-swap-apply]').click();await wait(25);
- assert.equal(week.assignments[multiDate].Reception,inlineB);assert.equal(week.assignments[multiDate].Hematology,inlineA);assert.equal(week.assignments[multiDate].Serology,inlineB,'unselected allocations stay with their original staff member');
- console.log('roster-manual-swaps: premium allocation picker, contextual staff swaps, audit metadata, manual/auto separation and role gates passed');
+ const otherDate=[...modal.querySelectorAll('[data-al-swap-date]')].find(x=>x.value===multiDate),invalidDate=[...modal.querySelectorAll('[data-al-swap-date]')].find(x=>x.value===unavailableDate);
+ assert(otherDate&&!otherDate.disabled,'a date with both staff allocated can be selected');assert(invalidDate&&invalidDate.disabled,'a date without both staff allocations is unavailable');
+ otherDate.checked=true;otherDate.dispatchEvent(new w.Event('change',{bubbles:true}));
+ assert.equal(modal.querySelector('[data-swap-apply]').disabled,false,'the swap is ready for the selected dates');
+ const preview=modal.querySelector('#alSwapPreview').textContent;
+ assert(preview.includes('Biochemistry')&&preview.includes('Serology')&&preview.includes('Reception')&&preview.includes('2 days'),'preview shows the full service-set exchange on both dates');
+ modal.querySelector('[data-swap-apply]').click();await wait(25);week=db.unitRosters[start];
+ [inlineDate,multiDate].forEach(day=>{
+  assert.equal(week.assignments[day].Reception,inlineB);assert.equal(week.assignments[day].Biochemistry,inlineA);assert.equal(week.assignments[day].Serology,inlineA);
+  assert.equal(week.assignments[day].Hematology,unrelated,'unrelated service allocations remain unchanged');
+  assert(!week.auto[day].Reception&&!week.auto[day].Biochemistry&&!week.auto[day].Serology,'all exchanged services become manual');
+  assert.equal(week.auto[day].Hematology,unrelated,'unselected services remain automatic');
+ });
+ assert.equal(week.assignments[unavailableDate].Reception,inlineA,'the unselected and ineligible date stays untouched');
+ console.log('roster-manual-swaps: premium allocation picker, whole-set multi-day swaps, audit metadata, manual/auto separation and role gates passed');
  }finally{await wait(100);dom.window.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
