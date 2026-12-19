@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.214';
+const APP_VERSION='6.9.265';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -705,7 +705,7 @@ function commandItems(){
     if(!t.title) return;
     const attendees=(t.attendees||[]).map(id=>(S.staffById(id)||{}).name||'').join(' ');
     items.push({group:'Trainings',label:t.title,meta:[t.start,t.location].filter(Boolean).join(' · '),
-      search:[t.organizer,t.fundingPartner,t.location,t.facilityName,t.facilityType,t.fieldCatchment,(t.fieldCenters||[]).join(' '),attendees].filter(Boolean).join(' '),
+      search:[t.trainer,t.organizer,t.fundingPartner,t.location,t.facilityName,t.facilityType,t.fieldCatchment,(t.fieldCenters||[]).join(' '),attendees].filter(Boolean).join(' '),
       icon:'graduation-cap',run:()=>SH.go('training',{tab:'registry',q:t.title})});
   });
   return items;
@@ -1084,7 +1084,7 @@ function wireGlobal(){
   });
   // data change refresh badge
   window.addEventListener('ls:saved',()=>{ const el=document.getElementById('saveState'); if(el){ el.textContent='Saved '+U.fmtTime(); } updateBadges(); });
-  document.addEventListener('ls:changed',(e)=>{ updateBadges(); if(e.detail!=='session') SH.refresh(); });
+  document.addEventListener('ls:changed',(e)=>{ updateBadges(); if(e.detail!=='session'&&e.detail!=='training.fifo-reassign') SH.refresh(); });
   // pull-to-refresh (mobile)
   let startY=null, pulling=false;
   document.addEventListener('touchstart',e=>{ if(window.scrollY<=0) startY=e.touches[0].clientY; },{passive:true});

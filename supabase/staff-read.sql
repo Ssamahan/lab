@@ -34,7 +34,7 @@ begin
   if not found then raise exception 'register not found' using errcode='P0002'; end if;
   return jsonb_build_object('revision',v_revision,'updated_at',v_updated_at,'data',jsonb_build_object(
     'staff',public.lab_project_staff_rows(v_data->'staff',array['id','name','role','status','post','phone','email'],false),
-    'trainings',public.lab_project_staff_rows(v_data->'trainings',array['id','title','start','end','organizer','fundingPartner','location','facilityName','facilityType','status','certificate','certificateGiven'],true),
+    'trainings',public.lab_project_staff_rows(v_data->'trainings',array['id','title','start','end','trainer','organizer','fundingPartner','location','facilityName','facilityType','status','certificate','certificateGiven','labTraining','audience','fifoTurnProcessed','holdScheduled','type'],true),
     'equipment',public.lab_project_staff_rows(v_data->'equipment',array['id','name','model','location','status','uptime','nextPM','lastPM','serial','manufacturer','pmIntervalDays','role'],false)
   ));
 end $$;

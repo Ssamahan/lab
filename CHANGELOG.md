@@ -1,3 +1,21 @@
+# v6.9.265
+
+- Open Training Revenue on its Training dashboard first; keep Combined and Travel dashboards available as following views.
+- Fix confirmation handling so affirmative actions resolve as confirmed and close their modal cleanly; this restores the account sign-out flow.
+
+# v6.9.217
+
+- Fix confirmation handling so affirmative actions actually resolve as confirmed and close their modal cleanly; this also restores the account sign-out flow.
+
+# v6.9.216
+
+- When someone completes a qualifying FIFO training before a later planned FIFO session, automatically move that saved booking to the next person in queue; audit the reassignment and process date-based auto-completions once. Post-specific sessions are not reassigned.
+
+# v6.9.215
+
+- Keep staff in their current FIFO position while a qualifying future training is booked; move them to the back only when the scheduled start date arrives. Show the hold/reached state in the on-screen flow and downloaded flow sheet.
+- Let training records keep an optional trainer through edit, search, staff projection, print and CSV export; hide uncertified labels when no certificate was issued; sort the registry with upcoming sessions first and past sessions newest-first.
+
 # v6.9.214
 
 - Add Admin-only, read-only monthly report history with source-first provenance and a compact report view.

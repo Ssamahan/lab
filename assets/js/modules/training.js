@@ -12,25 +12,29 @@ let rootEl=null, tab='fifo', q='';
    training counts as "training attended". An on-site session is still recorded and
    still appears in the registry — it just is not a turn served. */
 const isInHouse=t=>/ruli/i.test(String((t&&t.location)||'')) || /^in-?house$/i.test(String((t&&t.type)||''));
-/* A session is worth a turn in the queue only when it is held away from Ruli DH
-   AND runs three days or longer. A one- or two-day briefing, wherever it is held,
-   does not move anybody's place: the person stays at the front of the queue until
-   they have attended a training of three days or more. */
+/* A session is worth a turn in the queue only when it is intended for the lab team,
+   held away from Ruli DH, and runs three days or longer. Post-specific sessions, a
+   one- or two-day briefing, and in-house sessions do not move anybody's place. */
 const trainingDays=t=>{
   if(!t||!t.start) return 0;
   const end=t.end||t.start;
   return Math.max(1,U.daysBetween(t.start,end)+1);
 };
-const countsForFifo=t=>t&&t.labTraining!==false && !isInHouse(t) && trainingDays(t)>=3;
+const countsForFifo=t=>t&&t.labTraining!==false && !t.audience && !isInHouse(t) && trainingDays(t)>=3;
 const MIN_COUNTING_DAYS=3;
 /* Attendance is a recorded decision, not inferred from a scheduled date. Legacy
    records without a status retain their historic interpretation after their end. */
 const trainingStatus=t=>S.trainingEffectiveStatus(t);
 const completedTraining=t=>!!(t&&t.start&&(!trainingStatus(t)||trainingStatus(t)==='completed')&&String(t.end||t.start)<=U.todayISO());
 const cancelledTraining=t=>/^(cancelled|canceled|postponed)$/.test(trainingStatus(t));
+const upcomingTraining=(t,today)=>{
+ const status=trainingStatus(t),date=String(t&&t.start||'');
+ return date>(today||U.todayISO())&&(!status||status==='scheduled'||status==='planned');
+};
 const statusLabel=t=>{
- const status=trainingStatus(t);
- if(status==='completed'&&String(t.end||t.start)>U.todayISO())return 'Completed — future date; review status';
+ const status=trainingStatus(t),today=U.todayISO();
+ if(status==='completed'&&String(t.end||t.start)>today)return 'Completed — future date; review status';
+ if(upcomingTraining(t,today))return 'Upcoming';
  if(!status)return completedTraining(t)?'Historical (status not recorded)':'Scheduled (status not recorded)';
  if(status==='completed'&&/^(scheduled|planned)$/i.test(String(t.status||'')))return 'Completed automatically · verify attendance';
  return status.charAt(0).toUpperCase()+status.slice(1);
@@ -63,10 +67,13 @@ function waitingDays(s){
    briefings that issue nothing. `certificateGiven` is the authoritative flag, with
    the old free-text field honoured as a fallback. */
 const certGiven=t=>t.certificateGiven!=null ? !!t.certificateGiven : /cert/i.test(String(t.certificate||''));
-const certLabel=t=>certGiven(t)?'Certified':'Not certified';
-const certPill=t=>certGiven(t)?'<span class="pill teal">'+UI.ic('badge-check',10)+'Certified</span>':'<span class="pill slate">Not certified</span>';
+/* A blank certificate decision means no certificate was issued, not that attendees failed certification. */
+const certLabel=t=>certGiven(t)?'Certified':'';
+const certPill=t=>certGiven(t)?'<span class="pill teal">'+UI.ic('badge-check',10)+'Certified</span>':'';
+const trainerName=t=>String(t&&t.trainer||'').trim();
+const trainerSuffix=t=>{const name=trainerName(t);return name?' · Trainer: '+U.esc(name):'';};
 function scope(){
-  return S.db().trainings.filter(t=>!q || [t.title,t.organizer,t.location,t.facilityName,t.facilityType,t.fieldCatchment,t.start,t.end,(t.fieldCenters||[]).join(' '),(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join(' ')].join(' ').toLowerCase().indexOf(q.toLowerCase())>=0);
+  return S.db().trainings.filter(t=>!q || [t.title,t.trainer,t.organizer,t.location,t.facilityName,t.facilityType,t.fieldCatchment,t.start,t.end,(t.fieldCenters||[]).join(' '),(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join(' ')].join(' ').toLowerCase().indexOf(q.toLowerCase())>=0);
 }
 function kpis(){
   const db=S.db(); const active=S.activeStaff();
@@ -80,13 +87,15 @@ function kpis(){
    +'<div class="c3">'+UI.stat({label:'Certified',value:certified,icon:'award',formatted:'0',note:'Sessions that issued certificates',spark:C.spark([1,2,4,5,7,9,10,12,13,14],{color:'var(--gold)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'FIFO wait (max)',value:Math.min(Math.max.apply(null,waiting),999),unit:'days',icon:'hourglass',formatted:'0',note:'Longest since last training',spark:C.spark(waiting.slice(0,10),{color:'var(--amber)'})})+'</div></div>';
 }
-/* A session that has been booked but not yet attended. Somebody whose next turn is
-   already in the diary is not due another one, so they stand at the foot of the
-   queue until the session is over — which is why the manager, booked for a session
-   on Monday, is last on the list rather than somewhere in the middle of it. */
+/* A future booking is visible, but it does not spend a FIFO turn before its start
+   date. That person stays eligible for an earlier session; only once the planned
+   date arrives do we place them at the back while the session is underway. */
 const bookedFor=id=>S.db().trainings
   .filter(t=>(t.attendees||[]).includes(id) && !cancelledTraining(t) && !completedTraining(t) && String(t.end||t.start)>=U.todayISO())
   .sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0]||null;
+const bookingQueueNote=t=>!countsForFifo(t)?'This booking does not change FIFO order'
+  :String(t.start||'')>U.todayISO()?'Keeps this queue position until the start date'
+  :'The session has started; the turn is at the back while it is underway';
 /* Two people who went to the same session are level on days served, so the earlier
    history separates them: the number of days each of them had waited to reach that
    shared session. The one with the fewer days goes first — they were served sooner
@@ -112,8 +121,12 @@ function fifoData(){
       :isInHouse(lastAny)?'held at Ruli DH — does not count'
       :trainingDays(lastAny)<=2?'only '+trainingDays(lastAny)+' day'+(trainingDays(lastAny)===1?'':'s')+' — does not count'
       :null;
+    const today=U.todayISO();
+    const activeQualifyingBooking=S.db().trainings.filter(t=>(t.attendees||[]).includes(s.id)&&countsForFifo(t)
+      &&!cancelledTraining(t)&&!completedTraining(t)&&String(t.start||'')<=today&&String(t.end||t.start)>=today)
+      .sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0]||null;
     return {s,last,days,all,lastAny,why,count:all.length,
-      counted:all.filter(countsForFifo).length,booked:bookedFor(s.id),qualifyingBooking:S.db().trainings.filter(t=>(t.attendees||[]).includes(s.id)&&countsForFifo(t)&&!cancelledTraining(t)&&!completedTraining(t)&&String(t.end||t.start)>=U.todayISO()).sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0],gap:previousGap(s,last)}; })
+      counted:all.filter(countsForFifo).length,booked:bookedFor(s.id),activeQualifyingBooking,gap:previousGap(s,last)}; })
     .sort((a,b)=>{
       // Manager-confirmed queue as at 11 November 2026; later completed turns
       // and genuinely new staff join behind the existing order, in date order.
@@ -121,8 +134,9 @@ function fifoData(){
       const anchor='2026-11-11';
       const key=x=>{
         const i=baseline.indexOf(x.s.id);
-        const newer=x.last&&String(x.last.end||x.last.start)>anchor?String(x.last.end||x.last.start):null;
-        if(x.qualifyingBooking)return '2|'+String(x.qualifyingBooking.start)+'|'+String(i<0?999:i).padStart(3,'0');
+        const lastEnd=x.last&&String(x.last.end||x.last.start);
+        const newer=x.last&&(lastEnd>anchor||typeof x.last.fifoTurnProcessed==='boolean')?lastEnd:null;
+        if(x.activeQualifyingBooking)return '2|'+String(x.activeQualifyingBooking.start)+'|'+String(i<0?999:i).padStart(3,'0');
         if(newer)return '1|'+newer+'|'+String(i<0?999:i).padStart(3,'0');
         if(i<0)return '1|'+(x.s.joinDate&&x.s.joinDate>anchor?x.s.joinDate:anchor)+'|'+String(x.s.name);
         return '0|'+String(i).padStart(3,'0');
@@ -131,12 +145,69 @@ function fifoData(){
     });
   return all;
 }
+/* Once an eligible training is completed, any still-future FIFO booking for one
+   of its attendees passes to the next active person in the recalculated queue.
+   The marker makes this reconciliation idempotent, including when a scheduled
+   session becomes completed automatically after its end date. */
+function processCompletedFifoTurns(){
+  const records=S.db().trainings||[];
+  const pending=records.filter(t=>t&&t.fifoTurnProcessed===false);
+  if(!pending.length || (LS.auth&&LS.auth.user&&!LS.auth.can('edit')))return [];
+  const ready=pending.filter(t=>completedTraining(t)||cancelledTraining(t));
+  if(!ready.length)return [];
+  const today=U.todayISO(),order=fifoData().map(row=>row.s.id),virtual=new Map(),changes=[],shifted=new Set();
+  const sources=ready.filter(t=>completedTraining(t)&&countsForFifo(t))
+    .sort((a,b)=>String(a.end||a.start).localeCompare(String(b.end||b.start)));
+  sources.forEach(source=>{
+    const sourceAttendees=new Set(source.attendees||[]);
+    if(!sourceAttendees.size)return;
+    const sourceEnd=String(source.end||source.start);
+    const targets=records.filter(t=>t&&t.id!==source.id&&countsForFifo(t)&&!cancelledTraining(t)
+      &&(!trainingStatus(t)||trainingStatus(t)==='scheduled'||trainingStatus(t)==='planned')
+      &&String(t.start||'')>today&&String(t.start||'')>sourceEnd)
+      .sort((a,b)=>String(a.start).localeCompare(String(b.start)));
+    sourceAttendees.forEach(person=>{
+      if(shifted.has(person))return;
+      const target=targets.find(t=>(virtual.get(t.id)||t.attendees||[]).includes(person));
+      if(!target)return;
+      const attendees=(virtual.get(target.id)||target.attendees||[]).slice();
+      const occupied=new Set(attendees.filter(id=>id!==person));
+      const replacement=order.find(id=>!sourceAttendees.has(id)&&!occupied.has(id));
+      if(!replacement)return;
+      virtual.set(target.id,attendees.map(id=>id===person?replacement:id));
+      shifted.add(person);
+      changes.push({sourceId:source.id,targetId:target.id,targetTitle:target.title||'Training',targetStart:target.start,fromId:person,toId:replacement});
+    });
+  });
+  const detail=changes.length?changes.map(change=>{
+    const from=(S.staffById(change.fromId)||{}).name||change.fromId;
+    const to=(S.staffById(change.toId)||{}).name||change.toId;
+    return from+' → '+to+' · '+change.targetTitle+' · '+U.fmtDate(change.targetStart);
+  }).join('; '):'Completed FIFO turn checked; no later qualifying booking needed reassignment';
+  const committed=S.commit(db=>{
+    const list=db.trainings||[];
+    ready.forEach(source=>{
+      const record=list.find(t=>t.id===source.id);
+      if(!record)return;
+      if(cancelledTraining(record))delete record.fifoTurnProcessed;
+      else record.fifoTurnProcessed=true;
+    });
+    changes.forEach(change=>{
+      const target=list.find(t=>t.id===change.targetId);
+      if(!target||!Array.isArray(target.attendees)||!target.attendees.includes(change.fromId)||target.attendees.includes(change.toId))return;
+      target.attendees=target.attendees.map(id=>id===change.fromId?change.toId:id);
+    });
+  },{action:'training.fifo-reassign',entity:'trainings',entityId:ready.map(t=>t.id).join(','),detail});
+  if(committed===false)return [];
+  if(changes.length)UI.toast('Later planned booking shifted to the next person in FIFO',{type:'ok',duration:8000});
+  return changes;
+}
 function fifoView(){
   const all=fifoData();
   const nextName=all.length?all[0].s.name:'';
   return '<div class="grid-12"><div class="c7">'+UI.card({title:'FIFO training queue',sub:'Manager-confirmed rotation · new staff follow the most recently served queue members',icon:'git-branch',
       tools:'<button class="btn sm" data-flow-download>'+UI.ic('download',13)+'Download flow</button> <button class="btn sm primary" data-schedule>'+UI.ic('plus',13)+'Schedule training</button>',
-      body:'<div class="xs faint" style="margin:0 0 8px">The confirmed queue starts with Patrick, Bernadette and Claudine. New staff join behind those already in the rotation. Later qualifying completed trainings move attendees to the back; qualifying bookings are shown at the back; shorter or in-house bookings are shown without changing queue order. A turn is a lab-staff training held externally for at least three days; non-lab training remains recorded without changing the rotation.</div>'
+      body:'<div class="xs faint" style="margin:0 0 8px">The confirmed queue starts with Patrick, Bernadette and Claudine. New staff join behind those already in the rotation. Later qualifying completed trainings move attendees to the back. Future bookings stay visible but keep a person in their current place until the training start date; once underway, they move to the back. If they complete another qualifying training first, their later FIFO booking automatically passes to the next person, with the change audited. Shorter, post-specific or in-house bookings do not change queue order. A turn is a lab-team training held externally for at least three days.</div>'
         +'<div class="fifo-flow">'+all.map((x,i)=>{ const pct=Math.min(100,x.days/365*100);
         const isNext=i===0;
         return '<div class="list-row'+(isNext?' fifo-next':'')+'">'
@@ -144,22 +215,22 @@ function fifoView(){
         +U.avatar(x.s.name,isNext?'sm fifo-ring':'sm')
         +'<div class="lr-main"><div class="lr-title">'+U.esc(x.s.name)+(isNext?' <span class="pill gold" style="font-size:8.5px;padding:1px 6px">next</span>':'')
         +(S.isRolePost(x.s)?' <span class="pill gold" style="font-size:8.5px;padding:1px 6px" title="'+U.esc(S.postOf(x.s))+' — a session aimed at this post is called to them by name">post</span>':'')
-        +(x.booked?' <span class="pill teal" style="font-size:8.5px;padding:1px 6px" title="'+U.esc(x.booked.title)+'">booked '+U.fmtDate(x.booked.start)+'</span>':'')+'</div>'
+        +(x.booked?' <span class="pill teal" style="font-size:8.5px;padding:1px 6px" title="'+U.esc(x.booked.title+' · '+bookingQueueNote(x.booked))+'">booked '+U.fmtDate(x.booked.start)+'</span>':'')+'</div>'
         +'<div class="lr-sub">'+U.esc(S.postOf(x.s)||x.s.role)+' · '+x.count+' session'+(x.count===1?'':'s')+' · '+x.counted+' counted</div>'
         +(x.why?'<div class="xs" style="color:var(--warn);margin-top:2px">last: '+U.esc(x.why)+'</div>':'')+'</div>'
         +'<div style="width:96px"><div class="meter '+(x.days>365?'rose':x.days>240?'amber':'teal')+'"><i style="width:'+Math.min(100,pct)+'%"></i></div><div class="xs faint" style="margin-top:3px">'+(x.last?'returned '+U.fmtDate(x.last.end||x.last.start):(x.s.joinDate?'since '+U.fmtDate(x.s.joinDate):'never'))+'</div></div>'
         +'<span class="mono xs" style="width:56px;text-align:right;color:'+(x.days>365?'var(--crit)':'var(--text-muted)')+'">'+(x.days>=999?'—':x.days+'d')+'</span></div>'; }).join('')+'</div>',
-      foot:'<span>Confirmed starting order as at 11 November 2026 · later qualifying turns update it · qualifying bookings appear last</span><span class="mono">'+(nextName?'next: '+U.esc(nextName):all.length+' staff')+'</span>'})+'</div>'
+      foot:'<span>Confirmed starting order as at 11 November 2026 · later qualifying turns update it · future bookings keep their place until the start date</span><span class="mono">'+(nextName?'next: '+U.esc(nextName):all.length+' staff')+'</span>'})+'</div>'
    +'<div class="c5"><div class="col" style="gap:14px">'
      +UI.card({title:'Training by year',sub:'Sessions recorded, year by year',icon:'chart-bar',tools:'<a class="more" href="#/training?tab=history" style="color:var(--gold)">History '+UI.ic('arrow-right',12)+'</a>',body:'<div id="trYears"></div>'})
      +UI.card({title:'Upcoming & planned',sub:'Scheduled competency activity',icon:'calendar-days',body:(function(){
         const up=S.db().trainings.filter(t=>t.start>=U.todayISO()&&!cancelledTraining(t)).sort((a,b)=>String(a.start).localeCompare(String(b.start))).slice(0,4);
-        return up.length?up.map(t=>'<div class="list-row"><div class="lr-main"><div class="lr-title">'+U.esc(t.title)+'</div><div class="lr-sub">'+U.fmtDate(t.start)+' · '+U.esc(t.organizer||'—')+'</div></div><span class="pill gold">'+U.daysBetween(U.todayISO(),t.start)+'d</span></div>').join(''):'<p class="xs faint">No sessions scheduled. Use “Schedule training” to plan the next competency block.</p>';
+        return up.length?up.map(t=>'<div class="list-row"><div class="lr-main"><div class="lr-title">'+U.esc(t.title)+'</div><div class="lr-sub">'+U.fmtDate(t.start)+' · '+U.esc(t.organizer||'—')+trainerSuffix(t)+'</div></div><span class="pill gold">'+U.daysBetween(U.todayISO(),t.start)+'d</span></div>').join(''):'<p class="xs faint">No sessions scheduled. Use “Schedule training” to plan the next competency block.</p>';
       })()})
    +'</div></div></div>';
 }
 /* The flow sheet uses the same letterhead and signatures as the working plan. */
-function flowRows(){return fifoData().map(r=>({name:r.s.name,detail:(S.postOf(r.s)||r.s.role||'')+' · '+(r.booked?'Booked '+U.fmtDate(r.booked.start):r.last?'Returned '+U.fmtDate(r.last.end||r.last.start):r.s.joinDate?'Since '+U.fmtDate(r.s.joinDate):'No training date recorded')}));}
+function flowRows(){return fifoData().map(r=>({name:r.s.name,detail:(S.postOf(r.s)||r.s.role||'')+' · '+(r.booked?'Booked '+U.fmtDate(r.booked.start)+' · '+bookingQueueNote(r.booked):r.last?'Returned '+U.fmtDate(r.last.end||r.last.start):r.s.joinDate?'Since '+U.fmtDate(r.s.joinDate):'No training date recorded')}));}
 function downloadFlow(){
  UI.modal({title:'Download training flow',sub:'A dated, unsigned queue snapshot with space for review and signatures.',body:'<p class="small">Choose a format. The file contains staff names and should be shared appropriately.</p>',foot:'<button class="btn" data-close>Cancel</button><button class="btn" data-flow-format="svg">SVG</button><button class="btn" data-flow-format="png">PNG</button><button class="btn primary" data-flow-format="pdf">PDF</button>',onMount:(el,close)=>el.querySelectorAll('[data-flow-format]').forEach(b=>b.onclick=async()=>{
   const fmt=b.dataset.flowFormat;b.disabled=true;
@@ -167,11 +238,16 @@ function downloadFlow(){
  })});
 }
 function registryView(){
-  const list=scope();
-  return '<div class="grid-12"><div class="c12"><div class="card table-card"><div class="toolbar"><div class="searchbox">'+UI.ic('search',15)+'<input class="input" id="trSearch" value="'+U.esc(q)+'" placeholder="Search training, year, organizer, attendee…"></div><span class="grow"></span><button class="btn sm" data-export>'+UI.ic('download',13)+'Export register</button><button class="btn primary sm" data-schedule>'+UI.ic('plus',13)+'Schedule training</button></div>'
+  const list=scope().slice().sort((a,b)=>{
+    const aUpcoming=upcomingTraining(a),bUpcoming=upcomingTraining(b);
+    if(aUpcoming!==bUpcoming)return aUpcoming?-1:1;
+    const aDate=String(a.start||''),bDate=String(b.start||'');
+    return aUpcoming?aDate.localeCompare(bDate):bDate.localeCompare(aDate);
+  });
+  return '<div class="grid-12"><div class="c12"><div class="card table-card"><div class="toolbar"><div class="searchbox">'+UI.ic('search',15)+'<input class="input" id="trSearch" value="'+U.esc(q)+'" placeholder="Search training, year, organizer, trainer, attendee…"></div><span class="grow"></span><button class="btn sm" data-export>'+UI.ic('download',13)+'Export register</button><button class="btn primary sm" data-schedule>'+UI.ic('plus',13)+'Schedule training</button></div>'
    +'<div class="dt-scroll training-registry-scroll"><table class="dt training-registry"><thead><tr><th>Training</th><th>Organizer</th><th class="hide-sm">Location</th><th>Dates</th><th>Attendees</th><th>Certificate</th><th></th></tr></thead><tbody>'
    +list.map(t=>{ const names=(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).filter(Boolean);
-      return '<tr data-tr="'+t.id+'"><td><div class="primary-cell"><b>'+U.esc(t.title)+'</b><small>'+U.esc(statusLabel(t))+(t.labTraining===false?' · non-lab · no FIFO turn':'')+(t.audienceLabel?' · aimed at the '+U.esc(t.audienceLabel.toLowerCase()):'')+(t.fromLeave?' · from leave record':'')+'</small></div></td>'
+      return '<tr data-tr="'+t.id+'"><td><div class="primary-cell"><b>'+U.esc(t.title)+'</b><small>'+U.esc(statusLabel(t))+(t.labTraining===false?' · non-lab · no FIFO turn':'')+(t.audienceLabel?' · aimed at the '+U.esc(t.audienceLabel.toLowerCase()):'')+(t.fromLeave?' · from leave record':'')+trainerSuffix(t)+'</small></div></td>'
       +'<td class="small" data-label="Organizer">'+U.esc(t.organizer||'—')+'</td><td class="small hide-sm truncate" data-label="Location" style="max-width:130px">'+U.esc(t.location||'—')+(t.trainingSetting==='field'?'<br><span class="faint">'+U.esc(t.fieldScope==='all'?'Field · all health centres':'Field · '+(t.fieldCenters||[]).join(', '))+'</span>':t.facilityName?'<br><span class="faint">'+U.esc(t.facilityName)+'</span>':'')+'</td>'
       +'<td class="num" data-label="Dates">'+U.esc(U.fmtDate(t.start))+(t.end&&t.end!==t.start?' – '+U.esc(U.fmtDate(t.end)):'')+'</td>'
       +'<td data-label="Attendees" title="'+U.esc(names.join(', '))+'"><div class="avatar-stack">'+names.slice(0,3).map(n=>U.avatar(n,'sm')).join('')+(names.length>3?'<span class="avatar sm" style="background:var(--surface-3);color:var(--text-muted)">+'+(names.length-3)+'</span>':'')+'</div></td>'
@@ -207,7 +283,7 @@ function historyView(){
             return '<div style="padding:0 0 12px 12px;position:relative">'
               +'<span style="position:absolute;left:-19px;top:5px;width:9px;height:9px;border-radius:50%;background:'+(counts?'var(--gold)':'var(--surface-2)')+';border:1px solid '+(counts?'var(--gold)':'var(--border)')+'"></span>'
               +'<div class="row between" style="align-items:flex-start;gap:10px"><div style="min-width:0"><div class="small strong" style="line-height:1.35">'+U.esc(t.title)+'</div>'
-              +'<div class="xs faint" style="margin-top:2px">'+U.esc(t.organizer||'—')+' · '+U.esc(t.location||'—')+'</div></div>'
+              +'<div class="xs faint" style="margin-top:2px">'+U.esc(t.organizer||'—')+' · '+U.esc(t.location||'—')+trainerSuffix(t)+'</div></div>'
               +'<span class="mono xs faint" style="white-space:nowrap">'+U.fmtDate(t.start)+(t.end&&t.end!==t.start?' – '+U.fmtDate(t.end):'')+'</span></div>'
               +'<div class="row gap-sm wrap" style="margin-top:5px"><span class="pill '+(trainingDays(t)>=3?'teal':'slate')+'">'+trainingDays(t)+' day'+(trainingDays(t)===1?'':'s')+'</span>'
               +(t.labTraining===false?'<span class="pill slate">non-lab · no turn served</span>':isInHouse(t)?'<span class="pill amber">at Ruli DH · no turn served</span>':(counts?'<span class="pill gold">counts</span>':'<span class="pill slate">short · no turn served</span>'))
@@ -224,21 +300,22 @@ function trainingDrawer(id){
   const names=(t.attendees||[]).map(a=>S.staffById(a)).filter(Boolean);
   UI.drawer({title:t.title,eyebrow:'Training record',sub:(t.organizer||'Internal')+' · '+U.fmtDate(t.start),body:
     '<div class="row wrap" style="gap:6px;margin-bottom:14px"><span class="pill slate">'+U.esc(statusLabel(t))+'</span>'+certPill(t)+(t.labTraining===false?'<span class="pill slate">non-lab · no turn served</span>':isInHouse(t)?'<span class="pill amber">in-house · does not count for FIFO</span>':'')+'<span class="pill slate">'+(t.end&&t.end!==t.start?U.daysBetween(t.start,t.end)+1+' days':'1 day')+'</span><span class="pill gold">'+U.esc(t.location||'—')+'</span></div>'
+    +(trainerName(t)?'<div class="card pad" style="margin-bottom:14px"><div class="eyebrow">Trainer</div><div class="small strong">'+U.esc(trainerName(t))+'</div></div>':'')
     +(t.trainingSetting==='field'?'<div class="card pad" style="margin-bottom:14px"><div class="eyebrow">Field-based training</div><div class="small strong">'+U.esc(t.fieldScope==='all'?'All health centres in the catchment':(t.fieldCenters||[]).join(', ')||'Centres not recorded')+'</div><div class="xs faint">'+U.esc(t.fieldCatchment||'Catchment not recorded')+'</div></div>':'')
     +(t.facilityName?'<div class="card pad" style="margin-bottom:14px"><div class="eyebrow">Host facility</div><div class="small strong">'+U.esc(t.facilityName)+'</div><div class="xs faint">'+U.esc(t.facilityType||'Facility')+' · '+U.esc(t.location||'Location not recorded')+'</div><a class="btn sm" style="margin-top:8px" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent(t.facilityName+' '+(t.location||'')+' Rwanda')+'">Find on Google Maps ↗</a><div class="hint">Confirm the correct result in Google Maps; the name has not been verified automatically.</div></div>':'')
     +'<div class="hint" style="margin-bottom:10px">Funding partner: '+U.esc(t.fundingPartner||'Not recorded')+'</div>'
-    +'<div class="card pad" style="background:var(--surface-inset);margin-bottom:14px;padding:12px"><div class="row between"><div><div class="small strong">Certificates issued?</div><div class="xs faint">Not every session provides one — record it here rather than assuming.</div></div>'
-    +'<button class="btn sm'+(certGiven(t)?' danger':' primary')+'" data-cert-toggle>'+(certGiven(t)?'Mark not certified':'Mark certificates issued')+'</button></div></div>'
+    +'<div class="card pad" style="background:var(--surface-inset);margin-bottom:14px;padding:12px"><div class="row between"><div><div class="small strong">Certificates issued?</div><div class="xs faint">Mark this only when certificates were issued for the session.</div></div>'
+    +'<button class="btn sm'+(certGiven(t)?' danger':' primary')+'" data-cert-toggle>'+(certGiven(t)?'Remove certificate status':'Mark certificates issued')+'</button></div></div>'
     +'<div class="card pad" style="background:var(--surface-inset);margin-bottom:14px"><div class="eyebrow">Description</div><p class="small" style="margin-top:4px;line-height:1.6">'+U.esc(t.description||t.note||'No description recorded.')+'</p></div>'
     +'<div class="section-head" style="margin-top:0"><h2>Attendees</h2></div>'
-    +(names.length?names.map(s=>'<div class="list-row">'+U.avatar(s.name,'sm')+'<div class="lr-main"><div class="lr-title">'+U.esc(s.name)+'</div><div class="lr-sub">'+U.esc(s.role)+'</div></div>'+(certGiven(t)?'<span class="pill teal">certified</span>':'<span class="xs faint">not certified</span>')+'</div>').join(''):'<p class="xs faint">No attendees recorded.</p>')
+    +(names.length?names.map(s=>'<div class="list-row">'+U.avatar(s.name,'sm')+'<div class="lr-main"><div class="lr-title">'+U.esc(s.name)+'</div><div class="lr-sub">'+U.esc(s.role)+'</div></div>'+(certGiven(t)?'<span class="pill teal">certified</span>':'')+'</div>').join(''):'<p class="xs faint">No attendees recorded.</p>')
     +'<div class="hint" style="margin-top:14px">Linked to leave and revenue trackers automatically when recorded from those registers.</div>',
     foot:'<button class="btn" data-close>Close</button><button class="btn danger" data-del-rec>'+UI.ic('trash-2',15)+'Delete</button><button class="btn" data-edit-rec>'+UI.ic('pencil',15)+'Edit</button><button class="btn" data-print>'+UI.ic('printer',15)+'Certificate list</button>',
     onMount:(panel)=>{ const ct=panel.querySelector('[data-cert-toggle]'); if(ct) ct.onclick=()=>{
         const next=!certGiven(t);
         S.commit(d=>{ const x=d.trainings.find(y=>y.id===t.id); if(x){ x.certificateGiven=next; x.certificate=next?(x.certificate||'Certificate issued'):''; } },
           {action:'training.certificate',entity:'trainings',entityId:t.id,detail:t.title+' · '+(next?'certificates issued':'no certificates')});
-        UI.closeAll(); UI.toast(next?'Marked as certified':'Marked as not certified',{type:next?'ok':'info'}); LS.shell.refresh();
+        UI.closeAll(); UI.toast(next?'Certificates issued recorded':'Certificate status cleared',{type:next?'ok':'info'}); LS.shell.refresh();
       };
       panel.querySelector('[data-edit-rec]').onclick=()=>{ UI.closeAll(); scheduleModal(t.id); };
       panel.querySelector('[data-del-rec]').onclick=async()=>{
@@ -247,7 +324,7 @@ function trainingDrawer(id){
         S.commit(d=>{ d.trainings=(d.trainings||[]).filter(y=>y.id!==t.id); },{action:'training.delete',entity:'trainings',entityId:t.id,detail:t.title+' · '+U.fmtDate(t.start)});
         UI.closeAll(); UI.toast('Training record deleted',{type:'warn'}); LS.shell.refresh();
       };
-      panel.querySelector('[data-print]').onclick=()=>{ U.printDoc('Training attendance — '+t.title,'<table><thead><tr><th>#</th><th>Name</th><th>Role</th><th>Signature</th></tr></thead><tbody>'+names.map((s,i)=>'<tr><td>'+(i+1)+'</td><td>'+U.esc(s.name)+'</td><td>'+U.esc(s.role)+'</td><td style="width:120px"></td></tr>').join('')+'</tbody></table>',{meta:'<span>'+U.esc(t.organizer||'')+'</span><span>'+U.fmtDate(t.start)+'</span>'}); }; }});
+      panel.querySelector('[data-print]').onclick=()=>{ U.printDoc('Training attendance — '+t.title,'<table><thead><tr><th>#</th><th>Name</th><th>Role</th><th>Signature</th></tr></thead><tbody>'+names.map((s,i)=>'<tr><td>'+(i+1)+'</td><td>'+U.esc(s.name)+'</td><td>'+U.esc(s.role)+'</td><td style="width:120px"></td></tr>').join('')+'</tbody></table>',{meta:'<span>'+U.esc(t.organizer||'')+'</span>'+(trainerName(t)?'<span>Trainer: '+U.esc(trainerName(t))+'</span>':'')+'<span>'+U.fmtDate(t.start)+'</span>'}); }; }});
 }
 /* Training that is aimed at a post — the manager, the quality manager, the
    safety officer — is not a turn in the queue: it goes to the person who holds
@@ -281,6 +358,7 @@ function scheduleModal(id, opts){
        +organisers.map(o=>'<option value="'+U.esc(o)+'"'+(orgNow===o?' selected':'')+'>'+U.esc(o)+'</option>').join('')
        +'<option value="__new">＋ Add a new organiser…</option></select>'
        +'<input class="input" id="trOrgNew" placeholder="Organiser name" style="margin-top:6px;display:none"></div>'
+     +'<div class="field"><label for="trTrainer">Trainer (optional)</label><input class="input" id="trTrainer" value="'+U.esc(t&&t.trainer||'')+'" placeholder="Name of trainer"><div class="xs faint" style="margin-top:4px">Enter the person who delivered the session, if known.</div></div>'
      +'<div class="field"><label for="trFunder">Funding partner (optional)</label><input class="input" id="trFunder" value="'+U.esc(t&&t.fundingPartner||'')+'" placeholder="Who funded this training?"><div class="hint">Enter only if known; the organizer may be different.</div></div>'
      +'<div class="field"><label>Location</label><input class="input" id="trLoc" list="trLocList" value="'+U.esc(t?t.location||'':'Ruli DH')+'">'
        +'<datalist id="trLocList">'+U.uniq(['Ruli DH','Kigali','Musanze','Bugesera District','Huye District','Gakenke District']).map(l=>'<option value="'+U.esc(l)+'">').join('')+'</datalist>'
@@ -300,9 +378,9 @@ function scheduleModal(id, opts){
        +'<div class="xs faint" style="margin-top:4px" id="trAudienceNote">A post-based session goes to the person who holds the post — they skip the FIFO queue, exactly as the manager does.</div></div>'
      +'<div class="field span2"><label>Attendees</label><div style="display:flex;flex-wrap:wrap;gap:6px">'
        +everyone.map(s=>'<label class="row gap-sm" style="padding:5px 9px;border:1px solid var(--border);border-radius:8px;cursor:pointer"><input type="checkbox" data-att value="'+s.id+'" style="accent-color:#C9A84C"'+(att.indexOf(s.id)>=0?' checked':'')+'><span class="xs">'+U.esc(s.name)+(s.status!=='active'?' <span class="faint">· left</span>':'')+'</span></label>').join('')+'</div></div>'
-     +'<div class="field span2"><label>Description</label><textarea class="textarea" id="trDesc" placeholder="Objectives, competencies covered, facilitator…">'+U.esc(t?(t.description||t.note||''):'')+'</textarea></div>'
+     +'<div class="field span2"><label>Description</label><textarea class="textarea" id="trDesc" placeholder="Objectives or competencies covered">'+U.esc(t?(t.description||t.note||''):'')+'</textarea></div>'
      +'<div class="field span2"><label class="row gap-sm" style="cursor:pointer"><input type="checkbox" id="trCert" style="accent-color:#C9A84C"'+(t&&certGiven(t)?' checked':'')+'><span class="small">This session issues certificates</span></label>'
-     +'<div class="hint" style="margin-top:4px">Leave unticked for internal briefings — attendees show as <b>not certified</b>. Sessions held at Ruli DH never advance the FIFO queue.</div></div></div>',
+     +'<div class="hint" style="margin-top:4px">Leave unticked when this session does not issue certificates. Sessions held at Ruli DH never advance the FIFO queue.</div></div></div>',
     foot:'<button class="btn" data-close>Cancel</button>'+(t?'<button class="btn danger" data-del>'+UI.ic('trash-2',15)+'Delete</button>':'')+'<button class="btn primary" data-save>'+UI.ic('calendar-check',15)+(t?'Save changes':'Add to registry')+'</button>',
     onMount:(el)=>{
       const orgSel=el.querySelector('#trOrg'), orgNew=el.querySelector('#trOrgNew');
@@ -343,11 +421,12 @@ function scheduleModal(id, opts){
         if(field&&scope==='selected'&&!fieldCenters.length)return UI.toast('Choose or enter at least one health centre',{type:'warn'});
         const attendees=U.$$('[data-att]:checked',el).map(x=>x.value);
         const cert=el.querySelector('#trCert').checked;
+        const trainer=el.querySelector('#trTrainer').value.trim();
         const organiser=orgSel.value==='__new'?(orgNew.value||'').trim():orgSel.value;
         if(organiser) S.addTrainingOrganizer(organiser);
         const audKey=el.querySelector('#trAudience')?el.querySelector('#trAudience').value:'';
         const audLabel=(AUDIENCE.find(a=>a[0]===audKey)||[])[1]||'';
-        const rec={title,organizer:organiser,location:el.querySelector('#trLoc').value,
+        const rec={title,trainer,organizer:organiser,location:el.querySelector('#trLoc').value,
           trainingSetting:field?'field':'standard',fieldScope:field?scope:(t&&t.fieldScope||''),fieldCatchment:field?el.querySelector('#trCatchment').value.trim():(t&&t.fieldCatchment||''),fieldCenters:field&&scope==='selected'?fieldCenters:(t&&Array.isArray(t.fieldCenters)?t.fieldCenters:[]),
           fundingPartner:el.querySelector('#trFunder').value.trim(),
           facilityType:el.querySelector('#trFacilityType').value,facilityName:el.querySelector('#trFacilityName').value.trim(),
@@ -355,12 +434,14 @@ function scheduleModal(id, opts){
           description:el.querySelector('#trDesc').value,attendees,
           audience:audKey,audienceLabel:audKey?audLabel:'',labTraining:el.querySelector('#trLabTraining').value==='yes',
           certificate:cert?'Certificate issued':'',certificateGiven:cert,status,holdScheduled:status==='scheduled'&&el.querySelector('#trHold').checked,completionDate:status==='completed'?((t&&t.completionDate)||end):null};
+        const tracksFifoTurn=countsForFifo(rec)&&!cancelledTraining(rec);
         if(t){
-          S.commit(d=>{ const x=d.trainings.find(y=>y.id===t.id); if(x) Object.assign(x,rec); },
+          S.commit(d=>{ const x=d.trainings.find(y=>y.id===t.id); if(x){Object.assign(x,rec);if(tracksFifoTurn)x.fifoTurnProcessed=false;else delete x.fifoTurnProcessed;} },
             {action:'training.edit',entity:'trainings',entityId:t.id,detail:title+' · '+attendees.length+' attendees'});
           UI.closeTop(); UI.toast('Training record updated',{type:'ok'}); LS.shell.refresh(); return;
         }
         const created=Object.assign({id:U.uid('tr'),note:''},rec);
+        if(tracksFifoTurn)created.fifoTurnProcessed=false;
         S.commit(d=>{ d.trainings.unshift(created); },{action:'training.create',entity:'trainings',entityId:created.id,detail:title+' · '+attendees.length+' attendees'});
         UI.closeTop(); UI.toast(status==='scheduled'?'Training scheduled — not yet completed':'Training added to the registry',{type:'ok'}); LS.shell.refresh();
       };
@@ -390,7 +471,7 @@ function wireBody(){
   r.querySelectorAll('[data-schedule]').forEach(b=>b.onclick=()=>scheduleModal());
   r.querySelectorAll('[data-history]').forEach(b=>b.onclick=()=>scheduleModal(null,{history:true}));
   r.querySelectorAll('[data-export]').forEach(b=>b.onclick=()=>{
-    const rows=[['Title','Organizer','Funding partner','Location','Host facility type','Host facility name','Training setting','Catchment','Health centres covered','Start','End','Attendees','Certificate','Intended for lab staff','Counts for FIFO']].concat(S.db().trainings.map(t=>[t.title,t.organizer,t.fundingPartner||'',t.location,t.facilityType||'',t.facilityName||'',t.trainingSetting==='field'?'Field-based':'Single venue / other',t.trainingSetting==='field'?t.fieldCatchment||'':'',t.trainingSetting==='field'?(t.fieldScope==='all'?'All health centres':(t.fieldCenters||[]).join('; ')):'',t.start,t.end,(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join('; '),certLabel(t),t.labTraining===false?'no':'yes',countsForFifo(t)?'yes':'no']));
+    const rows=[['Title','Trainer','Organizer','Funding partner','Location','Host facility type','Host facility name','Training setting','Catchment','Health centres covered','Start','End','Attendees','Certificate','Intended for lab staff','Counts for FIFO']].concat(S.db().trainings.map(t=>[t.title,trainerName(t),t.organizer,t.fundingPartner||'',t.location,t.facilityType||'',t.facilityName||'',t.trainingSetting==='field'?'Field-based':'Single venue / other',t.trainingSetting==='field'?t.fieldCatchment||'':'',t.trainingSetting==='field'?(t.fieldScope==='all'?'All health centres':(t.fieldCenters||[]).join('; ')):'',t.start,t.end,(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join('; '),certLabel(t),t.labTraining===false?'no':'yes',countsForFifo(t)?'yes':'no']));
     U.exportCSV('training-register-'+U.todayISO()+'.csv',rows,{title:'Training registry',actor:LS.auth.user.name}); UI.toast('Training register exported',{type:'ok'});
   });
   r.querySelectorAll('[data-tr]').forEach(tr=>tr.onclick=()=>trainingDrawer(tr.dataset.tr));
@@ -420,6 +501,7 @@ function wireBody(){
 /* The FIFO queue as the roster draws it — the Command Center reads the same waiting days. */
 M.fifoData=fifoData;
 M.render=function(root,params){
+  processCompletedFifoTurns();
   rootEl=root; tab=params.tab==='map'?'fifo':(params.tab||'fifo'); q=params.q||'';
   root.innerHTML='<div class="page-head"><div><h1>Training roster</h1><div class="sub">Competency is a controlled asset: a FIFO queue that is visibly fair, a registry that survives staff turnover, and certificates on file.</div></div>'
    +'<div class="actions"><button class="btn" data-search-training>'+UI.ic('search',15)+' Search trainings</button><button class="btn" data-export>'+UI.ic('download',15)+' Export</button><button class="btn" data-history>'+UI.ic('history',15)+' Record past training</button><button class="btn primary" data-schedule>'+UI.ic('plus',15)+' Schedule training</button></div></div>'

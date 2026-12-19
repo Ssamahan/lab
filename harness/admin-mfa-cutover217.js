@@ -11,7 +11,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  create table public.lab_registers(id text primary key,data jsonb not null,revision bigint not null,updated_at timestamptz default now(),client_id text,updated_by text);
  create function public.bump() returns trigger language plpgsql as $$begin new.revision=old.revision+1;return new;end$$;
  create trigger bump before update on public.lab_registers for each row execute function public.bump();
- insert into public.lab_registers(id,data,revision) values('ruli-dh','{"samples":[{"private":"secret"}],"staff":[{"name":"Example","private":"secret"}],"trainings":[],"equipment":[]}',7);
+ insert into public.lab_registers(id,data,revision) values('ruli-dh','{"samples":[{"private":"secret"}],"staff":[{"name":"Example","private":"secret"}],"trainings":[{"id":"t1","title":"Staff catalog training","trainer":"Dr. Aline M.","start":"2026-10-10","end":"2026-10-11"}],"equipment":[]}',7);
  insert into public.lab_access_members values('11111111-1111-4111-8111-111111111111','Admin',true),('22222222-2222-4222-8222-222222222222','Viewer',true);
  alter table public.lab_registers enable row level security;
  grant select on public.lab_registers to anon;grant select,insert,update,truncate on public.lab_registers to authenticated;
@@ -30,7 +30,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  await db.exec('set role anon');await denied(()=>query('select * from public.lab_registers'));await denied(()=>query('truncate public.lab_registers'));await denied(()=>query('select public.lab_mfa_admin_read_register()'));await db.exec('reset role');
  await db.exec('set role authenticated');await claims({sub:'11111111-1111-4111-8111-111111111111',aal:'aal1',is_anonymous:false});
  await denied(()=>query('select * from public.lab_registers'));await denied(()=>query('truncate public.lab_registers'));await denied(()=>query('select public.lab_admin_read_register()'));await denied(()=>query('select public.lab_mfa_admin_read_register()'));
- await claims({sub:'22222222-2222-4222-8222-222222222222',aal:'aal1',is_anonymous:false});let catalog=(await query('select public.lab_staff_read_catalog() as c')).rows[0].c;assert.equal(catalog.data.staff[0].name,'Example');assert(!JSON.stringify(catalog).includes('secret'));await denied(()=>query('select public.lab_mfa_admin_read_register()'));
+ await claims({sub:'22222222-2222-4222-8222-222222222222',aal:'aal1',is_anonymous:false});let catalog=(await query('select public.lab_staff_read_catalog() as c')).rows[0].c;assert.equal(catalog.data.staff[0].name,'Example');assert.equal(catalog.data.trainings[0].trainer,'Dr. Aline M.');assert(!JSON.stringify(catalog).includes('secret'));await denied(()=>query('select public.lab_mfa_admin_read_register()'));
  await claims({sub:'11111111-1111-4111-8111-111111111111',aal:'aal2',is_anonymous:false});let record=(await query('select public.lab_mfa_admin_read_register() as doc')).rows[0].doc;assert.equal(record.revision,7);assert.equal(record.data.samples[0].private,'secret');
  const next=JSON.stringify({...record.data,extra:'safe'});const written=await db.query('select public.lab_mfa_admin_write_register($1,$2,$3) as r',[7,next,'device']);assert.equal(Number(written.rows[0].r),8);
  await assert.rejects(()=>db.query('select public.lab_mfa_admin_write_register($1,$2,$3)',[7,next,'device']),e=>e.code==='40001');
