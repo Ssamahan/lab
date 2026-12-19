@@ -1,3 +1,7 @@
+# v6.9.268
+
+- Add contextual staff-to-staff service swaps inside the allocation editor; a single existing allocation is exchanged automatically, while multiple allocations require an explicit choice. Refresh the staff picker with a premium, compact name-and-shift design and Day/Night labels without clock hours. Auto-allocate rules remain unchanged.
+
 # v6.9.267
 
 - Improve weekly roster editing with responsive service assignment controls and admin-only direct station swaps. Manual admin rule overrides are attributed and visible; Auto-allocate rules remain unchanged.
