@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.265';
+const APP_VERSION='6.9.266';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -751,7 +751,8 @@ function shortcutMeta(){
 }
 SH.releaseNotes=function(){
   const rows=[
-    ['6.1','Register depth','12-month throughput, weekly service roster, editable sample/equipment records, past maintenance, EQA round entry, question-level PBF visits and custom training expenses.','current'],
+    [APP_VERSION,'Blood Transfusion & training rotation','Completeness-aware blood-bank reconciliation and reporting, with evidence-based training KPIs and a FIFO queue ordered by waiting time.','current'],
+    ['6.1','Register depth','12-month throughput, weekly service roster, editable sample/equipment records, past maintenance, EQA round entry, question-level PBF visits and custom training expenses.','prev'],
     ['6.0','Flagship console','New shell, 15 modules, Ink/Porcelain themes, command palette, Kigali clock, security center, design system and this roadmap.','prev'],
     ['5.3','Register depth','Referred-sample manifest printing, stock lot drill-down, leave Gantt, PBF draft scores.','prev'],
     ['5.0','Quality layer','ISO 15189 checklist, SOP register, incident log, EQA z-scores with traffic lights.','prev'],
