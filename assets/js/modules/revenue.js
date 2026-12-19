@@ -5,7 +5,7 @@
 'use strict';
 const U=window.LSU, UI=LS.ui, C=LS.charts, S=LS.store;
 const M={}; LS.modules.revenue=M;
-let rootEl=null, revenueTab='combined';
+let rootEl=null, revenueTab='training';
 const EXPENSE_CATS=['Transport','Per-diem','Materials','Meal','Housing','Communication','Equipment','Other'];
 const catLabel=e=>{ const c=e&&(e.cat||'Other'); return e&&e.custom?'Other — '+c:c; };
 const activeExpenses=t=>(t.expenses||[]).filter(e=>!e.deleted);
@@ -617,7 +617,7 @@ M.render=function(root,params){
   }
   const d=data();
   root.innerHTML='<div class="page-head"><div><h1>Training and travel finance</h1><div class="sub">Separate records with a combined overview.</div></div></div>'
-   +'<div class="row" role="group" aria-label="Finance views" style="gap:8px;flex-wrap:wrap">'+[['combined','Combined dashboard'],['training','Training dashboard'],['travel','Travel dashboard']].map(([id,label])=>'<button class="btn '+(revenueTab===id?'primary':'')+'" data-finance-tab="'+id+'" aria-pressed="'+(revenueTab===id)+'">'+label+'</button>').join('')+'</div>'
+   +'<div class="row" role="group" aria-label="Finance views" style="gap:8px;flex-wrap:wrap">'+[['training','Training dashboard'],['combined','Combined dashboard'],['travel','Travel dashboard']].map(([id,label])=>'<button class="btn '+(revenueTab===id?'primary':'')+'" data-finance-tab="'+id+'" aria-pressed="'+(revenueTab===id)+'">'+label+'</button>').join('')+'</div>'
    +(revenueTab==='combined'?financeDashboard(true):revenueTab==='travel'?financeDashboard(false)+travelView():'<div class="page-head"><div><h2>Training revenue</h2><div class="sub">Training sessions, expenses and reimbursements.</div></div><div class="actions"><button class="btn" data-export>'+UI.ic('download',15)+' Export</button><button class="btn primary" data-add>'+UI.ic('plus',15)+' Log session</button></div></div>'+kpis()+trainingAnalysis()+table()+'<details class="training-map-section"><summary>Training locations and map</summary><div id="revenueMaps"><div class="hint">Loading training maps…</div></div></details>');
   root.querySelectorAll('[data-finance-tab]').forEach(b=>b.onclick=()=>{revenueTab=b.dataset.financeTab;M.render(root,params);});
   if(revenueTab==='travel'){mountTravel(root);return;}

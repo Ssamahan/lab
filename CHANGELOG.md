@@ -1,3 +1,8 @@
+# v6.9.265
+
+- Open Training Revenue on its Training dashboard first; keep Combined and Travel dashboards available as following views.
+- Fix confirmation handling so affirmative actions resolve as confirmed and close their modal cleanly; this restores the account sign-out flow.
+
 # v6.9.217
 
 - Fix confirmation handling so affirmative actions actually resolve as confirmed and close their modal cleanly; this also restores the account sign-out flow.
