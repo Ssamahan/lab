@@ -604,7 +604,7 @@ function weekView(){
       const tbMismatch=!!name&&ctx.planCount>3&&['Parasitology','TB/Molecular'].includes(sv.name)&&cellStaff(iso,'Parasitology')&&cellStaff(iso,'TB/Molecular')&&cellStaff(iso,'Parasitology')!==cellStaff(iso,'TB/Molecular');
       const breach=!!name&&(!g.ok||pairBreach||tbMismatch);
       const tip=danger?st.label+' — not on duty that day':tbMismatch?'Parasitology and TB should be covered by one person':pairBreach?'Reception and Parasitology must be separate when more than two staff are on duty':breach?g.why:'';
-      const overrideTip=ov?'Manual '+(ov.kind==='admin-swap'?'station swap':'assignment')+' override'+(ov.by?' by '+ov.by:'')+(ov.why?' · '+ov.why:ov.rule?' · '+ov.rule:''):'';
+      const overrideTip=ov?'Manual '+(ov.kind==='admin-swap'?'staff swap':'assignment')+' override'+(ov.by?' by '+ov.by:'')+(ov.why?' · '+ov.why:ov.rule?' · '+ov.rule:''):'';
       return '<td class="day '+(U.dow(iso)>=5?'wkend':'')+' '+(displayHoliday(iso)?'holiday':'')+' '+(iso===U.todayISO()?'today':'')+'" role="button" tabindex="0" aria-label="Edit '+U.esc(sv.name)+' assignment for '+U.esc(U.fmtDate(iso))+': '+U.esc(name||'Unassigned')+'" data-wcell="'+iso+'|'+U.esc(sv.name)+'"'+(tip?' data-tip="'+U.esc(tip)+'"':'')+'>'
         +(name?'<span class="small pn-wrap'+(danger||breach?' warn-name':'')+'" style="display:block;line-height:1.3">'+U.nameHTML(String(name),{cls:'weekly-name'})+'</span>'
           :'<span class="xs faint">—</span>')
@@ -641,7 +641,7 @@ function weekView(){
     +'<span class="pill '+(breaches.length?'rose':'teal')+'">'+breaches.length+' rule '+(breaches.length===1?'breach':'breaches')+'</span>'
     +'<span class="pill '+(unstaffed?'rose':'teal')+'">'+unstaffed+' empty slots</span>'
     +(weekendCells.length?'<span class="pill amber" data-tip="A weekend or a public holiday is one duty, not seven benches. Auto-allocate clears them.">'+weekendCells.length+' weekend cell'+(weekendCells.length===1?'':'s')+' to clear</span>':'')+'</div>'
-    +'<div class="weekly-tools">'+(canManageManualAssignments()?'<button class="btn sm" data-swap-stations>'+UI.ic('arrow-right-left',13)+' Swap stations</button>':'')
+    +'<div class="weekly-tools">'+(canManageManualAssignments()?'<button class="btn sm" data-swap-staff>'+UI.ic('arrow-right-left',13)+' Swap staff</button>':'')
     +'<button class="btn sm" data-auto-week>'+UI.ic('wand-sparkles',13)+' Auto-allocate</button>'
     +'<button class="btn sm" data-auto-nights>'+UI.ic('moon',13)+' Auto nights</button>'
     +'<button class="btn sm" data-print-week>'+UI.ic('printer',13)+' Print week</button>'
@@ -898,28 +898,66 @@ function assignedPeopleOn(start,iso){
   });
   return Object.keys(byName).sort((a,b)=>a.localeCompare(b)).map(name=>({name,services:byName[name].sort((a,b)=>a.localeCompare(b))}));
 }
-function commitStationSwap(start,iso,svcA,a,svcB,b,reason){
-  if(!svcA||!svcB||svcA===svcB||!a||!b||a===b) return {ok:false,message:'Choose two different staff allocations to swap.'};
-  const current=allocationOf(start)[iso]||{};
-  if(current[svcA]!==a||current[svcB]!==b) return {ok:false,message:'The roster changed while this dialog was open. Review the current assignments and try again.'};
-  const next=Object.assign({},current); next[svcA]=b; next[svcB]=a;
-  const issuesA=manualAssignmentIssues(b,iso,svcA,next), issuesB=manualAssignmentIssues(a,iso,svcB,next);
-  const by=(LS.auth.user&&LS.auth.user.name)||'', at=U.nowISO(), note=String(reason||'').trim(), conflict=!!(issuesA.length||issuesB.length);
+function assignedServicesOn(start,iso,name){
+  const map=allocationOf(start)[iso]||{};
+  return rosterServices().map(sv=>sv.name).filter(svc=>map[svc]===name);
+}
+function allocationServiceTags(services){
+  return '<span class="allocation-service-chipset">'+(services.length?services.map(svc=>'<span class="allocation-service-chip">'+U.esc(svc)+'</span>').join(''):'<span class="allocation-service-empty">—</span>')+'</span>';
+}
+function allocationDateChoice(iso,checked,action){
+  return '<label class="allocation-date-choice"><input type="checkbox" data-'+action+'="'+U.esc(iso)+'" value="'+U.esc(iso)+'"'+(checked?' checked':'')+'>'
+    +'<span><b>'+U.esc(U.DOWL[U.dow(iso)])+'</b><small>'+U.parseISO(iso).getDate()+'</small></span></label>';
+}
+function allocationSwapPreview(start,dates,a,b){
+  return '<div class="allocation-swap-preview-head"><span>After swap</span><span class="mono">'+dates.length+' '+(dates.length===1?'day':'days')+'</span></div>'
+    +dates.map(iso=>{
+      const fromA=assignedServicesOn(start,iso,a), fromB=assignedServicesOn(start,iso,b);
+      return '<div class="allocation-swap-preview-day"><div class="allocation-swap-preview-date">'+U.esc(U.DOWL[U.dow(iso)]+' · '+U.fmtDateShort(iso))+'</div>'
+        +'<div class="allocation-swap-preview-assignments"><div class="allocation-swap-after-person"><b>'+U.esc(a)+'</b>'+allocationServiceTags(fromB)+'</div>'
+        +'<div class="allocation-swap-after-person"><b>'+U.esc(b)+'</b>'+allocationServiceTags(fromA)+'</div></div></div>';
+    }).join('');
+}
+function commitStaffAllocationSwap(start,dates,a,b,reason,expectedByDate){
+  const selected=Array.from(new Set((dates||[]).filter(Boolean)));
+  if(!a||!b||a===b) return {ok:false,message:'Choose two different staff members.'};
+  if(!selected.length) return {ok:false,message:'Choose at least one date to swap.'};
+  const weekDates=new Set(S.weekDates(start)), prepared=[];
+  for(const iso of selected){
+    if(!weekDates.has(iso)) return {ok:false,message:'Choose dates from the displayed roster week.'};
+    if(weekendish(iso)) return {ok:false,message:'Service allocations can only be swapped on weekdays without a unit-duty closure.'};
+    const current=allocationOf(start)[iso]||{}, servicesA=assignedServicesOn(start,iso,a), servicesB=assignedServicesOn(start,iso,b);
+    if(!servicesA.length||!servicesB.length) return {ok:false,message:'Both staff need assigned services on every selected date.'};
+    const expected=expectedByDate&&expectedByDate[iso];
+    if(expected&&(JSON.stringify(expected.a)!==JSON.stringify(servicesA)||JSON.stringify(expected.b)!==JSON.stringify(servicesB)))
+      return {ok:false,message:'The roster changed while this dialog was open. Review the allocations and try again.'};
+    const affected=rosterServices().map(sv=>sv.name).filter(svc=>current[svc]===a||current[svc]===b);
+    const next=Object.assign({},current);
+    affected.forEach(svc=>{ next[svc]=current[svc]===a?b:a; });
+    const changes=affected.map(svc=>({svc,name:next[svc],issues:manualAssignmentIssues(next[svc],iso,svc,next)}));
+    prepared.push({iso,servicesA,servicesB,changes});
+  }
+  const by=(LS.auth.user&&LS.auth.user.name)||'', at=U.nowISO(), note=String(reason||'').trim();
+  const conflict=prepared.some(day=>day.changes.some(change=>change.issues.length));
+  const detail=prepared.map(day=>U.fmtDate(day.iso)+' · '+a+' ['+day.servicesA.join(', ')+'] ⇄ '+b+' ['+day.servicesB.join(', ')+']').join(' · ')
+    +(conflict?' · manual rule override':'')+(note?' · '+note:'');
   S.commit(d=>{
     d.unitRosters=d.unitRosters||{};
     if(!d.unitRosters[start]) d.unitRosters[start]={weekStart:start,assignments:{}};
-    const w=d.unitRosters[start]; w.assignments=w.assignments||{}; w.assignments[iso]=w.assignments[iso]||{};
-    const day=w.assignments[iso]; day[svcA]=b; day[svcB]=a;
-    w.overrides=w.overrides||{}; w.overrides[iso]=w.overrides[iso]||{};
-    delete w.overrides[iso][svcA]; delete w.overrides[iso][svcB];
-    [[svcA,b,issuesA],[svcB,a,issuesB]].forEach(([svc,name,issues])=>{
-      if(issues.length) w.overrides[iso][svc]={by,at,why:note||('Admin station swap · '+issues.join('; ')),rule:issues.join('; '),kind:'admin-swap'};
+    const w=d.unitRosters[start]; w.assignments=w.assignments||{}; w.overrides=w.overrides||{}; w.auto=w.auto||{};
+    prepared.forEach(day=>{
+      w.assignments[day.iso]=w.assignments[day.iso]||{};
+      w.overrides[day.iso]=w.overrides[day.iso]||{};
+      w.auto[day.iso]=w.auto[day.iso]||{};
+      day.changes.forEach(change=>{
+        w.assignments[day.iso][change.svc]=change.name;
+        delete w.overrides[day.iso][change.svc];
+        if(change.issues.length) w.overrides[day.iso][change.svc]={by,at,why:note||('Admin staff swap · '+change.issues.join('; ')),rule:change.issues.join('; '),kind:'admin-swap'};
+        delete w.auto[day.iso][change.svc];
+      });
     });
-    w.auto=w.auto||{}; w.auto[iso]=w.auto[iso]||{};
-    delete w.auto[iso][svcA]; delete w.auto[iso][svcB];
-  },{action:'roster.swap.stations',entity:'unitRosters',entityId:start,
-    detail:U.fmtDate(iso)+' · '+a+' ('+svcA+') ↔ '+b+' ('+svcB+')'+(conflict?' · manual rule override':'')+(note?' · '+note:'')});
-  return {ok:true,conflict};
+  },{action:'roster.swap.stations',entity:'unitRosters',entityId:start,detail});
+  return {ok:true,conflict,dateCount:prepared.length,serviceCount:prepared.reduce((n,day)=>n+day.changes.length,0)};
 }
 function servicePicker(iso,svc){
   if(!LS.auth.guard('edit')) return;
@@ -937,6 +975,7 @@ function servicePicker(iso,svc){
   const seenStaff=new Set(), staffChoices=[...onDuty,...others,...inactiveCurrent].filter(s=>{
     if(!s||seenStaff.has(s.id)) return false; seenStaff.add(s.id); return true;
   });
+  const swapDates=S.weekDates(start).filter(day=>!weekendish(day));
   const swapRows=assignedPeopleOn(start,iso).filter(row=>row.name!==current);
   const rules=benchPlan();
   const legacyWhyBlocked=s=>{
@@ -956,17 +995,20 @@ function servicePicker(iso,svc){
     +'<span class="allocation-staff-mark" aria-hidden="true">'+UI.ic('check',12)+'</span></button>';
   const staffCards=staffChoices.map(person=>allocationStaffCard(person,iso,person.name===current,'al-staff')).join('');
   const swapCards=swapRows.map(row=>allocationStaffCard(S.staffByName(row.name)||{name:row.name},iso,false,'al-swap-staff')).join('');
+  const swapSourceServices=assignedServicesOn(start,iso,current);
+  const swapDateChoices=swapDates.map(day=>allocationDateChoice(day,day===iso,'al-swap-date')).join('');
   const swapPanel=admin&&current
     ?'<section class="allocation-panel" data-allocation-panel="swap" role="tabpanel" hidden>'
       +'<div class="allocation-swap-summary"><div class="allocation-swap-slot">'
       +'<span class="allocation-swap-kicker">Current</span><div class="allocation-swap-person">'+U.avatar(current,'sm')+'<span class="allocation-swap-name">'+U.esc(current)+'</span>'
-      +'<span class="allocation-shift-chip is-'+U.esc(shift.kind)+'">'+U.esc(shift.label)+'</span></div><span class="allocation-swap-post">'+U.esc(svc)+'</span></div>'
+      +'<span class="allocation-shift-chip is-'+U.esc(shift.kind)+'">'+U.esc(shift.label)+'</span></div>'+allocationServiceTags(swapSourceServices)+'</div>'
       +'<span class="allocation-swap-link" aria-hidden="true">'+UI.ic('arrow-right-left',15)+'</span>'
       +'<div class="allocation-swap-slot allocation-swap-target" id="alSwapTo"><span class="allocation-swap-kicker">Swap with</span><span class="allocation-swap-placeholder">Choose staff</span></div></div>'
       +'<input type="hidden" id="alSwapStaff" value="">'
       +'<div class="allocation-swap-caption">Staff on this day</div><div class="allocation-staff-grid" id="alSwapPeople">'
       +(swapCards||'<div class="allocation-empty-state">No other assigned staff today.</div>')+'</div>'
-      +'<div class="field allocation-swap-service-wrap" id="alSwapServiceWrap" hidden><label for="alSwapService">Their allocation</label><select class="select" id="alSwapService"></select></div>'
+      +'<div class="allocation-swap-date-block"><div class="allocation-swap-date-head"><span class="allocation-swap-caption">Dates to affect</span><span class="xs faint">Select one or more</span></div>'
+      +'<div class="allocation-date-grid" id="alSwapDates">'+swapDateChoices+'</div></div>'
       +'<div class="allocation-swap-preview" id="alSwapPreview" role="status">Choose another assigned staff member.</div></section>'
     :'';
   const dateLine='<span class="allocation-date">'+U.esc(U.DOWL[U.dow(iso)]+' · '+U.fmtDate(iso))+'</span><span class="allocation-shift-chip is-day">Day</span>';
@@ -999,37 +1041,40 @@ function servicePicker(iso,svc){
         });
       };
       el.querySelectorAll('[data-al-staff]').forEach(card=>card.onclick=()=>setStaff(card.dataset.alStaff));
-      const swapInput=el.querySelector('#alSwapStaff'), swapService=el.querySelector('#alSwapService');
-      const swapServiceWrap=el.querySelector('#alSwapServiceWrap'), swapPreview=el.querySelector('#alSwapPreview'), swapTo=el.querySelector('#alSwapTo');
-      const swapSave=el.querySelector('[data-swap-apply]');
-      const refreshSwap=preserveChoice=>{
-        if(!swapInput||!swapService) return;
-        const name=swapInput.value, row=assignedPeopleOn(start,iso).find(item=>item.name===name), previousService=preserveChoice?swapService.value:'', currentAssignments=allocationOf(start)[iso]||{};
-        const services=row?row.services.filter(name=>name!==svc&&(currentAssignments[name]===row.name)):[];
-        if(services.length===1){
-          swapService.innerHTML='<option value="'+U.esc(services[0])+'">'+U.esc(services[0])+'</option>';
-          swapService.value=services[0]; swapServiceWrap.hidden=true;
-        }else if(services.length>1){
-          swapService.innerHTML='<option value="">Choose allocation</option>'+services.map(name=>'<option value="'+U.esc(name)+'">'+U.esc(name)+'</option>').join('');
-          swapService.value=services.includes(previousService)?previousService:''; swapServiceWrap.hidden=false;
-        }else{
-          swapService.innerHTML='<option value="">No allocation</option>'; swapService.value=''; swapServiceWrap.hidden=true;
-        }
-        const serviceB=services.length===1?services[0]:swapService.value;
-        const ready=!!(name&&row&&services.includes(serviceB)&&currentAssignments[svc]===current&&currentAssignments[serviceB]===name);
-        if(swapSave) swapSave.disabled=!ready;
-        if(name&&row){
+      const swapInput=el.querySelector('#alSwapStaff'), swapPreview=el.querySelector('#alSwapPreview'), swapTo=el.querySelector('#alSwapTo');
+      const swapSave=el.querySelector('[data-swap-apply]'), swapDatesEls=[...el.querySelectorAll('[data-al-swap-date]')];
+      let expectedSwap={};
+      const selectedSwapDates=()=>swapDatesEls.filter(box=>box.checked&&!box.disabled).map(box=>box.value);
+      const updateSwapPreview=()=>{
+        const name=swapInput&&swapInput.value, selectedDates=selectedSwapDates();
+        expectedSwap={};
+        const sourceNow=assignedServicesOn(start,iso,current), targetNow=name?assignedServicesOn(start,iso,name):[];
+        if(name){
           const person=S.staffByName(name)||{name}, personShift=allocationShiftFor(person,iso);
           swapTo.innerHTML='<span class="allocation-swap-kicker">Swap with</span><div class="allocation-swap-person">'+U.avatar(name,'sm')
-            +'<span class="allocation-swap-name">'+U.esc(name)+'</span><span class="allocation-shift-chip is-'+U.esc(personShift.kind)+'">'+U.esc(personShift.label)+'</span></div>'
-            +(serviceB?'<span class="allocation-swap-post">'+U.esc(serviceB)+'</span>':'<span class="allocation-swap-post muted">Choose allocation</span>');
-          swapPreview.innerHTML=ready
-            ?'<span>'+U.esc(current)+' <small>'+U.esc(svc)+'</small></span><b aria-hidden="true">'+UI.ic('arrow-right-left',14)+'</b><span>'+U.esc(name)+' <small>'+U.esc(serviceB)+'</small></span>'
-            :(services.length>1?'Choose the service to exchange.':'That staff member has no other assigned service.');
-        }else{
-          swapTo.innerHTML='<span class="allocation-swap-kicker">Swap with</span><span class="allocation-swap-placeholder">Choose staff</span>';
-          swapPreview.textContent='Choose another assigned staff member.';
-        }
+            +'<span class="allocation-swap-name">'+U.esc(name)+'</span><span class="allocation-shift-chip is-'+U.esc(personShift.kind)+'">'+U.esc(personShift.label)+'</span></div>'+allocationServiceTags(targetNow);
+        }else swapTo.innerHTML='<span class="allocation-swap-kicker">Swap with</span><span class="allocation-swap-placeholder">Choose staff</span>';
+        const ready=!!(name&&sourceNow.length&&targetNow.length&&selectedDates.length&&selectedDates.every(day=>{
+          const aServices=assignedServicesOn(start,day,current), bServices=assignedServicesOn(start,day,name);
+          if(!aServices.length||!bServices.length) return false;
+          expectedSwap[day]={a:aServices.slice(),b:bServices.slice()}; return true;
+        }));
+        if(swapSave) swapSave.disabled=!ready;
+        if(ready) swapPreview.innerHTML=allocationSwapPreview(start,selectedDates,current,name);
+        else swapPreview.textContent=name?'Choose at least one valid date to swap.':'Choose another assigned staff member.';
+      };
+      const refreshSwapDates=()=>{
+        const name=swapInput&&swapInput.value;
+        if(name){
+          swapDatesEls.forEach(box=>{
+            const valid=assignedServicesOn(start,box.value,current).length>0&&assignedServicesOn(start,box.value,name).length>0;
+            box.disabled=!valid;
+            const label=box.closest('.allocation-date-choice'); if(label) label.classList.toggle('disabled',!valid);
+            if(!valid&&box.checked) box.checked=false;
+          });
+          if(!selectedSwapDates().length){ const anchor=swapDatesEls.find(box=>box.value===iso); if(anchor&&!anchor.disabled) anchor.checked=true; }
+        }else swapDatesEls.forEach(box=>{ box.disabled=false; const label=box.closest('.allocation-date-choice'); if(label) label.classList.remove('disabled'); });
+        updateSwapPreview();
       };
       if(swapInput){
         el.querySelectorAll('[data-al-swap-staff]').forEach(card=>card.onclick=()=>{
@@ -1038,10 +1083,10 @@ function servicePicker(iso,svc){
             const selected=option.dataset.alSwapStaff===swapInput.value;
             option.classList.toggle('selected',selected); option.setAttribute('aria-pressed',selected?'true':'false');
           });
-          refreshSwap();
+          refreshSwapDates();
         });
-        swapService.onchange=()=>refreshSwap(true);
-        refreshSwap(false);
+        swapDatesEls.forEach(box=>box.onchange=refreshSwapDates);
+        refreshSwapDates();
       }
       el.querySelector('[data-save]').onclick=async()=>{
         const name=staffInput.value, adminNow=canManageManualAssignments();
@@ -1077,98 +1122,83 @@ function servicePicker(iso,svc){
       };
       if(swapSave) swapSave.onclick=()=>{
         if(!LS.auth.guard('settings')) return;
-        const name=swapInput.value, row=assignedPeopleOn(start,iso).find(item=>item.name===name), currentAssignments=allocationOf(start)[iso]||{};
-        const services=row?row.services.filter(name=>name!==svc&&currentAssignments[name]===row.name):[];
-        const serviceB=services.length===1?services[0]:swapService.value;
-        const reason=(el.querySelector('#alWhy').value||'').trim();
-        const result=commitStationSwap(start,iso,svc,current,serviceB,name,reason);
+        const name=swapInput.value, dates=selectedSwapDates(), reason=(el.querySelector('#alWhy').value||'').trim();
+        const result=commitStaffAllocationSwap(start,dates,current,name,reason,expectedSwap);
         if(!result.ok) return UI.toast(result.message,{type:'warn'});
         close(); paint();
-        UI.toast(result.conflict?'Allocations swapped · rule conflicts recorded':'Allocations swapped',{type:result.conflict?'warn':'ok'});
+        UI.toast(result.conflict?'Staff allocations swapped · rule conflicts recorded':'Staff allocations swapped across '+result.dateCount+' '+(result.dateCount===1?'day':'days'),{type:result.conflict?'warn':'ok'});
       };
     }});
 }
-function stationSwapModal(){
+function staffAllocationSwapModal(){
   if(!LS.auth.guard('settings')) return;
   const start=weekStart(), dates=S.weekDates(start).filter(iso=>!weekendish(iso));
-  if(!dates.length) return UI.toast('No weekday service stations are available to swap in this week.',{type:'warn'});
-  const dateOptions=dates.map(iso=>'<option value="'+iso+'">'+U.fmtDate(iso)+' · '+U.DOWL[U.dow(iso)]+'</option>').join('');
-  UI.modal({title:'Swap stations',sub:'Choose two people and exchange their assigned weekday services. Admin swaps are saved directly; any rule conflicts are recorded without changing Auto-allocate.',width:'min(620px,100%)',
-    body:'<div class="field"><label for="ssDate">Service date</label><select class="select" id="ssDate">'+dateOptions+'</select></div>'
-      +'<div class="form-grid" style="margin-top:14px">'
-      +'<div class="field"><label for="ssPersonA">First person</label><select class="select" id="ssPersonA"></select></div>'
-      +'<div class="field"><label for="ssStationA">Current station</label><select class="select" id="ssStationA"></select></div>'
-      +'<div class="field"><label for="ssPersonB">Second person</label><select class="select" id="ssPersonB"></select></div>'
-      +'<div class="field"><label for="ssStationB">Current station</label><select class="select" id="ssStationB"></select></div>'
-      +'<div class="field span2"><label for="ssReason">Reason / note (optional)</label><input class="input" id="ssReason" placeholder="e.g. balance cover between stations"></div></div>'
-      +'<div class="hint station-swap-preview" id="ssPreview" role="status" style="margin-top:12px">Select two assigned people to preview their stations.</div>',
-    foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-swap-apply>'+UI.ic('arrow-right-left',15)+'Swap stations</button>',
+  if(!dates.length) return UI.toast('No weekday service allocations are available in this week.',{type:'warn'});
+  const defaultDate=dates.find(iso=>assignedPeopleOn(start,iso).length>=2)||dates.find(iso=>assignedPeopleOn(start,iso).length)||dates[0];
+  const dateChoices=dates.map(iso=>allocationDateChoice(iso,iso===defaultDate,'ss-date')).join('');
+  UI.modal({eyebrow:'WEEKLY ROSTER',title:'Swap staff allocations',sub:'Choose two staff and dates. All their services move together.',width:'min(620px,100%)',
+    body:'<div class="allocation-modal"><div class="allocation-swap-date-block"><div class="allocation-swap-date-head"><span class="allocation-swap-caption">Dates to affect</span><span class="xs faint">Select one or more</span></div>'
+      +'<div class="allocation-date-grid" id="ssDates">'+dateChoices+'</div></div>'
+      +'<div class="form-grid allocation-swap-people"><div class="field"><label for="ssPersonA">Staff A</label><select class="select" id="ssPersonA"><option value="">Choose staff</option></select></div>'
+      +'<div class="field"><label for="ssPersonB">Staff B</label><select class="select" id="ssPersonB"><option value="">Choose staff</option></select></div></div>'
+      +'<div class="allocation-swap-preview" id="ssPreview" role="status">Choose two staff to preview their service swap.</div>'
+      +'<details class="allocation-note"><summary>Add a note</summary><input class="input" id="ssReason" placeholder="Optional note" autocomplete="off"></details></div>',
+    foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-swap-apply disabled>'+UI.ic('arrow-right-left',15)+'Swap allocations</button>',
     onMount:(el,close)=>{
-      const date=el.querySelector('#ssDate'), personA=el.querySelector('#ssPersonA'), personB=el.querySelector('#ssPersonB');
-      const stationA=el.querySelector('#ssStationA'), stationB=el.querySelector('#ssStationB'), preview=el.querySelector('#ssPreview'), save=el.querySelector('[data-swap-apply]');
-      const serviceNames=new Set(rosterServices().map(sv=>sv.name));
-      const assignedPeople=iso=>{
-        const map=allocationOf(start)[iso]||{}, byName={};
-        Object.keys(map).filter(svc=>serviceNames.has(svc)&&map[svc]).forEach(svc=>{
-          const name=String(map[svc]); byName[name]=byName[name]||[]; byName[name].push(svc);
-        });
-        return Object.keys(byName).sort((a,b)=>a.localeCompare(b)).map(name=>({name,services:byName[name].sort((a,b)=>a.localeCompare(b))}));
-      };
-      const setOptions=(select,options,preferred,emptyLabel)=>{
-        select.innerHTML=options.length?options.map(o=>'<option value="'+U.esc(o.value)+'">'+U.esc(o.label)+'</option>').join(''):'<option value="">'+U.esc(emptyLabel)+'</option>';
-        select.disabled=!options.length;
-        if(options.length) select.value=options.some(o=>o.value===preferred)?preferred:options[0].value;
-      };
-      const stationOptions=(select,name,preferred)=>{
-        const row=assignedPeople(date.value).find(x=>x.name===name), services=row?row.services:[];
-        setOptions(select,services.map(svc=>({value:svc,label:svc})),preferred,'No assigned station');
+      const dateInputs=[...el.querySelectorAll('[data-ss-date]')], personA=el.querySelector('#ssPersonA'), personB=el.querySelector('#ssPersonB');
+      const preview=el.querySelector('#ssPreview'), save=el.querySelector('[data-swap-apply]');
+      let expectedSwap={};
+      const selectedDates=()=>dateInputs.filter(box=>box.checked&&!box.disabled).map(box=>box.value);
+      const peopleFor=iso=>assignedPeopleOn(start,iso).map(row=>{
+        const staff=S.staffByName(row.name)||{name:row.name}, shift=allocationShiftFor(staff,iso);
+        return {name:row.name,label:row.name+' · '+shift.label};
+      });
+      const setOptions=(select,options,preferred)=>{
+        select.innerHTML='<option value="">Choose staff</option>'+options.map(row=>'<option value="'+U.esc(row.name)+'">'+U.esc(row.label)+'</option>').join('');
+        select.disabled=!options.length; select.value=options.some(row=>row.name===preferred)?preferred:'';
       };
       const updatePreview=()=>{
-        const names=assignedPeople(date.value), a=names.find(x=>x.name===personA.value), b=names.find(x=>x.name===personB.value);
-        const ready=!!(a&&b&&a.name!==b.name&&stationA.value&&stationB.value);
+        const a=personA.value,b=personB.value,chosen=selectedDates(); expectedSwap={};
+        const ready=!!(a&&b&&a!==b&&chosen.length&&chosen.every(iso=>{
+          const aServices=assignedServicesOn(start,iso,a), bServices=assignedServicesOn(start,iso,b);
+          if(!aServices.length||!bServices.length) return false;
+          expectedSwap[iso]={a:aServices.slice(),b:bServices.slice()}; return true;
+        }));
         save.disabled=!ready;
-        preview.textContent=ready?(a.name+' · '+stationA.value+'  ⇄  '+b.name+' · '+stationB.value)
-          :(names.length<2?'At least two people need assigned services on this date before stations can be swapped.':'Choose two different assigned people to preview the station swap.');
+        preview.innerHTML=ready?allocationSwapPreview(start,chosen,a,b)
+          :'<span>'+(a&&b?'Choose at least one valid date.':'Choose two staff to preview their service swap.')+'</span>';
       };
-      const refresh=()=>{
-        const keepA=personA.value, keepB=personB.value, keepStationA=stationA.value, keepStationB=stationB.value;
-        const people=assignedPeople(date.value), aOptions=people.map(x=>({value:x.name,label:x.name+' · '+x.services.join(', ')}));
-        setOptions(personA,aOptions,keepA,'No assigned people');
-        const otherOptions=people.filter(x=>x.name!==personA.value).map(x=>({value:x.name,label:x.name+' · '+x.services.join(', ')}));
-        setOptions(personB,otherOptions,keepB,'Choose a different person');
-        stationOptions(stationA,personA.value,keepStationA);
-        stationOptions(stationB,personB.value,keepStationB);
+      const updateDateAvailability=()=>{
+        const a=personA.value,b=personB.value;
+        dateInputs.forEach(box=>{
+          const valid=!a||!b||(assignedServicesOn(start,box.value,a).length>0&&assignedServicesOn(start,box.value,b).length>0);
+          box.disabled=!!(a&&b)&&!valid;
+          const label=box.closest('.allocation-date-choice'); if(label) label.classList.toggle('disabled',box.disabled);
+          if(box.disabled&&box.checked) box.checked=false;
+        });
+        if(a&&b&&!selectedDates().length){ const fallback=dateInputs.find(box=>!box.disabled); if(fallback) fallback.checked=true; }
         updatePreview();
       };
-      date.onchange=refresh; personA.onchange=refresh; personB.onchange=refresh;
-      stationA.onchange=updatePreview; stationB.onchange=updatePreview;
-      refresh();
+      const refreshStaffOptions=()=>{
+        if(!selectedDates().length){ const first=dateInputs.find(box=>!box.disabled); if(first) first.checked=true; }
+        const anchor=selectedDates()[0]||dates[0], rows=peopleFor(anchor), keepA=personA.value, keepB=personB.value;
+        setOptions(personA,rows,keepA);
+        setOptions(personB,rows.filter(row=>row.name!==personA.value),keepB);
+        updateDateAvailability();
+      };
+      dateInputs.forEach(box=>box.onchange=()=>{
+        if(!dateInputs.some(item=>item.checked)){ box.checked=true; return; }
+        refreshStaffOptions();
+      });
+      personA.onchange=refreshStaffOptions;
+      personB.onchange=updateDateAvailability;
+      refreshStaffOptions();
       save.onclick=()=>{
         if(!LS.auth.guard('settings')) return;
-        const iso=date.value, a=personA.value, b=personB.value, svcA=stationA.value, svcB=stationB.value;
-        if(!iso||!a||!b||a===b||!svcA||!svcB) return UI.toast('Choose two people and their assigned stations first.',{type:'warn'});
-        const current=allocationOf(start)[iso]||{};
-        if(current[svcA]!==a||current[svcB]!==b) return UI.toast('The roster changed while this dialog was open. Review the current assignments and try again.',{type:'warn'});
-        const next=Object.assign({},current); next[svcA]=b; next[svcB]=a;
-        const issuesA=manualAssignmentIssues(b,iso,svcA,next), issuesB=manualAssignmentIssues(a,iso,svcB,next);
-        const by=(LS.auth.user&&LS.auth.user.name)||'', at=U.nowISO(), reason=el.querySelector('#ssReason').value.trim();
-        const conflict=issuesA.length||issuesB.length;
-        S.commit(d=>{
-          d.unitRosters=d.unitRosters||{};
-          if(!d.unitRosters[start]) d.unitRosters[start]={weekStart:start,assignments:{}};
-          const w=d.unitRosters[start]; w.assignments=w.assignments||{}; w.assignments[iso]=w.assignments[iso]||{};
-          const day=w.assignments[iso]; day[svcA]=b; day[svcB]=a;
-          w.overrides=w.overrides||{}; w.overrides[iso]=w.overrides[iso]||{};
-          delete w.overrides[iso][svcA]; delete w.overrides[iso][svcB];
-          [[svcA,b,issuesA],[svcB,a,issuesB]].forEach(([svc,name,issues])=>{
-            if(issues.length) w.overrides[iso][svc]={by,at,why:reason||('Admin station swap · '+issues.join('; ')),rule:issues.join('; '),kind:'admin-swap'};
-          });
-          w.auto=w.auto||{}; w.auto[iso]=w.auto[iso]||{};
-          delete w.auto[iso][svcA]; delete w.auto[iso][svcB];
-        },{action:'roster.swap.stations',entity:'unitRosters',entityId:start,
-          detail:U.fmtDate(iso)+' · '+a+' ('+svcA+') ↔ '+b+' ('+svcB+')'+(conflict?' · manual rule override':'')+(reason?' · '+reason:'')});
+        const result=commitStaffAllocationSwap(start,selectedDates(),personA.value,personB.value,(el.querySelector('#ssReason').value||'').trim(),expectedSwap);
+        if(!result.ok) return UI.toast(result.message,{type:'warn'});
         close(); paint();
-        UI.toast(conflict?'Stations swapped · rule conflicts recorded as admin overrides':'Stations swapped · manual assignments saved',{type:conflict?'warn':'ok'});
+        UI.toast(result.conflict?'Staff allocations swapped · rule conflicts recorded':'Staff allocations swapped across '+result.dateCount+' '+(result.dateCount===1?'day':'days'),{type:result.conflict?'warn':'ok'});
       };
     }});
 }
@@ -2055,7 +2085,7 @@ function wireBody(){
   });
   r.querySelectorAll('[data-second-call-review]').forEach(b=>b.onclick=()=>reviewSecondCall(+b.dataset.secondCallReview,b.dataset.date));
   r.querySelectorAll('[data-night]').forEach(td=>td.onclick=()=>nightModal(td.dataset.night));
-  r.querySelectorAll('[data-swap-stations]').forEach(b=>b.onclick=stationSwapModal);
+  r.querySelectorAll('[data-swap-staff]').forEach(b=>b.onclick=staffAllocationSwapModal);
   r.querySelectorAll('[data-auto-week]').forEach(b=>b.onclick=autoAllocate);
   r.querySelectorAll('[data-auto-nights]').forEach(b=>b.onclick=autoNights);
   r.querySelectorAll('[data-print-week]').forEach(b=>b.onclick=printWeek);
