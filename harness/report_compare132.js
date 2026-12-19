@@ -2,6 +2,7 @@
 const {boot,ok,done}=require('./env');
 (async()=>{
  const {w,go}=await boot('#/dash'), S=w.LS.store; w.LS.sync.stopLive(); S.clearPending();
+ w.LS.privateNames.connected=()=>true; /* keep the synthetic private overlay active for this fixture */
  const source={
   '2025-01':{month:'2025-01',meta:{},values:{x67:{total:120},x64:{total:60},m1:{pos:2,neg:86,a0:51,a1:37},s31:{pos:6,a0:1,a1:2,a2:3}},blood:{'O+':{req:8,recv:7,used:6,returned:1,expired:0}},sourceReview:[{kind:'malaria-negative-meaning',label:'Blood Smears Plasmodium',lineId:'m1',pos:2,neg:86,under5:51,over5:37},{kind:'total-mismatch',label:'Other',lineId:'oNa',pos:1,neg:4,sourceTotal:9,calculated:5}]},
   '2026-01':{month:'2026-01',meta:{},values:{x67:{total:150},x64:{total:70},m1:{pos:1,a0:4,a1:5}},blood:{'O+':{req:0,used:0},'A-':{req:4,used:3,returned:0}},sourceReview:[]},

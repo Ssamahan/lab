@@ -28,7 +28,7 @@ const {boot,ok,done}=require('./env');
  ok(Array.from(d.querySelectorAll('[data-sec="urine"] .rep-sum td')).some(el=>el.textContent==='244'),'section sum refreshes');
  ok(d.querySelector('[data-line="u41"][data-field="pos"]')===field,'editing keeps form input in place');
  const blood=d.querySelector('[data-blood-group="O+"][data-blood-field="used"]'); const old=+blood.value; blood.value=String(old+1);blood.dispatchEvent(new w.Event('change',{bubbles:true}));
- ok(d.querySelector('[data-strip-blood]').textContent.includes(String(S.reportSummary('2026-10').bloodTotals.used)),'blood changes refresh the summary');
+ ok(d.querySelector('[data-strip-blood]').textContent.includes(String(S.reportSummary('2026-10').bloodMetrics.used.value)),'blood changes refresh the recorded subtotal summary');
  const hep='auto:hepatitis-hep-'; S.commit(db=>{db.reporting.months['2026-10'].values[hep]={pos:1,neg:2};},{action:'synthetic'});
  ok(S.reportLines().some(l=>l.label==='Hepatitis (HEP)')&&S.reportSummary('2026-10').lines.find(l=>l.id===hep).total===3,'previously recorded obsolete row remains visible and retained');
  ok(!errors.length,'no errors during rendering',errors.join(' | '));

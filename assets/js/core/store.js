@@ -2402,6 +2402,14 @@ function sourceMetricMap(value,blood){
 }
 function sourceReviewIsSafe(item){
   if(!item||typeof item!=='object'||Array.isArray(item))return false;
+  /* Older source snapshots recorded this informational age-split note before it was
+     retired. Accept its bounded shape so the read path can suppress it without
+     rejecting an otherwise valid month. */
+  if(item.kind==='malaria-negative-meaning'){
+    const allowed=new Set(['kind','label','lineId','pos','neg','under5','over5']);
+    return Object.keys(item).every(k=>allowed.has(k))&&(item.label===undefined||typeof item.label==='string'&&item.label.length<=256)&&item.lineId==='m1'&&
+      ['pos','neg','under5','over5'].every(k=>sourceCount(item[k]));
+  }
   if(item.kind==='source-conflict')return ['values','blood'].includes(item.group)&&(item.group==='blood'?sourceBloodGroups.has(item.id):sourceMetricId.test(item.id||''))&&sourceMetricField.test(item.field||'')&&sourceCount(item.originalValue)&&sourceCount(item.incomingValue)&&Object.keys(item).every(k=>['kind','group','id','field','originalValue','incomingValue'].includes(k));
   if(item.kind==='population-conflict'){
     const allowed=new Set(['kind','originalValue','incomingValue','originalSourceCell','incomingSourceCell','originalTab','incomingTab']);
@@ -2411,8 +2419,9 @@ function sourceReviewIsSafe(item){
       tab(item.originalTab)&&tab(item.incomingTab);
   }
   if(!['total-mismatch','source-warning'].includes(item.kind))return false;
-  const allowed=new Set(['kind','lineId','pos','neg','sourceTotal','calculated','under5','over5','sourceRow']);
-  return Object.keys(item).every(k=>allowed.has(k))&&Object.entries(item).every(([k,v])=>k==='kind'||(k==='lineId'&&(v===null||typeof v==='string'&&sourceMetricId.test(v)))||sourceCount(v));
+  const allowed=new Set(['kind','label','lineId','pos','neg','sourceTotal','calculated','under5','over5','sourceRow']);
+  return Object.keys(item).every(k=>allowed.has(k))&&(item.label===undefined||typeof item.label==='string'&&item.label.length<=256)&&
+    Object.entries(item).every(([k,v])=>k==='kind'||k==='label'||(k==='lineId'&&(v===null||typeof v==='string'&&sourceMetricId.test(v)))||sourceCount(v));
 }
 function safeSourceMonth(key,m){
   if(!sourceMonthKey.test(key)||!m||typeof m!=='object'||Array.isArray(m)||m.month!==key)return false;
@@ -2762,6 +2771,93 @@ S.reportRow=function(m,line){
   else { r.total=0; r.band=true; }
   return r;
 };
+/* Blood-bank figures are measurements from the source return, not assumed zeros.
+   A group balance exists only when all five movement fields were recorded. */
+const reportBloodCellBlank=value=>value==null||value===''||(typeof value==='string'&&!value.trim());
+S.reportBloodReading=function(key){
+  const raw=S.reportMonth(key).blood||{};
+  const value=(group,field)=>{
+    const source=(raw[group]||{})[field];
+    if(reportBloodCellBlank(source)||typeof source==='boolean'||typeof source==='object')return null;
+    const number=Number(source);
+    return Number.isSafeInteger(number)&&number>=0?number:null;
+  };
+  const groups=REPORT_GROUPS.map(group=>{
+    const row={group};
+    REPORT_BLOOD_FIELDS.forEach(field=>{row[field[0]]=value(group,field[0]);});
+    row.any=REPORT_BLOOD_FIELDS.some(field=>row[field[0]]!==null);
+    row.rawEnd=['open','recv','used','expired','returned'].every(field=>row[field]!==null)
+      ?row.open+row.recv-row.used-row.expired-row.returned:null;
+    row.end=row.rawEnd===null?null:Math.max(0,row.rawEnd);
+    row.shortfall=row.rawEnd!==null&&row.rawEnd<0?-row.rawEnd:0;
+    return row;
+  });
+  const metrics={};
+  REPORT_BLOOD_FIELDS.forEach(field=>{
+    const known=groups.filter(row=>row[field[0]]!==null);
+    metrics[field[0]]={value:known.length?U.sum(known,row=>row[field[0]]):null,
+      known:known.length,complete:known.length===REPORT_GROUPS.length};
+  });
+  const closing=groups.filter(row=>row.end!==null);
+  metrics.end={value:closing.length?U.sum(closing,row=>row.end):null,
+    known:closing.length,complete:closing.length===REPORT_GROUPS.length};
+  const cells=groups.reduce((total,row)=>total+REPORT_BLOOD_FIELDS.filter(field=>row[field[0]]!==null).length,0);
+  const total=REPORT_GROUPS.length*REPORT_BLOOD_FIELDS.length;
+  return {key,groups,metrics,hasAny:cells>0,
+    coverage:{cells,total,groupsWithAny:groups.filter(row=>row.any).length,
+      completeGroups:groups.filter(row=>REPORT_BLOOD_FIELDS.every(field=>row[field[0]]!==null)).length,
+      percent:total?Math.round(cells/total*100):0}};
+};
+/* The previous month's calculated closing stock is the current month's expected
+   opening stock. Keep this as a read-only reconciliation: never overwrite either
+   recorded figure, and do not treat a shortfall-clamped zero as a verified balance. */
+S.reportBloodCarryForward=function(key){
+  const match=String(key||'').match(/^(\d{4})-(\d{2})$/);
+  if(!match||+match[2]<1||+match[2]>12)return {key,previousKey:null,previousRecorded:false,groups:[]};
+  const date=new Date(Date.UTC(+match[1],+match[2]-2,1));
+  const previousKey=date.getUTCFullYear()+'-'+String(date.getUTCMonth()+1).padStart(2,'0');
+  const previousRecorded=S.reportMonths().indexOf(previousKey)>=0;
+  const prior=S.reportBloodReading(previousKey),current=S.reportBloodReading(key),rawCurrent=S.reportMonth(key).blood||{};
+  const groups=REPORT_GROUPS.map(group=>{
+    const before=prior.groups.find(row=>row.group===group),now=current.groups.find(row=>row.group===group);
+    const expected=before&&before.end!==null&&!before.shortfall?before.end:null;
+    const opening=now?now.open:null,rawOpening=((rawCurrent[group]||{}).open),openingBlank=reportBloodCellBlank(rawOpening);
+    const openingInvalid=!openingBlank&&opening===null;
+    let status;
+    if(!previousRecorded)status='no-previous-return';
+    else if(before&&before.shortfall)status='prior-shortfall';
+    else if(!before||before.end===null)status='prior-closing-missing';
+    else if(openingBlank)status='opening-missing';
+    else if(openingInvalid)status='opening-invalid';
+    else status=opening===expected?'matches':'mismatch';
+    return {group,previousKey,previousClosing:before?before.end:null,previousShortfall:before?before.shortfall:0,
+      expectedOpening:expected,opening,openingBlank,openingInvalid,variance:expected!==null&&opening!==null?opening-expected:null,status};
+  });
+  const count=status=>groups.filter(row=>row.status===status).length;
+  return {key,previousKey,previousRecorded,groups,summary:{matches:count('matches'),mismatches:count('mismatch'),
+    openingsMissing:count('opening-missing'),invalidOpenings:count('opening-invalid'),priorClosingsMissing:count('prior-closing-missing'),
+    priorShortfalls:count('prior-shortfall'),noPreviousReturn:count('no-previous-return')}};
+};
+/* Explicitly carry forward only known, non-shortfall closing balances into blank
+   opening fields. Recorded openings are never replaced; unknown balances stay blank. */
+S.reportBloodCarryForwardApply=function(key){
+  if(S.hasReportSourceMonth&&S.hasReportSourceMonth(key))return {ok:false,reason:'read-only',groups:[]};
+  const check=S.reportBloodCarryForward(key);
+  const eligible=(check.groups||[]).filter(row=>row.status==='opening-missing'&&row.expectedOpening!==null);
+  if(!eligible.length)return {ok:false,reason:'none',previousKey:check.previousKey,groups:[]};
+  const applied=[];
+  S.commit(db=>{
+    db.reporting=db.reporting||{lines:[],months:{}};
+    const month=db.reporting.months[key]||(db.reporting.months[key]=reportBlank(key));
+    month.blood=month.blood||{};
+    eligible.forEach(row=>{
+      const group=month.blood[row.group]||(month.blood[row.group]={});
+      if(reportBloodCellBlank(group.open)){group.open=row.expectedOpening;applied.push(row.group);}
+    });
+  },{action:'report.blood.carry-forward',entity:'reporting',entityId:key,
+    detail:'Opening stock carried from '+check.previousKey+' calculated closing · '+applied.join(', ')});
+  return applied.length?{ok:true,previousKey:check.previousKey,groups:applied}:{ok:false,reason:'none',previousKey:check.previousKey,groups:[]};
+};
 /* The whole month, grouped the way the form prints it, with the figures the charts
    and the export both read. */
 S.reportSummary=function(key){
@@ -2781,14 +2877,16 @@ S.reportSummary=function(key){
   const counted=flat.filter(r=>!r.line.breakdown);
   const qual=counted.filter(r=>r.line.mode!=='quant');
   const routine=counted.filter(r=>r.line.section!=='outbreak');
-  const blood={};
-  REPORT_GROUPS.forEach(g=>{
-    const v=((m.blood||{})[g])||{};
-    const n=x=>Math.max(0,Math.round(+x||0));
-    const open=n(v.open),req=n(v.req),recv=n(v.recv),used=n(v.used),expired=n(v.expired),returned=n(v.returned);
-    blood[g]={open,req,recv,used,expired,returned,end:Math.max(0,open+recv-used-expired-returned)};
+  const bloodReading=S.reportBloodReading(key),blood={};
+  bloodReading.groups.forEach(row=>{
+    blood[row.group]={open:row.open,req:row.req,recv:row.recv,used:row.used,
+      expired:row.expired,returned:row.returned,end:row.end,shortfall:row.shortfall};
   });
-  const bsum=k=>U.sum(REPORT_GROUPS,g=>blood[g][k]);
+  const bloodTotals={};
+  Object.keys(bloodReading.metrics).forEach(field=>{
+    const metric=bloodReading.metrics[field];
+    bloodTotals[field]=metric.complete?metric.value:null;
+  });
   const outbreak=counted.filter(r=>r.line.section==='outbreak');
   return {key,meta:m.meta||{},population:S.reportPopulation(key),notes:m.notes||'',sections,
     lines:flat,
@@ -2797,8 +2895,7 @@ S.reportSummary=function(key){
       outbreakTests:U.sum(outbreak,r=>r.total), outbreakPositives:U.sum(outbreak,r=>r.pos),
       samples:(m.values&&m.values.s1&&m.values.s1.total)||0,
       examinations:flat.length, entered:flat.filter(r=>r.total>0).length},
-    blood, bloodTotals:{open:bsum('open'),req:bsum('req'),recv:bsum('recv'),used:bsum('used'),
-      expired:bsum('expired'),returned:bsum('returned'),end:bsum('end')}};
+    blood, bloodTotals, bloodMetrics:bloodReading.metrics, bloodCoverage:bloodReading.coverage};
 };
 /* The rankings the analysis is built on. One list, three readings: most requested,
    least requested, and — among the examinations whose result is qualitative — the
@@ -2826,18 +2923,18 @@ S.reportRankings=function(summary){
    month that was never entered is simply absent rather than a zero. */
 S.reportSeries=function(){
   return S.reportMonths().slice().sort().map(k=>{
-    const sm=S.reportSummary(k);
-    const sections={};
+    const sm=S.reportSummary(k),blood=S.reportBloodReading(k),sections={};
     sm.sections.forEach(x=>{ sections[x.key]=x.total; });
     return {key:k, year:+k.slice(0,4), month:+k.slice(5,7),
       label:(U.M3&&U.M3[+k.slice(5,7)-1]||'')+' '+k.slice(2,4),
       tests:sm.totals.tests, positives:sm.totals.qualPositives, negatives:sm.totals.negatives,
       qualTests:sm.totals.qualTests, samples:sm.totals.samples,
-      bloodRecv:sm.bloodTotals.recv, bloodUsed:sm.bloodTotals.used, bloodEnd:sm.bloodTotals.end,
-      /* whether the sheet for that month carried section VIII at all — a month with no
-         blood block is a gap in the blood bank's history, not a month of zero packs */
-      bloodKnown:Object.keys(S.reportMonth(k).blood||{}).length>0,
-      sections, summary:sm};
+      /* Trends use complete eight-group totals only. Partial measurements remain
+         available as labelled subtotals on the monthly report and ledger. */
+      bloodRecv:blood.metrics.recv.complete?blood.metrics.recv.value:null,
+      bloodUsed:blood.metrics.used.complete?blood.metrics.used.value:null,
+      bloodEnd:blood.metrics.end.complete?blood.metrics.end.value:null,
+      bloodKnown:blood.hasAny,bloodCoverage:blood.coverage,sections,summary:sm};
   });
 };
 /* One examination, month by month — the trend of full blood counts, amylase or
@@ -2862,9 +2959,9 @@ S.reportTestSeries=function(lineId){
 S.reportBloodGroupSeries=function(group){
   if(REPORT_GROUPS.indexOf(group)<0) return [];
   return S.reportMonths().slice().sort().map(key=>{
-    const v=((S.reportMonth(key).blood||{})[group])||{};
+    const source=S.reportBloodReading(key).groups.find(row=>row.group===group)||{group};
     const row={key,label:(U.M3&&U.M3[+key.slice(5,7)-1]||'')+' '+key.slice(2,4)};
-    REPORT_BLOOD_FIELDS.forEach(f=>{row[f[0]]=v[f[0]]==null?null:Number(v[f[0]]);});
+    REPORT_BLOOD_FIELDS.forEach(field=>{row[field[0]]=source[field[0]];});
     return row;
   });
 };
@@ -2920,10 +3017,15 @@ S.reportRollup=function(){
       const list=g[k];
       const tests=U.sum(list,x=>x.tests), pos=U.sum(list,x=>x.positives);
       const qual=U.sum(list,x=>x.qualTests);
+      const bloodMetric=field=>{
+        const known=list.map(row=>row[field]).filter(value=>value!==null&&value!==undefined);
+        return {value:known.length?U.sum(known):null,known:known.length,months:list.length,complete:known.length===list.length};
+      };
+      const bloodRecv=bloodMetric('bloodRecv'),bloodUsed=bloodMetric('bloodUsed');
       return {key:k, months:list.length, tests, positives:pos,
         avg:list.length?Math.round(tests/list.length):0,
         positivity:qual?Math.round(pos/qual*1000)/10:0,
-        bloodRecv:U.sum(list,x=>x.bloodRecv), bloodUsed:U.sum(list,x=>x.bloodUsed),
+        bloodRecv:bloodRecv.value, bloodUsed:bloodUsed.value,bloodMetrics:{recv:bloodRecv,used:bloodUsed},
         from:list[0].key, to:list[list.length-1].key, list};
     });
   };

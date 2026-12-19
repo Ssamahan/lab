@@ -9,7 +9,7 @@ const RUNTIME = 'lab-runtime-' + VERSION;
 
 /* What the console needs to *open*: the shell, the four stylesheets, the twelve core
    modules, the two icons and the two fonts the first screen actually draws.
-   Everything else — the sixteen screens (847 KB), the export engine (91 KB), the
+   Everything else — the seventeen screens (about 869 KB), the export engine (91 KB), the
    register sheets and the nine remaining font files — is fetched the first time it is
    used, and kept by the runtime cache from then on. Precache used to include all of it,
    which meant a first visit downloaded about 2.5 MB in the background while the page
@@ -71,10 +71,10 @@ const LATER = [
   './assets/fonts/ibm-plex-mono-latin-600-normal.woff2'
 ];
 
-/* The sixteen console screens, by name. Their URLs carry the version, so they are the
+/* The seventeen console screens, by name. Their URLs carry the version, so they are the
    same strings the shell asks for and a cached copy can never answer with the wrong one. */
 const MODULES = [
-  'dash', 'samples', 'stock', 'report', 'training', 'revenue', 'roster',
+  'dash', 'samples', 'stock', 'report', 'transfusion', 'training', 'revenue', 'roster',
   'leave', 'eqa', 'pbf', 'quality', 'equipment', 'staff',
   'security', 'design', 'roadmap'
 ];

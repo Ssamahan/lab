@@ -930,7 +930,8 @@ function repTotalsBlock(g,y,x,W,T,rep){
 function repBloodBlock(g,y,x,W,T,rep){
   const groups=(LS.store.REPORT_GROUPS||[]);
   const fields=(LS.store.REPORT_BLOOD_FIELDS||[]);
-  const bt=rep.bloodTotals||{};
+  const bt=rep.bloodTotals||{},bloodMetrics=rep.bloodMetrics||{};
+  const metric=field=>bloodMetrics[field]||{value:bt[field]==null?null:bt[field],known:0,complete:false};
   g.push(rect(x,y,W,46,T.band));
   g.push(text(x+16,y+31,'VIII.  Blood supply',{size:24,weight:600,fill:'#FFFFFF'}));
   g.push(text(x+W-16,y+31,'packs, by group type',{size:19,anchor:'end',fill:'#EADDB2'}));
@@ -950,20 +951,27 @@ function repBloodBlock(g,y,x,W,T,rep){
     if(i%2) g.push(rect(x,y,W,38,T.zebra));
     g.push(rect(x,y,groupW,38,'#FFFFFF',{stroke:T.rule,sw:0.8}));
     g.push(text(x+16,y+26,gr,{size:21,weight:700,fill:T.navy,mono:true}));
-    fields.forEach((f,j)=>{ if(raw[f[0]]!=null)
-      g.push(text(x+groupW+j*colW+colW/2,y+26,U.fmtNum(row[f[0]]||0),
+    fields.forEach((f,j)=>{ if(raw[f[0]]!=null&&raw[f[0]]!==''&&row[f[0]]!=null)
+      g.push(text(x+groupW+j*colW+colW/2,y+26,U.fmtNum(row[f[0]]),
         {size:20,anchor:'middle',fill:T.ink,mono:true})); });
-    if(Object.keys(raw).length)
-      g.push(text(x+W-endW/2,y+26,U.fmtNum(row.end||0),{size:21,weight:600,anchor:'middle',fill:T.navy,mono:true}));
+    if(row.end!=null)
+      g.push(text(x+W-endW/2,y+26,U.fmtNum(row.end)+(row.shortfall?'†':''),{size:21,weight:600,anchor:'middle',fill:T.navy,mono:true}));
     y+=38;
     g.push(line(x,y,x+W,y,T.rule,0.6));
   });
   g.push(rect(x,y,W,6,T.goldLine));
   y+=6;
   g.push(rect(x,y,W,40,'#F3F5F9',{stroke:T.rule}));
-  g.push(text(x+16,y+26,'Sum',{size:20,weight:700,fill:T.navy}));
-  fields.forEach((f,j)=>g.push(text(x+groupW+j*colW+colW/2,y+26,U.fmtNum(bt[f[0]]||0),{size:20,weight:700,anchor:'middle',fill:T.navy,mono:true})));
-  g.push(text(x+W-endW/2,y+26,U.fmtNum(bt.end||0),{size:21,weight:700,anchor:'middle',fill:T.navy,mono:true}));
+  g.push(text(x+16,y+26,'Recorded subtotal',{size:20,weight:700,fill:T.navy}));
+  const subtotal=(field,cx,width)=>{
+    const item=metric(field),value=item.value===null?'':U.fmtNum(item.value);
+    g.push(text(cx+width/2,y+20,value,{size:19,weight:700,anchor:'middle',fill:T.navy,mono:true}));
+    g.push(text(cx+width/2,y+35,(item.known||0)+'/'+groups.length+' groups',{size:11,anchor:'middle',fill:T.muted,mono:true}));
+  };
+  fields.forEach((f,j)=>subtotal(f[0],x+groupW+j*colW,colW));
+  subtotal('end',x+W-endW,endW);
+  g.push(text(x+14,y+59,'Blank groups remain missing. Subtotals include recorded groups only; closing is calculated only where every balance input is present.',
+    {size:12,fill:T.muted}));
   return y+40+30;
 }
 function repSignBlock(g,y,x,W,T,rep){
@@ -1038,15 +1046,20 @@ SH.reportXLSX=function(rep){
     const row=(rep.blood||{})[g]||{};
     const raw=bloodRaw[g]||{};
     const cells=[{c:0,v:g,s:3}];
-    fields.forEach((f,i)=>{ if(raw[f[0]]!=null) cells.push({c:i+1,v:row[f[0]]||0,s:4}); });
-    if(Object.keys(raw).length) cells.push({c:fields.length+1,v:row.end||0,s:6});
+    fields.forEach((f,i)=>{ if(raw[f[0]]!=null&&raw[f[0]]!==''&&row[f[0]]!=null) cells.push({c:i+1,v:row[f[0]],s:4}); });
+    if(row.end!=null) cells.push({c:fields.length+1,v:row.end,s:6});
     push(cells);
   });
-  const bt=rep.bloodTotals||{};
-  const sc=[{c:0,v:'Sum',s:2}];
-  fields.forEach((f,i)=>sc.push({c:i+1,v:bt[f[0]]||0,s:6}));
-  sc.push({c:fields.length+1,v:bt.end||0,s:6});
+  const bloodMetrics=rep.bloodMetrics||{};
+  const sc=[{c:0,v:'Recorded subtotal',s:2}];
+  fields.forEach((f,i)=>{const item=bloodMetrics[f[0]];if(item&&item.value!==null)sc.push({c:i+1,v:item.value,s:6});});
+  if(bloodMetrics.end&&bloodMetrics.end.value!==null)sc.push({c:fields.length+1,v:bloodMetrics.end.value,s:6});
   push(sc);
+  const coverage=[{c:0,v:'Groups represented / 8',s:3}];
+  fields.forEach((f,i)=>{const item=bloodMetrics[f[0]];coverage.push({c:i+1,v:(item&&item.known||0)+'/8',s:4});});
+  coverage.push({c:fields.length+1,v:(bloodMetrics.end&&bloodMetrics.end.known||0)+'/8',s:4});
+  push(coverage);
+  push([{c:0,v:'Blank groups remain missing. Subtotals include recorded groups only; closing is calculated only where every balance input is present.',s:3}]);
   push([]);
   push([{c:0,v:'Prepared by',s:3},{c:1,v:'Kelvin SAMAHANI',s:4},{c:2,v:'Laboratory Manager',s:4}]);
   push([{c:0,v:'Validated by',s:3},{c:1,v:'Francois Xavier NTAMUGABUMWE',s:4},{c:2,v:'Data Manager',s:4}]);

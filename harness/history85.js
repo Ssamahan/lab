@@ -91,6 +91,13 @@ const fileLike=buf=>({name:'HMIS workbook.xlsx',size:buf.length,
   const tick=n=>new Promise(r=>setTimeout(r,n||200));
   const click=el=>el.dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
   const page=d.querySelector('#app');
+  const assertBloodTrend=()=>{
+    const usable=S.reportSeries().filter(month=>month.bloodRecv!==null&&month.bloodUsed!==null).length;
+    const host=page.querySelector('#repBloodTrend'),drawn=!!(host&&host.querySelector('svg'));
+    ok(usable>=2?drawn:!drawn&&!!(host&&/At least two months with all eight groups/.test(host.textContent)),
+      usable>=2?'the blood-bank trend uses complete monthly totals':'incomplete blood-group months are left out and insufficient data is stated',
+      host&&host.textContent.replace(/\s+/g,' ').slice(0,140));
+  };
   ok(!errors.length,'the console boots without console errors',errors.join(' | '));
   /* v6.9.109 — the reader is no longer downloaded by every visit: it arrives when a
      screen that reads a workbook is opened, and is kept by the cache from then on. */
@@ -225,10 +232,19 @@ const fileLike=buf=>({name:'HMIS workbook.xlsx',size:buf.length,
   ok(S.reportMonths().length===3,'three months are on file now',S.reportMonths().join(', '));
   /* the blood bank travels with the month */
   S.reportImportMonth('2024-09',{},{blood:bm.blood});
-  const bsum=S.reportSummary('2024-09').bloodTotals;
-  ok(bsum.open===6&&bsum.recv===54&&bsum.used===51&&bsum.end===9,
-     'and September 2024\u2019s blood supply is stored exactly as read — 6 opening, 54 received, 51 used, 9 left',JSON.stringify(bsum));
+  const bsum=S.reportSummary('2024-09'),bmetrics=bsum.bloodMetrics;
+  ok(bmetrics.open.value===6&&bmetrics.recv.value===54&&bmetrics.used.value===51&&bmetrics.end.value===9&&bmetrics.open.known===6&&!bmetrics.open.complete,
+     'September 2024 shows the six-group recorded subtotals — 6 opening, 54 received, 51 used, 9 left',JSON.stringify(bmetrics));
+  ok(bsum.bloodTotals.open===null&&bsum.bloodTotals.end===null,
+     'partial blood-bank subtotals are not exposed as complete eight-group totals');
   ok(S.reportSummary('2024-09').blood['O+'].end===4,'the closing balance of O+ is worked out from its own figures');
+  const septemberBlood=S.reportSummary('2024-09'),usedMetric=septemberBlood.bloodMetrics.used;
+  ok(usedMetric.value===51&&usedMetric.known===6&&!usedMetric.complete,
+    'the six recorded groups produce a labelled subtotal, not an eight-group total',JSON.stringify(usedMetric));
+  ok(septemberBlood.blood['AB-'].used===null&&septemberBlood.blood['AB-'].end===null,
+    'an absent group remains unknown and has no derived closing balance');
+  ok(S.reportSeries().find(m=>m.key==='2024-09').bloodRecv===null,
+    'a partial group subtotal is not plotted as a complete monthly total');
   /* a month with no blood block is a gap, not a month of zero packs */
   ok(S.reportSeries().find(m=>m.key==='2024-09').bloodKnown===true,'a month with section VIII is marked as having a blood bank');
   ok(S.reportSeries().find(m=>m.key==='2024-10').bloodKnown===false,'and a month loaded without one is marked as a gap');
@@ -237,7 +253,7 @@ const fileLike=buf=>({name:'HMIS workbook.xlsx',size:buf.length,
   /* the blood bank through the months, with the gap kept as a gap */
   await go('#/reports'); await tick(350);
   click(page.querySelector('.rep-tab[data-tab="analysis"]')); await tick(400);
-  ok(!!page.querySelector('#repBloodTrend svg'),'the blood bank is charted across the months');
+  assertBloodTrend();
   const bloodFoot=[].slice.call(page.querySelectorAll('.card')).find(c=>/blood bank over time/i.test(c.textContent));
   ok(bloodFoot&&/No blood-supply block for Oct 24/.test(bloodFoot.textContent),
      'and the card names the month that has none, rather than drawing a zero',bloodFoot&&bloodFoot.textContent.replace(/\s+/g,' ').slice(0,160));
@@ -388,7 +404,7 @@ const fileLike=buf=>({name:'HMIS workbook.xlsx',size:buf.length,
   ok(!!page.querySelector('#repDelta svg'),'the movement of every month is charted');
   ok(page.querySelectorAll('#repDelta [data-key]').length===3,'each bar is a month you can go back to');
   ok(!!page.querySelector('#repPositivity svg'),'positivity is charted through the months');
-  ok(!!page.querySelector('#repBloodTrend svg'),'and so is the blood bank');
+  assertBloodTrend();
   ok(page.querySelector('#repDelta [data-key="2024-09"]')!==null,'September 2024 has its own bar');
   page.querySelector('#repDelta [data-key="2024-09"]').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
   await tick(400);
