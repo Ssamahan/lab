@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.269';
+const APP_VERSION='6.9.270';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -751,7 +751,8 @@ function shortcutMeta(){
 }
 SH.releaseNotes=function(){
   const rows=[
-    [APP_VERSION,'Whole-set, multi-day swaps','Exchange every service allocation between two staff on selected weekdays; Auto-allocate rules are unchanged.','current'],
+    [APP_VERSION,'Clearer weekly roster exports','Keep Swap allocations visible; identify red holiday columns by holiday name and date.','current'],
+    ['6.9.269','Whole-set, multi-day swaps','Exchange every service allocation between two staff on selected weekdays; Auto-allocate rules are unchanged.','prev'],
     ['6.9.268','Staff allocation editing','Contextual staff swaps and a premium name-and-shift picker with concise Day and Night labels.','prev'],
     ['6.9.267','Weekly roster editing','Responsive service assignments, attributed admin overrides and direct station swaps; automatic allocation rules are unchanged.','prev'],
     ['6.9.266','Blood Transfusion & training rotation','Completeness-aware blood-bank reconciliation and reporting, with evidence-based training KPIs and a FIFO queue ordered by waiting time.','prev'],

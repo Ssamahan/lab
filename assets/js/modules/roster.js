@@ -1025,6 +1025,7 @@ function servicePicker(iso,svc){
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>'+UI.ic('check',15)+'Save allocation</button>'
       +(admin&&current?'<button class="btn primary" data-swap-apply hidden>'+UI.ic('arrow-right-left',15)+'Swap allocations</button>':''),
     onMount:(el,close)=>{
+      const dialog=el.querySelector('.modal'); if(admin&&current&&dialog) dialog.classList.add('roster-swap-modal');
       const setMode=mode=>{
         el.querySelectorAll('[data-allocation-mode]').forEach(tab=>tab.setAttribute('aria-selected',tab.dataset.allocationMode===mode?'true':'false'));
         el.querySelectorAll('[data-allocation-panel]').forEach(panel=>{ panel.hidden=panel.dataset.allocationPanel!==mode; });
@@ -1145,6 +1146,7 @@ function staffAllocationSwapModal(){
       +'<details class="allocation-note"><summary>Add a note</summary><input class="input" id="ssReason" placeholder="Optional note" autocomplete="off"></details></div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-swap-apply disabled>'+UI.ic('arrow-right-left',15)+'Swap allocations</button>',
     onMount:(el,close)=>{
+      const dialog=el.querySelector('.modal'); if(dialog) dialog.classList.add('roster-swap-modal');
       const dateInputs=[...el.querySelectorAll('[data-ss-date]')], personA=el.querySelector('#ssPersonA'), personB=el.querySelector('#ssPersonB');
       const preview=el.querySelector('#ssPreview'), save=el.querySelector('[data-swap-apply]');
       let expectedSwap={};
