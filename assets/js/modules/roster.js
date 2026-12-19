@@ -604,9 +604,11 @@ function weekView(){
       const tbMismatch=!!name&&ctx.planCount>3&&['Parasitology','TB/Molecular'].includes(sv.name)&&cellStaff(iso,'Parasitology')&&cellStaff(iso,'TB/Molecular')&&cellStaff(iso,'Parasitology')!==cellStaff(iso,'TB/Molecular');
       const breach=!!name&&(!g.ok||pairBreach||tbMismatch);
       const tip=danger?st.label+' — not on duty that day':tbMismatch?'Parasitology and TB should be covered by one person':pairBreach?'Reception and Parasitology must be separate when more than two staff are on duty':breach?g.why:'';
-      return '<td class="day '+(U.dow(iso)>=5?'wkend':'')+' '+(displayHoliday(iso)?'holiday':'')+' '+(iso===U.todayISO()?'today':'')+'" data-wcell="'+iso+'|'+U.esc(sv.name)+'" style="cursor:pointer;min-width:104px"'+(tip?' data-tip="'+U.esc(tip)+'"':'')+'>'
+      const overrideTip=ov?'Manual '+(ov.kind==='admin-swap'?'station swap':'assignment')+' override'+(ov.by?' by '+ov.by:'')+(ov.why?' · '+ov.why:ov.rule?' · '+ov.rule:''):'';
+      return '<td class="day '+(U.dow(iso)>=5?'wkend':'')+' '+(displayHoliday(iso)?'holiday':'')+' '+(iso===U.todayISO()?'today':'')+'" role="button" tabindex="0" aria-label="Edit '+U.esc(sv.name)+' assignment for '+U.esc(U.fmtDate(iso))+': '+U.esc(name||'Unassigned')+'" data-wcell="'+iso+'|'+U.esc(sv.name)+'"'+(tip?' data-tip="'+U.esc(tip)+'"':'')+'>'
         +(name?'<span class="small pn-wrap'+(danger||breach?' warn-name':'')+'" style="display:block;line-height:1.3">'+U.nameHTML(String(name),{cls:'weekly-name'})+'</span>'
           :'<span class="xs faint">—</span>')
+        +'<span class="weekly-edit-cue" aria-hidden="true">'+UI.ic('pencil',10)+'</span>'
         +(()=>{ const covers=name?Object.keys(alloc[iso]||{}).filter(b=>alloc[iso][b]===name).length:0;
                 return covers>1?'<span class="xs mono" style="display:block;font-size:8.5px;color:var(--text-faint)">'+covers+' benches</span>':''; })()
         +(()=>{ const o=(orientMap[iso]||{})[name];
@@ -614,6 +616,7 @@ function weekView(){
         +(st&&st.kind==='training'?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">Training conflict · not available</span>':'')
         +(name&&uo(iso,name)?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">UO conflict · not available</span>':'')
         +(breach?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">rule</span>':'')
+        +(ov?'<span class="pill amber" style="font-size:8.5px;padding:1px 5px;margin-top:2px"'+(overrideTip?' data-tip="'+U.esc(overrideTip)+'"':'')+'>override</span>':'')
         +'</td>';
     };
   const body=svcs.map((sv,serviceIndex)=>'<tr><td class="staff-cell"><div class="nm">'+U.esc(sv.name)+'</div><div class="rl mono">'+U.esc(sv.code)+' · min '+sv.min+'</div></td>'
@@ -632,19 +635,20 @@ function weekView(){
   const load={};
   dates.forEach(iso=>svcs.forEach(sv=>{ const n=cellStaff(iso,sv.name); if(n&&!S.trainingFor(n,iso)&&!uo(iso,n)) load[n]=(load[n]||0)+1; }));
   const maxLoad=Math.max.apply(null,Object.values(load).concat([1]));
-  return (excess.length?'<div class="hint" role="status"><b>Too many day staff — review 2C:</b> '+excess.map(d=>U.esc(U.fmtDate(d))).join(', ')+'. Auto-allocation skips these dates until the working plan is reviewed; saved assignments remain unchanged.</div>':'')+'<div class="row between wrap gap-sm" style="margin-bottom:10px">'
+  return (excess.length?'<div class="hint" role="status"><b>Too many day staff — review 2C:</b> '+excess.map(d=>U.esc(U.fmtDate(d))).join(', ')+'. Auto-allocation skips these dates until the working plan is reviewed; saved assignments remain unchanged.</div>':'')+'<div class="row between wrap gap-sm weekly-toolbar">'
     +'<div class="seg"><button data-wknav="-1" aria-label="Previous week">'+UI.ic('chevron-left',14)+'</button><button data-wknav="0" style="font-family:var(--font-mono);font-size:11px;min-width:150px">'+U.esc(weekNavLabel(start))+'</button><button data-wknav="1" aria-label="Next week">'+UI.ic('chevron-right',14)+'</button></div>'
-    +'<div class="row gap-sm"><span class="pill '+(conflicts.length?'amber':'teal')+'">'+conflicts.length+' allocation conflict'+(conflicts.length===1?'':'s')+'</span>'
+    +'<div class="weekly-toolbar-actions"><div class="weekly-status"><span class="pill '+(conflicts.length?'amber':'teal')+'">'+conflicts.length+' allocation conflict'+(conflicts.length===1?'':'s')+'</span>'
     +'<span class="pill '+(breaches.length?'rose':'teal')+'">'+breaches.length+' rule '+(breaches.length===1?'breach':'breaches')+'</span>'
     +'<span class="pill '+(unstaffed?'rose':'teal')+'">'+unstaffed+' empty slots</span>'
-    +(weekendCells.length?'<span class="pill amber" data-tip="A weekend or a public holiday is one duty, not seven benches. Auto-allocate clears them.">'+weekendCells.length+' weekend cell'+(weekendCells.length===1?'':'s')+' to clear</span>':'')
+    +(weekendCells.length?'<span class="pill amber" data-tip="A weekend or a public holiday is one duty, not seven benches. Auto-allocate clears them.">'+weekendCells.length+' weekend cell'+(weekendCells.length===1?'':'s')+' to clear</span>':'')+'</div>'
+    +'<div class="weekly-tools">'+(canManageManualAssignments()?'<button class="btn sm" data-swap-stations>'+UI.ic('arrow-right-left',13)+' Swap stations</button>':'')
     +'<button class="btn sm" data-auto-week>'+UI.ic('wand-sparkles',13)+' Auto-allocate</button>'
     +'<button class="btn sm" data-auto-nights>'+UI.ic('moon',13)+' Auto nights</button>'
     +'<button class="btn sm" data-print-week>'+UI.ic('printer',13)+' Print week</button>'
     +'<button class="btn sm" data-week-png>'+UI.ic('image',13)+' PNG</button>'
     +'<button class="btn sm" data-week-pdf>'+UI.ic('file-text',13)+' PDF</button>'
     +'<button class="btn sm" data-week-xlsx>'+UI.ic('table-2',13)+' XLSX</button>'
-    +'<button class="btn sm primary" data-week-sheet>'+UI.ic('file-down',13)+' Sheet</button></div></div>'
+    +'<button class="btn sm primary" data-week-sheet>'+UI.ic('file-down',13)+' Sheet</button></div></div></div>'
     +'<div class="grid-12"><div class="c9"><div class="card table-card weekly-roster-card"><div class="dt-scroll weekly-desktop" style="max-height:none"><table class="cal"><thead>'+head.slice(7)+'<tbody>'+body+'</tbody>'
     +'<tfoot>'
     +'<tr data-temperature-row><td class="staff-cell"><div class="nm">Temperature monitoring · additional task</div><div class="rl">Suggested day-duty staff reads and records on log sheets · not a service</div></td>'
@@ -657,7 +661,7 @@ function weekView(){
         return '<td class="day '+(U.dow(iso)>=5?'wkend':'')+'" data-night="'+iso+'" style="cursor:pointer"'+(nm?' data-tip="'+U.esc(nm+' · '+(n.source==='plan'?'from the working plan':'set '+n.source))+'"':'')+'>'
           +(nm?'<span class="small pn-wrap" style="display:block;line-height:1.3">'+U.nameHTML(String(nm),{cls:'weekly-name'})+'</span>':n.source==='training-conflict'?'<span class="pill rose">Training conflict · review night</span>':n.source==='uo-conflict'?'<span class="pill rose">UO conflict · review night</span>':'<span class="xs faint">—</span>')+tag+'</td>'; }).join('')
     +'</tr></tfoot></table></div><div class="weekly-mobile">'+mobileWeek+'</div>'
-    +'<div class="card-foot"><span>Click any weekday cell to allocate a staff member · '+svcs.length+' services · plan read: '+U.esc(planMonthLabel(dates))+'</span><span class="mono">'+dates.length+' days</span></div></div></div>'
+    +'<div class="card-foot"><span>Select a weekday service cell to assign or change its staff · '+svcs.length+' services · plan read: '+U.esc(planMonthLabel(dates))+'</span><span class="mono">'+dates.length+' days</span></div></div></div>'
     +'<div class="c3"><div class="col" style="gap:14px">'
       +UI.card({title:'Weekly allocation',sub:'Services covered per staff member',icon:'users',body:Object.keys(load).length?Object.keys(load).sort((a,b)=>load[b]-load[a]).map(n=>'<div style="margin-bottom:8px"><div class="row between"><span class="xs truncate">'+U.esc(n)+'</span><span class="mono xs faint">'+load[n]+'</span></div>'+UI.meter(load[n]/maxLoad*100,'teal')+'</div>').join(''):'<p class="xs faint">No allocations this week.</p>'})
       +postsCard()
@@ -848,6 +852,33 @@ function serviceModal(id){
       };
     }});
 }
+function canManageManualAssignments(){ return !!(LS.auth&&LS.auth.can&&LS.auth.can('settings')); }
+/* The weekly roster can be set by hand without changing what Auto-allocate is
+   allowed to do. Admin exceptions are recorded on the affected service cell. */
+function manualAssignmentIssues(name,iso,svc,assignments){
+  if(!name) return [];
+  const staff=S.staffByName(name); if(!staff) return [];
+  const ctx=dutyContext(iso), r=ctx.rules[name]||rulesOf(name), day=assignments||{};
+  const issues=[], code=S.codeFor(staff,iso), state=S.shiftState(staff,iso);
+  if(code==='UO') issues.push('UO is unattended off');
+  if(S.trainingFor(staff,iso)) issues.push('scheduled for training');
+  if(r.reserve&&!reserveAllowed(r,reserveCount(r,ctx)))
+    issues.push('reserve · '+reserveCount(r,ctx)+' other/core staff (limit '+r.reserveMax+')');
+  const g=gate(r,svc,{alone:ctx.alone}); if(!g.ok) issues.push(g.why);
+  if(state.kind!=='day'&&state.kind!=='daynight'&&state.kind!=='training'&&code!=='UO')
+    issues.push(name+' is '+(state.label||'not on duty').toLowerCase()+' that day according to the working plan');
+  if(ctx.planCount>2&&((svc==='Parasitology'&&day.Reception===name)||(svc==='Reception'&&day.Parasitology===name)))
+    issues.push('Reception and Parasitology must be separate');
+  if(ctx.planCount>3&&['Parasitology','TB/Molecular'].includes(svc)){
+    const partner=svc==='Parasitology'?'TB/Molecular':'Parasitology';
+    if(day[partner]&&day[partner]!==name) issues.push('Parasitology and TB should be covered by one person');
+  }
+  const group=postGroupsFor(ctx.planCount,ctx.core.length).find(x=>x.services.includes(svc));
+  const requiredGroup=group&&(ctx.planCount<=3||group.services.includes('Parasitology')&&group.services.includes('TB/Molecular'));
+  if(requiredGroup&&group.services.some(b=>b!==svc&&day[b]&&day[b]!==name))
+    issues.push('Combined '+group.label+' post already has another person');
+  return U.uniq(issues);
+}
 function servicePicker(iso,svc){
   if(!LS.auth.guard('edit')) return;
   /* Saturday, Sunday and a public holiday carry one duty for the whole unit: the
@@ -856,51 +887,48 @@ function servicePicker(iso,svc){
     UI.toast(weekendLabel(iso)+' is one duty for the whole unit — the day is named in the merged service column, from the working plan. Benches are rostered on weekdays.',{type:'warn',duration:6000});
     return;
   }
-  const start=weekStart(); const w=S.db().unitRosters&&S.db().unitRosters[start];
-  const ovr=(w&&w.overrides&&w.overrides[iso])||{};
-  const st=S.staffByName((allocationOf(start)[iso]||{})[svc]||'');
-  const {duty:onDuty,core,alone,planCount}=dutyContext(iso);
-  const others=S.activeStaff().filter(s=>!onDuty.some(d=>d.id===s.id));
+  const start=weekStart(), admin=canManageManualAssignments();
+  const current=(allocationOf(start)[iso]||{})[svc]||'', st=S.staffByName(current);
+  const {duty:onDuty,core,alone}=dutyContext(iso);
+  const active=S.activeStaff(), others=active.filter(s=>!onDuty.some(d=>d.id===s.id));
+  const inactiveCurrent=st&&st.status!=='active'?[st]:[];
   const rules=benchPlan();
-  /* Anyone who may not work this bench is still selectable — with the reason shown —
-     because a manager may override it; the override is recorded, not silent. */
-  const whyBlocked=s=>{
+  const legacyWhyBlocked=s=>{
     if(!reserveAllowed(rules[s.name]||{},reserveCount(rules[s.name],{duty:onDuty,core}))) return 'reserve · '+reserveCount(rules[s.name],{duty:onDuty,core})+' other/core staff (limit '+rules[s.name].reserveMax+')';
-    const g=gate(rules[s.name],svc,{alone});
-    if(!g.ok) return g.why;
-    /* the working plan is the authority: a person the plan has at home, on leave or
-       on nights that day is not on the day roster, and putting them on a bench is a
-       documented exception — never a silent one */
-    const st=S.shiftState(s,iso);
-    if(st.kind!=='day'&&st.kind!=='daynight')
-      return s.name+' is '+(st.label||'not on duty').toLowerCase()+' that day according to the working plan';
+    const g=gate(rules[s.name],svc,{alone}); if(!g.ok) return g.why;
+    const state=S.shiftState(s,iso);
+    if(state.kind!=='day'&&state.kind!=='daynight')
+      return s.name+' is '+(state.label||'not on duty').toLowerCase()+' that day according to the working plan';
     return '';
   };
-  const opt=(s,sel)=>{
+  const whyBlocked=s=>admin?manualAssignmentIssues(s.name,iso,svc,allocationOf(start)[iso]||{}).join(' · '):legacyWhyBlocked(s);
+  const opt=s=>{
     const why=whyBlocked(s);
-    return '<option value="'+U.esc(s.name)+'"'+(sel&&st&&st.id===s.id?' selected':'')+(why?' data-blocked="1"':'')+'>'
+    return '<option value="'+U.esc(s.name)+'"'+(st&&st.id===s.id?' selected':'')+(why?' data-blocked="1"':'')+'>'
       +U.esc(s.name)+' · '+U.esc(S.shiftState(s,iso).label)+(why?' — '+U.esc(why):'')+'</option>';
   };
-  UI.modal({title:'Allocate '+svc,sub:U.fmtDate(iso)+' · '+U.DOWL[U.dow(iso)]+' · week of '+weekNavLabel(start),width:'min(560px,100%)',
-    body:'<div class="field"><label>Staff member on this service</label><select class="select" id="alStaff"><option value="">— Unassigned —</option><optgroup label="On duty this day">'+onDuty.map(s=>opt(s,true)).join('')+'</optgroup><optgroup label="Off duty / leave">'+others.map(s=>opt(s,false)).join('')+'</optgroup></select></div>'
-      +'<div class="field" style="margin-top:10px"><label>Reason (only needed for a recorded override)</label><input class="input" id="alWhy" placeholder="e.g. only technologist on the unit that morning"></div>'
-      +'<div class="hint" style="margin-top:10px">Bench rules are enforced: <b>never</b> benches, <b>alone-only</b> benches and the reserve threshold. Choosing someone the rules exclude asks you to confirm and writes a dated override against that cell — the reason remains in the audit record.</div>'
+  UI.modal({title:'Assign '+svc,sub:U.fmtDate(iso)+' · '+U.DOWL[U.dow(iso)]+' · week of '+weekNavLabel(start),width:'min(560px,100%)',
+    body:'<div class="field"><label for="alStaff">Staff member on this service</label><select class="select" id="alStaff" aria-label="Staff member on this service"><option value="">— Unassigned —</option><optgroup label="On duty this day">'+onDuty.map(opt).join('')+'</optgroup><optgroup label="Other staff / not on duty">'+others.map(opt).join('')+'</optgroup>'+(inactiveCurrent.length?'<optgroup label="Existing assignment · inactive">'+inactiveCurrent.map(opt).join('')+'</optgroup>':'')+'</select></div>'
+      +'<div class="field" style="margin-top:12px"><label for="alWhy">'+(admin?'Override reason / note (optional)':'Reason (only needed for a recorded override)')+'</label><input class="input" id="alWhy" placeholder="e.g. cover needed on this station"></div>'
+      +'<div class="hint" style="margin-top:12px">'+(admin?'Admin edit: choose any active staff member, including yourself. A choice that conflicts with the working plan or bench rules is saved as a dated, attributed override. Auto-allocate keeps its existing rules.':'Bench rules are enforced. Someone outside the day roster, on a restricted bench, or over the reserve threshold can be selected only after confirming a recorded override.')+'</div>'
       +(alone?'<div class="hint" style="margin-top:6px">Only one person is on this unit today, so alone-only benches are open.</div>':''),
-    foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>'+UI.ic('check',15)+'Allocate</button>',
+    foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>'+UI.ic('check',15)+'Save assignment</button>',
     onMount:(el,close)=>{
       el.querySelector('[data-save]').onclick=async()=>{
-        const name=el.querySelector('#alStaff').value;
-        if(name&&S.codeFor(S.staffByName(name),iso)==='UO') return UI.toast('UO is unattended off; this person cannot be allocated.',{type:'warn'});
-        if(name&&S.trainingFor(name,iso)) return UI.toast('This person is scheduled for training on this date and cannot be allocated to a bench.',{type:'warn'});
-        if(name&&rules[name]&&rules[name].reserve&&!reserveAllowed(rules[name],reserveCount(rules[name],{duty:onDuty,core}))) return UI.toast('Reserve staff are not assigned to a bench when three other staff are on day duty; the manager can help at lunch.',{type:'warn'});
-        const existing=(allocationOf(start)[iso]||{});
-        if(name&&planCount>2&&((svc==='Parasitology'&&existing.Reception===name)||(svc==='Reception'&&existing.Parasitology===name))) return UI.toast('Reception cannot also cover Parasitology unless only two staff are on duty.',{type:'warn'});
-        const why=el.querySelector('#alWhy').value.trim();
-        const who=name?S.staffByName(name):null;
-        const mustOverride=!!(who&&whyBlocked(who));
-        if(mustOverride){
+        const name=el.querySelector('#alStaff').value, adminNow=canManageManualAssignments();
+        const existing=Object.assign({},allocationOf(start)[iso]||{});
+        if(name&&!adminNow&&S.codeFor(S.staffByName(name),iso)==='UO') return UI.toast('UO is unattended off; this person cannot be allocated.',{type:'warn'});
+        if(name&&!adminNow&&S.trainingFor(name,iso)) return UI.toast('This person is scheduled for training on this date and cannot be allocated to a bench.',{type:'warn'});
+        if(name&&!adminNow&&rules[name]&&rules[name].reserve&&!reserveAllowed(rules[name],reserveCount(rules[name],{duty:onDuty,core}))) return UI.toast('Reserve staff are not assigned to a bench when three other staff are on day duty; the manager can help at lunch.',{type:'warn'});
+        if(name&&!adminNow&&dutyContext(iso).planCount>2&&((svc==='Parasitology'&&existing.Reception===name)||(svc==='Reception'&&existing.Parasitology===name))) return UI.toast('Reception cannot also cover Parasitology unless only two staff are on duty.',{type:'warn'});
+        const why=el.querySelector('#alWhy').value.trim(), who=name?S.staffByName(name):null;
+        const next=Object.assign({},existing); if(name) next[svc]=name; else delete next[svc];
+        const issues=who&&adminNow?manualAssignmentIssues(name,iso,svc,next):[];
+        const ruleReason=adminNow?issues.join('; '):(who?legacyWhyBlocked(who):'');
+        const mustOverride=!!(who&&(adminNow?issues.length:ruleReason));
+        if(mustOverride&&!adminNow){
           const ok=await UI.confirm({title:'Record an override for '+svc+'?',confirm:'Record override',
-            body:whyBlocked(who)+'. If you continue, this allocation is saved as a dated override by '+((LS.auth.user&&LS.auth.user.name)||'you')+' and kept in the audit record.'});
+            body:ruleReason+'. If you continue, this allocation is saved as a dated override by '+((LS.auth.user&&LS.auth.user.name)||'you')+' and kept in the audit record.'});
           if(!ok) return;
         }
         const at=U.nowISO(), by=(LS.auth.user&&LS.auth.user.name)||'';
@@ -910,13 +938,97 @@ function servicePicker(iso,svc){
           we.assignments[iso]=we.assignments[iso]||{};
           we.overrides=we.overrides||{}; we.overrides[iso]=we.overrides[iso]||{};
           if(name) we.assignments[iso][svc]=name; else delete we.assignments[iso][svc];
-          if(name&&mustOverride) we.overrides[iso][svc]={by,at,why:why||whyBlocked(who),rule:whyBlocked(who)};
+          if(name&&mustOverride) we.overrides[iso][svc]={by,at,why:why||ruleReason,rule:ruleReason,kind:adminNow?'admin-manual':'manual'};
           else delete we.overrides[iso][svc];
           if(we.auto&&we.auto[iso]) delete we.auto[iso][svc];   /* manual now, not automatic */
         },{action:mustOverride?'roster.allocate.override':'roster.allocate',entity:'unitRosters',entityId:start,
-           detail:svc+' · '+U.fmtDate(iso)+' → '+(name||'unassigned')+(mustOverride?' · OVERRIDE: '+whyBlocked(who):'')});
+           detail:svc+' · '+U.fmtDate(iso)+' → '+(name||'unassigned')+(mustOverride?' · OVERRIDE: '+ruleReason:'')+(why?' · '+why:'')});
         close(); paint();
         UI.toast(name?(mustOverride?'Allocated with a recorded override':'Allocated to '+name):'Allocation cleared',{type:mustOverride?'warn':'ok'});
+      };
+    }});
+}
+function stationSwapModal(){
+  if(!LS.auth.guard('settings')) return;
+  const start=weekStart(), dates=S.weekDates(start).filter(iso=>!weekendish(iso));
+  if(!dates.length) return UI.toast('No weekday service stations are available to swap in this week.',{type:'warn'});
+  const dateOptions=dates.map(iso=>'<option value="'+iso+'">'+U.fmtDate(iso)+' · '+U.DOWL[U.dow(iso)]+'</option>').join('');
+  UI.modal({title:'Swap stations',sub:'Choose two people and exchange their assigned weekday services. Admin swaps are saved directly; any rule conflicts are recorded without changing Auto-allocate.',width:'min(620px,100%)',
+    body:'<div class="field"><label for="ssDate">Service date</label><select class="select" id="ssDate">'+dateOptions+'</select></div>'
+      +'<div class="form-grid" style="margin-top:14px">'
+      +'<div class="field"><label for="ssPersonA">First person</label><select class="select" id="ssPersonA"></select></div>'
+      +'<div class="field"><label for="ssStationA">Current station</label><select class="select" id="ssStationA"></select></div>'
+      +'<div class="field"><label for="ssPersonB">Second person</label><select class="select" id="ssPersonB"></select></div>'
+      +'<div class="field"><label for="ssStationB">Current station</label><select class="select" id="ssStationB"></select></div>'
+      +'<div class="field span2"><label for="ssReason">Reason / note (optional)</label><input class="input" id="ssReason" placeholder="e.g. balance cover between stations"></div></div>'
+      +'<div class="hint station-swap-preview" id="ssPreview" role="status" style="margin-top:12px">Select two assigned people to preview their stations.</div>',
+    foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-swap-apply>'+UI.ic('arrow-right-left',15)+'Swap stations</button>',
+    onMount:(el,close)=>{
+      const date=el.querySelector('#ssDate'), personA=el.querySelector('#ssPersonA'), personB=el.querySelector('#ssPersonB');
+      const stationA=el.querySelector('#ssStationA'), stationB=el.querySelector('#ssStationB'), preview=el.querySelector('#ssPreview'), save=el.querySelector('[data-swap-apply]');
+      const serviceNames=new Set(rosterServices().map(sv=>sv.name));
+      const assignedPeople=iso=>{
+        const map=allocationOf(start)[iso]||{}, byName={};
+        Object.keys(map).filter(svc=>serviceNames.has(svc)&&map[svc]).forEach(svc=>{
+          const name=String(map[svc]); byName[name]=byName[name]||[]; byName[name].push(svc);
+        });
+        return Object.keys(byName).sort((a,b)=>a.localeCompare(b)).map(name=>({name,services:byName[name].sort((a,b)=>a.localeCompare(b))}));
+      };
+      const setOptions=(select,options,preferred,emptyLabel)=>{
+        select.innerHTML=options.length?options.map(o=>'<option value="'+U.esc(o.value)+'">'+U.esc(o.label)+'</option>').join(''):'<option value="">'+U.esc(emptyLabel)+'</option>';
+        select.disabled=!options.length;
+        if(options.length) select.value=options.some(o=>o.value===preferred)?preferred:options[0].value;
+      };
+      const stationOptions=(select,name,preferred)=>{
+        const row=assignedPeople(date.value).find(x=>x.name===name), services=row?row.services:[];
+        setOptions(select,services.map(svc=>({value:svc,label:svc})),preferred,'No assigned station');
+      };
+      const updatePreview=()=>{
+        const names=assignedPeople(date.value), a=names.find(x=>x.name===personA.value), b=names.find(x=>x.name===personB.value);
+        const ready=!!(a&&b&&a.name!==b.name&&stationA.value&&stationB.value);
+        save.disabled=!ready;
+        preview.textContent=ready?(a.name+' · '+stationA.value+'  ⇄  '+b.name+' · '+stationB.value)
+          :(names.length<2?'At least two people need assigned services on this date before stations can be swapped.':'Choose two different assigned people to preview the station swap.');
+      };
+      const refresh=()=>{
+        const keepA=personA.value, keepB=personB.value, keepStationA=stationA.value, keepStationB=stationB.value;
+        const people=assignedPeople(date.value), aOptions=people.map(x=>({value:x.name,label:x.name+' · '+x.services.join(', ')}));
+        setOptions(personA,aOptions,keepA,'No assigned people');
+        const otherOptions=people.filter(x=>x.name!==personA.value).map(x=>({value:x.name,label:x.name+' · '+x.services.join(', ')}));
+        setOptions(personB,otherOptions,keepB,'Choose a different person');
+        stationOptions(stationA,personA.value,keepStationA);
+        stationOptions(stationB,personB.value,keepStationB);
+        updatePreview();
+      };
+      date.onchange=refresh; personA.onchange=refresh; personB.onchange=refresh;
+      stationA.onchange=updatePreview; stationB.onchange=updatePreview;
+      refresh();
+      save.onclick=()=>{
+        if(!LS.auth.guard('settings')) return;
+        const iso=date.value, a=personA.value, b=personB.value, svcA=stationA.value, svcB=stationB.value;
+        if(!iso||!a||!b||a===b||!svcA||!svcB) return UI.toast('Choose two people and their assigned stations first.',{type:'warn'});
+        const current=allocationOf(start)[iso]||{};
+        if(current[svcA]!==a||current[svcB]!==b) return UI.toast('The roster changed while this dialog was open. Review the current assignments and try again.',{type:'warn'});
+        const next=Object.assign({},current); next[svcA]=b; next[svcB]=a;
+        const issuesA=manualAssignmentIssues(b,iso,svcA,next), issuesB=manualAssignmentIssues(a,iso,svcB,next);
+        const by=(LS.auth.user&&LS.auth.user.name)||'', at=U.nowISO(), reason=el.querySelector('#ssReason').value.trim();
+        const conflict=issuesA.length||issuesB.length;
+        S.commit(d=>{
+          d.unitRosters=d.unitRosters||{};
+          if(!d.unitRosters[start]) d.unitRosters[start]={weekStart:start,assignments:{}};
+          const w=d.unitRosters[start]; w.assignments=w.assignments||{}; w.assignments[iso]=w.assignments[iso]||{};
+          const day=w.assignments[iso]; day[svcA]=b; day[svcB]=a;
+          w.overrides=w.overrides||{}; w.overrides[iso]=w.overrides[iso]||{};
+          delete w.overrides[iso][svcA]; delete w.overrides[iso][svcB];
+          [[svcA,b,issuesA],[svcB,a,issuesB]].forEach(([svc,name,issues])=>{
+            if(issues.length) w.overrides[iso][svc]={by,at,why:reason||('Admin station swap · '+issues.join('; ')),rule:issues.join('; '),kind:'admin-swap'};
+          });
+          w.auto=w.auto||{}; w.auto[iso]=w.auto[iso]||{};
+          delete w.auto[iso][svcA]; delete w.auto[iso][svcB];
+        },{action:'roster.swap.stations',entity:'unitRosters',entityId:start,
+          detail:U.fmtDate(iso)+' · '+a+' ('+svcA+') ↔ '+b+' ('+svcB+')'+(conflict?' · manual rule override':'')+(reason?' · '+reason:'')});
+        close(); paint();
+        UI.toast(conflict?'Stations swapped · rule conflicts recorded as admin overrides':'Stations swapped · manual assignments saved',{type:conflict?'warn':'ok'});
       };
     }});
 }
@@ -1796,9 +1908,14 @@ function wireBody(){
     paint(); UI.toast('Blank month created · click any cell to assign shifts',{type:'ok'});
   });
   r.querySelectorAll('[data-wknav]').forEach(b=>b.onclick=()=>{ const d=+b.dataset.wknav; if(d===0){ wk=S.weekStart(U.todayISO()); paint(); } else shiftWeek(d); });
-  r.querySelectorAll('[data-wcell]').forEach(td=>td.onclick=()=>{ const [iso,svc]=td.dataset.wcell.split('|'); servicePicker(iso,svc); });
+  r.querySelectorAll('[data-wcell]').forEach(td=>{
+    const open=()=>{ const [iso,svc]=td.dataset.wcell.split('|'); servicePicker(iso,svc); };
+    td.onclick=open;
+    td.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); open(); } };
+  });
   r.querySelectorAll('[data-second-call-review]').forEach(b=>b.onclick=()=>reviewSecondCall(+b.dataset.secondCallReview,b.dataset.date));
   r.querySelectorAll('[data-night]').forEach(td=>td.onclick=()=>nightModal(td.dataset.night));
+  r.querySelectorAll('[data-swap-stations]').forEach(b=>b.onclick=stationSwapModal);
   r.querySelectorAll('[data-auto-week]').forEach(b=>b.onclick=autoAllocate);
   r.querySelectorAll('[data-auto-nights]').forEach(b=>b.onclick=autoNights);
   r.querySelectorAll('[data-print-week]').forEach(b=>b.onclick=printWeek);

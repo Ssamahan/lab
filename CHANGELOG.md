@@ -1,3 +1,7 @@
+# v6.9.267
+
+- Improve weekly roster editing with responsive service assignment controls and admin-only direct station swaps. Manual admin rule overrides are attributed and visible; Auto-allocate rules remain unchanged.
+
 # v6.9.266
 
 - Add Blood Transfusion reconciliation and analysis with completeness-aware blood-group balances, shortfall evidence, blank-only carry-forward, coverage labels, and monthly report/print/export support.

@@ -1101,9 +1101,30 @@ body{font-family:var(--font-ui);background:var(--bg);color:var(--text)}
 .hiv-chart-track { border-radius:999px; } .hiv-chart-track>span { border-radius:999px; }
 @media(max-width:700px) { .hiv-overview { padding:16px; } .hiv-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } .hiv-overview-head label { width:100%; } .hiv-overview-head select { width:100%; } }
 
+/* Weekly roster editing: keep controls grouped, cells visibly interactive, and the
+   admin station-swap form easy to scan on desktop and mobile. */
+.weekly-toolbar{align-items:flex-start;margin-bottom:12px}
+.weekly-toolbar-actions{display:flex;flex-direction:column;align-items:flex-end;gap:7px;min-width:0;max-width:100%}
+.weekly-status,.weekly-tools{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;min-width:0}
+.weekly-tools{padding:7px;border:1px solid var(--border);border-radius:10px;background:var(--surface-inset)}
+.weekly-tools .btn{white-space:nowrap}
+.weekly-roster-card [data-wcell]{position:relative;cursor:pointer;transition:background var(--dur-1),box-shadow var(--dur-1)}
+.weekly-roster-card [data-wcell]:hover{background:var(--surface-hover);box-shadow:inset 0 0 0 1px var(--border-gold)}
+.weekly-roster-card [data-wcell]:focus-visible{outline:2px solid var(--gold);outline-offset:-2px;z-index:1}
+.weekly-edit-cue{position:absolute;top:3px;right:4px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-faint);opacity:0;transition:opacity var(--dur-1);pointer-events:none}
+.weekly-roster-card [data-wcell]:hover .weekly-edit-cue,.weekly-roster-card [data-wcell]:focus-visible .weekly-edit-cue{opacity:.9}
+.station-swap-preview{padding:10px 12px;border:1px solid var(--border-gold);border-radius:9px;background:color-mix(in srgb,var(--gold) 7%,var(--surface));color:var(--text);font-weight:600}
+
 /* On phones a day-by-day roster keeps every name legible without a wide table. */
 .weekly-mobile{display:none}
 @media(max-width:700px){
+  .weekly-toolbar{align-items:stretch;flex-direction:column}
+  .weekly-toolbar-actions{align-items:stretch}
+  .weekly-status{justify-content:flex-start}
+  .weekly-tools{justify-content:flex-start}
+  .weekly-tools .btn{flex:1 1 112px}
+  .weekly-roster-card .weekly-edit-cue{opacity:.45}
+  .weekly-roster-card [data-wcell]{padding-right:22px}
   .weekly-desktop{display:none}
   .weekly-mobile{display:grid;gap:10px;padding:12px;min-width:0}
   .week-day-card{border:1px solid var(--border);border-radius:7px;overflow:hidden;min-width:0}

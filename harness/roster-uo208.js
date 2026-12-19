@@ -18,6 +18,6 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  }
  assert(!Object.values(week.auto[dates[3]]).includes(people[4].name));assert.equal(a[dates[3]].Reception,people[4].name);assert.equal(JSON.stringify(db.workingPlans),before);
  let captured;const original=w.LS.sheets.weeklySVG;w.LS.sheets.weeklySVG=x=>{captured=x;return original(x);};w.LS.sheets.toPNG=async()=>new w.Blob();U.download=()=>{};doc.querySelector('[data-week-png]').click();await wait(40);assert(!Object.values(captured.alloc[dates[3]]).includes(people[4].name));assert(!captured.night[dates[3]]);assert(captured.trainingConflicts>0);
- doc.querySelector('[data-wcell="'+dates[4]+'|Reception"]').click();await wait(10);let modal=doc.querySelector('.modal-scrim:last-child');modal.querySelector('#alStaff').value=people[4].name;modal.querySelector('[data-save]').click();await wait(20);assert.notEqual(a[dates[4]].Reception,people[4].name);
- console.log('roster-uo208: UO excluded and preserved, export warning, and two/three/four-person post rules passed');
+ doc.querySelector('[data-wcell="'+dates[4]+'|Reception"]').click();await wait(10);let modal=doc.querySelector('.modal-scrim:last-child');modal.querySelector('#alStaff').value=people[4].name;modal.querySelector('[data-save]').click();await wait(20);assert.equal(a[dates[4]].Reception,people[4].name);assert.equal(week.overrides[dates[4]].Reception.kind,'admin-manual');assert.match(week.overrides[dates[4]].Reception.rule,/UO is unattended off/);
+ console.log('roster-uo208: Auto-allocate excludes UO, admin override is recorded, export warning, and two/three/four-person post rules passed');
  }finally{await wait(100);dom.window.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
