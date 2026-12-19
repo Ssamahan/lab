@@ -160,13 +160,15 @@ UI.modal=function(o){
 };
 UI.confirm=function(o){
   return new Promise(res=>{
-    /* Settled on every path: the buttons below, and — through onClose — Escape, the scrim
-       and UI.closeAll(), which used to leave the promise open and the caller waiting. */
-    const m=UI.modal({title:o.title||'Confirm',sub:o.body||'',foot:''
+    let settled=false;
+    const settle=value=>{ if(settled)return; settled=true; res(value); };
+    /* Every dismissal settles false; an affirmative click settles true before popping
+       the modal, whose onClose callback also runs during that pop. */
+    UI.modal({title:o.title||'Confirm',sub:o.body||'',foot:''
       +'<button class="btn" data-close>'+U.esc(o.cancel||'Cancel')+'</button>'
       +'<button class="btn '+(o.danger?'danger':'primary')+'" data-yes>'+U.esc(o.confirm||'Continue')+'</button>',
-      onClose:()=>res(false),
-      onMount:(el,close)=>{ el.querySelector('[data-yes]').onclick=()=>{ close(); res(true); }; el.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>res(false))); }});
+      onClose:()=>settle(false),
+      onMount:el=>{ el.querySelector('[data-yes]').onclick=()=>{ settle(true); UI.closeTop(); }; }});
   });
 };
 

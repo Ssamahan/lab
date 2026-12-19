@@ -1,3 +1,7 @@
+# v6.9.217
+
+- Fix confirmation handling so affirmative actions actually resolve as confirmed and close their modal cleanly; this also restores the account sign-out flow.
+
 # v6.9.216
 
 - When someone completes a qualifying FIFO training before a later planned FIFO session, automatically move that saved booking to the next person in queue; audit the reassignment and process date-based auto-completions once. Post-specific sessions are not reassigned.
