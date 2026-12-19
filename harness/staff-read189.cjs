@@ -18,7 +18,7 @@ const {PGlite}=require(process.env.LAB_PGLITE);
    ('22222222-2222-4222-8222-222222222222','Reviewer',true),
    ('33333333-3333-4333-8333-333333333333','Viewer',true);`);
   const input={staff:[{id:'s1',name:'Staff',role:'Technician',status:'active',phone:'123',email:'s@example.org',security:{secret:'private-settings'}}],
-   trainings:[{id:'t1',title:'VHF',start:'2026-11-01',organizer:'RBC',attendees:['s1',{private:'private-attendee'}],description:'private-note',income:999}],
+   trainings:[{id:'t1',title:'VHF',start:'2026-11-01',organizer:'RBC',trainer:'Dr. Aline M.',attendees:['s1',{private:'private-attendee'}],description:'private-note',income:999}],
    equipment:[{id:'e1',name:'Centrifuge',status:'active',serial:'123',note:'private-note',services:[{patient:'private'}]}],
    trainingExpenses:[{amount:999}],settings:{security:'private-settings'},samples:[{patientName:'private-patient'}]};
   await db.query("insert into public.lab_registers(id,data,revision) values ('ruli-dh',$1::jsonb,85)",[JSON.stringify(input)]);
@@ -28,7 +28,7 @@ const {PGlite}=require(process.env.LAB_PGLITE);
   await db.exec('set role anon');await assert.rejects(read);
   await identity('33333333-3333-4333-8333-333333333333');
   const result=(await read()).rows[0].data;
-  assert.equal(Number(result.revision),85);assert.equal(result.data.trainings[0].title,'VHF');
+  assert.equal(Number(result.revision),85);assert.equal(result.data.trainings[0].title,'VHF');assert.equal(result.data.trainings[0].trainer,'Dr. Aline M.');
   assert.deepEqual(result.data.trainings[0].attendees,['s1']);assert.equal(result.data.staff[0].phone,'123');
   assert.equal(result.data.equipment[0].name,'Centrifuge');
   assert(!JSON.stringify(result).includes('private'));assert(!JSON.stringify(result).includes('999'));
