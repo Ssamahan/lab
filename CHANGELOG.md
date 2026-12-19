@@ -1,3 +1,7 @@
+# v6.9.216
+
+- When someone completes a qualifying FIFO training before a later planned FIFO session, automatically move that saved booking to the next person in queue; audit the reassignment and process date-based auto-completions once. Post-specific sessions are not reassigned.
+
 # v6.9.215
 
 - Keep staff in their current FIFO position while a qualifying future training is booked; move them to the back only when the scheduled start date arrives. Show the hold/reached state in the on-screen flow and downloaded flow sheet.

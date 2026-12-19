@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.215';
+const APP_VERSION='6.9.216';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -1084,7 +1084,7 @@ function wireGlobal(){
   });
   // data change refresh badge
   window.addEventListener('ls:saved',()=>{ const el=document.getElementById('saveState'); if(el){ el.textContent='Saved '+U.fmtTime(); } updateBadges(); });
-  document.addEventListener('ls:changed',(e)=>{ updateBadges(); if(e.detail!=='session') SH.refresh(); });
+  document.addEventListener('ls:changed',(e)=>{ updateBadges(); if(e.detail!=='session'&&e.detail!=='training.fifo-reassign') SH.refresh(); });
   // pull-to-refresh (mobile)
   let startY=null, pulling=false;
   document.addEventListener('touchstart',e=>{ if(window.scrollY<=0) startY=e.touches[0].clientY; },{passive:true});

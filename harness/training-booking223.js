@@ -1,6 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {boot}=require('./env');
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
 (async()=>{
  const {w,dom,go}=await boot('#/training');
@@ -15,7 +16,8 @@ const {boot}=require('./env');
   ];
   U.todayISO=()=>'2026-11-20';
   const planned={id:'planned-booking-223',title:'Later planned session',location:'Kigali',start:'2026-11-30',end:'2026-12-02',status:'scheduled',attendees:[ids[0]],labTraining:true};
-  S.db().trainings=[planned];
+  const rolePlanned={id:'role-booking-223',title:'Post-specific session',location:'Kigali',start:'2026-12-05',end:'2026-12-07',status:'scheduled',attendees:[ids[0]],labTraining:true,audience:'manager'};
+  S.db().trainings=[planned,rolePlanned];
   const order=()=>w.LS.modules.training.fifoData().map(row=>row.s.id);
   const baseline=order();
   assert.deepEqual(baseline,ids,'the starting queue uses the confirmed order');
@@ -30,9 +32,25 @@ const {boot}=require('./env');
   assert.deepEqual(order(),[ids[1],ids[2],ids[0]],'the attendee moves to the back when the planned start date arrives');
 
   U.todayISO=()=>'2026-11-20';
-  S.db().trainings.unshift({id:'earlier-attendance-223',title:'Earlier qualifying training',location:'Kigali',start:'2026-11-16',end:'2026-11-18',status:'completed',attendees:[ids[0]],labTraining:true});
+  await go('#/training');
+  doc.querySelector('[data-schedule]').click();await wait(20);
+  const modal=doc.querySelector('.modal-scrim:last-child');assert(modal,'training entry form opens');
+  modal.querySelector('#trTitle').value='Earlier qualifying training';
+  modal.querySelector('#trLoc').value='Kigali';
+  modal.querySelector('#trStart').value='2026-11-16';
+  modal.querySelector('#trEnd').value='2026-11-18';
+  modal.querySelector('#trStatus').value='scheduled';
+  modal.querySelector('[data-att][value="'+ids[0]+'"]').checked=true;
+  modal.querySelector('[data-save]').click();await wait(100);
   assert.deepEqual(order(),[ids[1],ids[2],ids[0]],'an earlier completed turn advances the next person while the later booking is still in the future');
-  console.log('training-booking223: future bookings hold FIFO position until start; active and completed turns reorder correctly');
+  assert.deepEqual(planned.attendees,[ids[1]],'the next person automatically takes over the later FIFO booking');
+  assert.deepEqual(rolePlanned.attendees,[ids[0]],'post-specific bookings are not shifted by FIFO turns');
+  assert.equal(S.db().trainings.find(t=>t.title==='Earlier qualifying training').fifoTurnProcessed,true,'the completed turn is marked after one reconciliation');
+  const auditsAfterShift=S.db().audit.filter(entry=>entry.action==='training.fifo-reassign').length;
+  assert.equal(auditsAfterShift,1,'the attendee change is recorded in the audit trail');
+  await go('#/training');
+  assert.equal(S.db().audit.filter(entry=>entry.action==='training.fifo-reassign').length,auditsAfterShift,'redrawing the flow does not shift the booking again');
+  console.log('training-booking223: future holds position; date reached moves to back; earlier attendance reassigns later booking once');
  }finally{
   dom.window.close();
  }

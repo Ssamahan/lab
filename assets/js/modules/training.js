@@ -12,16 +12,15 @@ let rootEl=null, tab='fifo', q='';
    training counts as "training attended". An on-site session is still recorded and
    still appears in the registry — it just is not a turn served. */
 const isInHouse=t=>/ruli/i.test(String((t&&t.location)||'')) || /^in-?house$/i.test(String((t&&t.type)||''));
-/* A session is worth a turn in the queue only when it is held away from Ruli DH
-   AND runs three days or longer. A one- or two-day briefing, wherever it is held,
-   does not move anybody's place: the person stays at the front of the queue until
-   they have attended a training of three days or more. */
+/* A session is worth a turn in the queue only when it is intended for the lab team,
+   held away from Ruli DH, and runs three days or longer. Post-specific sessions, a
+   one- or two-day briefing, and in-house sessions do not move anybody's place. */
 const trainingDays=t=>{
   if(!t||!t.start) return 0;
   const end=t.end||t.start;
   return Math.max(1,U.daysBetween(t.start,end)+1);
 };
-const countsForFifo=t=>t&&t.labTraining!==false && !isInHouse(t) && trainingDays(t)>=3;
+const countsForFifo=t=>t&&t.labTraining!==false && !t.audience && !isInHouse(t) && trainingDays(t)>=3;
 const MIN_COUNTING_DAYS=3;
 /* Attendance is a recorded decision, not inferred from a scheduled date. Legacy
    records without a status retain their historic interpretation after their end. */
@@ -135,7 +134,8 @@ function fifoData(){
       const anchor='2026-11-11';
       const key=x=>{
         const i=baseline.indexOf(x.s.id);
-        const newer=x.last&&String(x.last.end||x.last.start)>anchor?String(x.last.end||x.last.start):null;
+        const lastEnd=x.last&&String(x.last.end||x.last.start);
+        const newer=x.last&&(lastEnd>anchor||typeof x.last.fifoTurnProcessed==='boolean')?lastEnd:null;
         if(x.activeQualifyingBooking)return '2|'+String(x.activeQualifyingBooking.start)+'|'+String(i<0?999:i).padStart(3,'0');
         if(newer)return '1|'+newer+'|'+String(i<0?999:i).padStart(3,'0');
         if(i<0)return '1|'+(x.s.joinDate&&x.s.joinDate>anchor?x.s.joinDate:anchor)+'|'+String(x.s.name);
@@ -145,12 +145,69 @@ function fifoData(){
     });
   return all;
 }
+/* Once an eligible training is completed, any still-future FIFO booking for one
+   of its attendees passes to the next active person in the recalculated queue.
+   The marker makes this reconciliation idempotent, including when a scheduled
+   session becomes completed automatically after its end date. */
+function processCompletedFifoTurns(){
+  const records=S.db().trainings||[];
+  const pending=records.filter(t=>t&&t.fifoTurnProcessed===false);
+  if(!pending.length || (LS.auth&&LS.auth.user&&!LS.auth.can('edit')))return [];
+  const ready=pending.filter(t=>completedTraining(t)||cancelledTraining(t));
+  if(!ready.length)return [];
+  const today=U.todayISO(),order=fifoData().map(row=>row.s.id),virtual=new Map(),changes=[],shifted=new Set();
+  const sources=ready.filter(t=>completedTraining(t)&&countsForFifo(t))
+    .sort((a,b)=>String(a.end||a.start).localeCompare(String(b.end||b.start)));
+  sources.forEach(source=>{
+    const sourceAttendees=new Set(source.attendees||[]);
+    if(!sourceAttendees.size)return;
+    const sourceEnd=String(source.end||source.start);
+    const targets=records.filter(t=>t&&t.id!==source.id&&countsForFifo(t)&&!cancelledTraining(t)
+      &&(!trainingStatus(t)||trainingStatus(t)==='scheduled'||trainingStatus(t)==='planned')
+      &&String(t.start||'')>today&&String(t.start||'')>sourceEnd)
+      .sort((a,b)=>String(a.start).localeCompare(String(b.start)));
+    sourceAttendees.forEach(person=>{
+      if(shifted.has(person))return;
+      const target=targets.find(t=>(virtual.get(t.id)||t.attendees||[]).includes(person));
+      if(!target)return;
+      const attendees=(virtual.get(target.id)||target.attendees||[]).slice();
+      const occupied=new Set(attendees.filter(id=>id!==person));
+      const replacement=order.find(id=>!sourceAttendees.has(id)&&!occupied.has(id));
+      if(!replacement)return;
+      virtual.set(target.id,attendees.map(id=>id===person?replacement:id));
+      shifted.add(person);
+      changes.push({sourceId:source.id,targetId:target.id,targetTitle:target.title||'Training',targetStart:target.start,fromId:person,toId:replacement});
+    });
+  });
+  const detail=changes.length?changes.map(change=>{
+    const from=(S.staffById(change.fromId)||{}).name||change.fromId;
+    const to=(S.staffById(change.toId)||{}).name||change.toId;
+    return from+' → '+to+' · '+change.targetTitle+' · '+U.fmtDate(change.targetStart);
+  }).join('; '):'Completed FIFO turn checked; no later qualifying booking needed reassignment';
+  const committed=S.commit(db=>{
+    const list=db.trainings||[];
+    ready.forEach(source=>{
+      const record=list.find(t=>t.id===source.id);
+      if(!record)return;
+      if(cancelledTraining(record))delete record.fifoTurnProcessed;
+      else record.fifoTurnProcessed=true;
+    });
+    changes.forEach(change=>{
+      const target=list.find(t=>t.id===change.targetId);
+      if(!target||!Array.isArray(target.attendees)||!target.attendees.includes(change.fromId)||target.attendees.includes(change.toId))return;
+      target.attendees=target.attendees.map(id=>id===change.fromId?change.toId:id);
+    });
+  },{action:'training.fifo-reassign',entity:'trainings',entityId:ready.map(t=>t.id).join(','),detail});
+  if(committed===false)return [];
+  if(changes.length)UI.toast('Later planned booking shifted to the next person in FIFO',{type:'ok',duration:8000});
+  return changes;
+}
 function fifoView(){
   const all=fifoData();
   const nextName=all.length?all[0].s.name:'';
   return '<div class="grid-12"><div class="c7">'+UI.card({title:'FIFO training queue',sub:'Manager-confirmed rotation · new staff follow the most recently served queue members',icon:'git-branch',
       tools:'<button class="btn sm" data-flow-download>'+UI.ic('download',13)+'Download flow</button> <button class="btn sm primary" data-schedule>'+UI.ic('plus',13)+'Schedule training</button>',
-      body:'<div class="xs faint" style="margin:0 0 8px">The confirmed queue starts with Patrick, Bernadette and Claudine. New staff join behind those already in the rotation. Later qualifying completed trainings move attendees to the back. Future bookings stay visible but keep a person in their current place until the training start date; once underway, they move to the back. Shorter or in-house bookings do not change queue order. A turn is a lab-staff training held externally for at least three days; non-lab training remains recorded without changing the rotation.</div>'
+      body:'<div class="xs faint" style="margin:0 0 8px">The confirmed queue starts with Patrick, Bernadette and Claudine. New staff join behind those already in the rotation. Later qualifying completed trainings move attendees to the back. Future bookings stay visible but keep a person in their current place until the training start date; once underway, they move to the back. If they complete another qualifying training first, their later FIFO booking automatically passes to the next person, with the change audited. Shorter, post-specific or in-house bookings do not change queue order. A turn is a lab-team training held externally for at least three days.</div>'
         +'<div class="fifo-flow">'+all.map((x,i)=>{ const pct=Math.min(100,x.days/365*100);
         const isNext=i===0;
         return '<div class="list-row'+(isNext?' fifo-next':'')+'">'
@@ -377,12 +434,14 @@ function scheduleModal(id, opts){
           description:el.querySelector('#trDesc').value,attendees,
           audience:audKey,audienceLabel:audKey?audLabel:'',labTraining:el.querySelector('#trLabTraining').value==='yes',
           certificate:cert?'Certificate issued':'',certificateGiven:cert,status,holdScheduled:status==='scheduled'&&el.querySelector('#trHold').checked,completionDate:status==='completed'?((t&&t.completionDate)||end):null};
+        const tracksFifoTurn=countsForFifo(rec)&&!cancelledTraining(rec);
         if(t){
-          S.commit(d=>{ const x=d.trainings.find(y=>y.id===t.id); if(x) Object.assign(x,rec); },
+          S.commit(d=>{ const x=d.trainings.find(y=>y.id===t.id); if(x){Object.assign(x,rec);if(tracksFifoTurn)x.fifoTurnProcessed=false;else delete x.fifoTurnProcessed;} },
             {action:'training.edit',entity:'trainings',entityId:t.id,detail:title+' · '+attendees.length+' attendees'});
           UI.closeTop(); UI.toast('Training record updated',{type:'ok'}); LS.shell.refresh(); return;
         }
         const created=Object.assign({id:U.uid('tr'),note:''},rec);
+        if(tracksFifoTurn)created.fifoTurnProcessed=false;
         S.commit(d=>{ d.trainings.unshift(created); },{action:'training.create',entity:'trainings',entityId:created.id,detail:title+' · '+attendees.length+' attendees'});
         UI.closeTop(); UI.toast(status==='scheduled'?'Training scheduled — not yet completed':'Training added to the registry',{type:'ok'}); LS.shell.refresh();
       };
@@ -442,6 +501,7 @@ function wireBody(){
 /* The FIFO queue as the roster draws it — the Command Center reads the same waiting days. */
 M.fifoData=fifoData;
 M.render=function(root,params){
+  processCompletedFifoTurns();
   rootEl=root; tab=params.tab==='map'?'fifo':(params.tab||'fifo'); q=params.q||'';
   root.innerHTML='<div class="page-head"><div><h1>Training roster</h1><div class="sub">Competency is a controlled asset: a FIFO queue that is visibly fair, a registry that survives staff turnover, and certificates on file.</div></div>'
    +'<div class="actions"><button class="btn" data-search-training>'+UI.ic('search',15)+' Search trainings</button><button class="btn" data-export>'+UI.ic('download',15)+' Export</button><button class="btn" data-history>'+UI.ic('history',15)+' Record past training</button><button class="btn primary" data-schedule>'+UI.ic('plus',15)+' Schedule training</button></div></div>'

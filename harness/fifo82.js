@@ -1,5 +1,5 @@
-/* v6.9.215 — future bookings keep a person's FIFO position until the training
-   start date arrives; a qualifying session underway moves them to the back. */
+/* v6.9.216 — future bookings hold their FIFO position until start; completing
+   an earlier qualifying session shifts the later booking to the next person. */
 const {boot,ok,done}=require('./env');
 const fs=require('fs'), path=require('path');
 const root=path.resolve(__dirname,'..');
