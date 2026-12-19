@@ -751,7 +751,7 @@ function shortcutMeta(){
 }
 SH.releaseNotes=function(){
   const rows=[
-    [APP_VERSION,'Reliable multi-day swap controls','Keep Swap allocations visible while reviewing long date-by-date previews.','current'],
+    [APP_VERSION,'Clearer weekly roster exports','Keep Swap allocations visible; identify red holiday columns by holiday name and date.','current'],
     ['6.9.269','Whole-set, multi-day swaps','Exchange every service allocation between two staff on selected weekdays; Auto-allocate rules are unchanged.','prev'],
     ['6.9.268','Staff allocation editing','Contextual staff swaps and a premium name-and-shift picker with concise Day and Night labels.','prev'],
     ['6.9.267','Weekly roster editing','Responsive service assignments, attributed admin overrides and direct station swaps; automatic allocation rules are unchanged.','prev'],

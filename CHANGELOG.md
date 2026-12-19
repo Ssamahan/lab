@@ -1,6 +1,7 @@
 # v6.9.270
 
 - Keep the roster swap action visible when many dates are selected. The date-by-date preview scrolls within the dialog while its action footer remains fixed in view.
+- Remove the generic roster-conflicts warning from the weekly sheet; red holiday columns now list each holiday name and date.
 
 # v6.9.269
 

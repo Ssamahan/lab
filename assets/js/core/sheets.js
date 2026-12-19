@@ -1176,15 +1176,17 @@ SH.weeklySVG=function(data,opts){
      holiday prints as the one duty it is rather than as seven empty benches. */
   const dayDuty=data.dayDuty||{};
   const weekend=data.weekend||{}, holidays=data.displayHolidays||{};
+  const holidayEntries=dates.filter(iso=>holidays[iso]).map(iso=>({iso,name:holidays[iso]}));
+  const holidayLegendH=holidayEntries.length?44+holidayEntries.length*25:0;
   const labelW=560, gridX=pad+labelW;
   const colW=(W-pad*2-labelW)/Math.max(1,dates.length);
   const headH=48, dateH=36, rowH=92, dayH=80, nightH=80;
-  const top=446+(data.trainingConflicts&&data.overLimit&&data.overLimit.length?25:0);
+  const top=446+(data.overLimit&&data.overLimit.length?25:0);
   /* A recorded override is part of the record, so the signed sheet prints it. */
   const overrides=[]; // Overrides remain in the register and audit, not on the sheet.
   const orient=orientationLines(data.orientation||{}, alloc);
   const noteH=(overrides.length?overrides.length*29+60:0)+(orient.length?orient.length*29+58:0);
-  const H=top+headH+dateH+rowH*services.length+dayH+nightH+noteH+150;
+  const H=top+headH+dateH+rowH*services.length+dayH+nightH+noteH+150+holidayLegendH;
 
   let g='';
   g+='<rect width="'+W+'" height="'+H+'" fill="#FFFFFF"/>';
@@ -1194,8 +1196,7 @@ SH.weeklySVG=function(data,opts){
   g+=text(W/2,372,title,{size:42,weight:700,anchor:'middle',fill:'#12203C'});
   g+=rect(pad,398,W-pad*2,2,C.goldLine);
   g+=rect(pad,408,W-pad*2,6,C.goldLine);
-  if(data.trainingConflicts) g+=text(pad,435,'Roster conflicts omitted from this sheet — review the weekly roster and night cover.',{size:19,weight:700,fill:'#A93A47'});
-  if(data.overLimit&&data.overLimit.length) g+=text(pad,data.trainingConflicts?458:435,'More than five day staff: review 2C on '+data.overLimit.join(', ')+'.',{size:19,weight:700,fill:'#A93A47'});
+  if(data.overLimit&&data.overLimit.length) g+=text(pad,435,'More than five day staff: review 2C on '+data.overLimit.join(', ')+'.',{size:19,weight:700,fill:'#A93A47'});
 
   /* header: navy label block + two light rows of day then date, weekends in cream */
   g+=rect(pad,top,labelW,headH,C.band);
@@ -1280,9 +1281,17 @@ SH.weeklySVG=function(data,opts){
     g+=text(pad,noteY,'Orientation — new staff on the thirty-day rotation',{size:19,weight:700,fill:'#1F3F7A'});
     noteY+=26;
     orient.forEach((ln,i)=>{ g+=text(pad,noteY+i*29,ln,{size:19,fill:'#3D4759'}); });
+    noteY+=orient.length*29+22;
   }
-
-  if(Object.keys(holidays).length) g+=text(pad,H-95,'Red columns: public holiday / reference date — verify tentative dates',{size:19,fill:'#8C2338'});
+  if(holidayEntries.length){
+    g+=text(pad,noteY,'Red columns: public holidays / reference dates — verify tentative dates',{size:19,weight:700,fill:'#8C2338'});
+    noteY+=28;
+    holidayEntries.forEach(entry=>{
+      const label='• '+entry.name+' — '+U.fmtDate(entry.iso);
+      g+=text(pad+18,noteY,label,{size:fitSize(label,W-pad*2-18,19,13),fill:'#8C2338'});
+      noteY+=24;
+    });
+  }
   g+=text(W/2,H-60,'Week of '+U.fmtDateShort(data.weekStart)+' · Day shift 08:00–17:00 · Night shift 17:00–08:00 the next day · plan: '+(data.planLabel||'working plan')+' · Generated '+U.todayISO(),{size:23,anchor:'middle',fill:'#3D4759'});
   return svgDoc(W,H,g);
 };
