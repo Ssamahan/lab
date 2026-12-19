@@ -1,3 +1,7 @@
+# v6.9.270
+
+- Keep the roster swap action visible when many dates are selected. The date-by-date preview scrolls within the dialog while its action footer remains fixed in view.
+
 # v6.9.269
 
 - Swap the complete service sets of two staff members, not just one pair of stations. Choose multiple eligible weekdays in the current week; all of both staff members’ assignments move together on each selected date. Dates without allocations for both staff are disabled. Swap audit and Auto-allocate separation are preserved.
