@@ -301,7 +301,7 @@ function tableHTML(){
    +'</div>'
    +bulk
    +'<div class="dt-scroll" id="smpScroll"><table class="dt" id="smpTable">'
-   +'<thead><tr><th style="width:34px"></th><th style="width:58px">Pri</th><th data-sort="id" class="sortable"><span class="sort">Sample '+UI.ic('chevron-down',10)+'</span></th><th class="hide-sm">Patient name</th><th>Test</th><th class="hide-sm">Origin → laboratory</th><th>Status</th><th data-sort="tat" class="sortable"><span class="sort">TAT '+UI.ic('chevron-down',10)+'</span></th><th class="hide-lg">Flag</th><th class="hide-sm">Audit</th><th></th></tr></thead>'
+   +'<thead><tr><th scope="col" style="width:34px"><span class="sr-only">Select sample</span></th><th scope="col" aria-label="Priority" style="width:58px">Pri</th><th scope="col" data-sort="id" class="sortable"><span class="sort">Sample '+UI.ic('chevron-down',10)+'</span></th><th scope="col" class="hide-sm">Patient name</th><th scope="col">Test</th><th scope="col" class="hide-sm">Origin → laboratory</th><th scope="col">Status</th><th scope="col" data-sort="tat" class="sortable"><span class="sort">TAT '+UI.ic('chevron-down',10)+'</span></th><th scope="col" class="hide-lg">Flag</th><th scope="col" class="hide-sm">Audit</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>'
    +'<tbody id="smpBody">'+(rows||'<tr><td colspan="11">'+UI.empty({art:'samples',title: s.q?'No samples match “'+U.esc(s.q)+'”':'Nothing in this view',body: s.q?'Try a sample ID, patient surname or facility. Filters stay shareable by URL.':'Register a sample to begin the chain of custody. Every registration is stamped to the audit trail.',action:'<button class="btn primary" data-new>'+UI.ic('plus',14)+' Register sample</button>'})+'</td></tr>')+'</tbody></table>'
    +'<div id="smpMore" style="padding:10px 14px;text-align:center">'+(shown.length<list.length?'<button class="btn sm" data-more>Show the remaining '+(list.length-shown.length)+'</button>':'')
      +'<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap"><span class="pill slate mono">'+list.length+' order'+(list.length===1?'':'s')+' shown</span>'
@@ -354,7 +354,7 @@ function tatByLabCard(){
   const rows=S.referralTAT(12);
   return UI.card({title:'TAT compliance by receiving laboratory',sub:'Rolling 12 months · registered vs resulted for referred samples only',icon:'timer',
     tools:'<span class="pill slate">12 months</span>',
-    body:'<div class="dt-scroll" style="max-height:none"><table class="dt"><thead><tr><th>Receiving laboratory</th><th class="num">Registered</th><th class="num">Resulted</th><th class="num">Open</th><th>Compliance</th><th class="num">Mean TAT</th><th class="num">Target</th></tr></thead><tbody>'
+    body:'<div class="dt-scroll" style="max-height:none"><table class="dt"><thead><tr><th scope="col">Receiving laboratory</th><th scope="col" class="num">Registered</th><th scope="col" class="num">Resulted</th><th scope="col" class="num">Open</th><th scope="col">Compliance</th><th scope="col" class="num">Mean TAT</th><th scope="col" class="num">Target</th></tr></thead><tbody>'
       +rows.map(r=>{
         const ok=r.compliance==null?null:r.compliance>=90?'teal':r.compliance>=70?'amber':'rose';
         return '<tr><td><div class="primary-cell"><b>'+U.esc(r.lab)+'</b><small>'+r.resulted+' of '+r.registered+' returned</small></div></td>'
@@ -369,9 +369,9 @@ function tatByLabCard(){
 
 /* Monthly registered vs resulted for referred samples — the honest register, not telemetry. */
 function throughputMini(){
-  const series=[];
+  const series=[],today=U.parseISO(U.todayISO());
   for(let i=11;i>=0;i--){
-    const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-i);
+    const d=new Date(today.getFullYear(),today.getMonth()-i,1);
     const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
     const rows=S.referredSamples().filter(x=>String(x.collectionDate||'').slice(0,7)===key);
     series.push({label:U.M3[d.getMonth()],registered:rows.length,resulted:rows.filter(x=>x.resultedAt).length});
@@ -466,11 +466,10 @@ function labEditor(){
 }
 
 /* ——— Drawer: sample detail + chain of custody ————— */
-/* datetime-local input value in local time, defaulting to "now". */
+/* datetime-local values are institutional wall time in Africa/Kigali. */
 function releaseStamp(s){
-  const d=s&&s.resultedAt?new Date(s.resultedAt):new Date();
-  const pad=n=>String(n).padStart(2,'0');
-  return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+  const d=s&&s.resultedAt?U.parseKigaliDateTime(s.resultedAt):new Date();
+  return U.kigaliDateTimeLocal(d);
 }
 function openSample(id){
   const db=S.db(); const s=db.samples.find(x=>x.id===id); if(!s) return;
@@ -498,7 +497,7 @@ function openSample(id){
             ?'<button class="btn xs" data-name-add>'+UI.ic('plus',11)+' Record a name</button>'
             :patientNameFor(s)],['Patient ID',s.patientId||'—'],['Sex',s.sex||'—'],['Date of birth',s.dob?U.fmtDate(s.dob):'—'],['Age',(s.age!==''&&s.age!=null)?(s.age+' yrs'):'—'],['Origin',s.healthFacility||'—'],['Tests',orderedTests(s).join(' · ')],['Receiving lab',s.hospital||'Ruli DH'],['Collected',U.fmtDate(s.collectionDate)],['Received at reception',s.receivedAt?U.fmtDT(s.receivedAt):'not yet received'],['TAT clock',t.awaitingReception?'not started — starts at reception':(t.startFrom==='reception'?'from the reception stamp':'from collection — this record has no reception stamp')],['Target TAT',(s.tatTargetDays!=null?s.tatTargetDays:S.tatTarget(s.test))+' days'+(s.tatManual?' · set by hand':(S.testNamesOf(s).length>1?' · longest of the '+S.testNamesOf(s).length+' tests on it':' · from '+s.test))]].map(([k,v])=>'<div><div class="eyebrow">'+k+'</div><div class="small" style="margin-top:2px"'+(k==='Patient'?' id="ptCell"':'')+'>'+(k==='Patient'?v:U.esc(v))+'</div></div>').join('')
      +'</div></div>'
-   +'<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="card-title">'+UI.ic('timer',14,'ic')+'Turnaround</div><div class="card-sub">'+(s.resultedAt?'Completed in '+Math.round(t.elapsedH)+'h of a '+Math.round(t.targetH)+'h target':'Due '+U.fmtDate(U.isoLocal(t.dueAt)))+'</div></div>'
+   +'<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="card-title">'+UI.ic('timer',14,'ic')+'Turnaround</div><div class="card-sub">'+(s.resultedAt?'Completed in '+Math.round(t.elapsedH)+'h of a '+Math.round(t.targetH)+'h target':'Due '+U.fmtDate(U.kigaliISO(t.dueAt)))+'</div></div>'
      +'<span class="pill '+(t.breached?'rose':t.ratio>.8?'amber':'teal')+'">'+(t.breached?'Breached':t.ratio>.8?'At risk':'On track')+'</span></div>'
      +'<div class="card-body">'+UI.meter(U.clamp(t.ratio*100,1,100),t.breached?'rose':t.ratio>.8?'amber':'teal',100)+'<div class="row between" style="margin-top:6px"><span class="xs faint">'+Math.round(t.elapsedH)+'h elapsed</span><span class="xs faint">'+Math.round(t.targetH)+'h target</span></div></div></div>'
    +'<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="card-title">'+UI.ic('git-branch',14,'ic')+'Chain of custody</div><div class="card-sub">Append-only · actor + timestamp on every handoff</div></div></div><div class="card-body"><div class="custody">'
@@ -516,7 +515,7 @@ function openSample(id){
            +'<div class="field" style="margin-top:10px"><label>Organism</label><input class="input" id="resOrg" placeholder="'+U.esc(cult.organism)+'" value="'+U.esc(s.organism||'')+'"></div>'
            +'<div id="astWrap" style="margin-top:12px;'+(s.resultStatus==='Positive'?'':'display:none')+'">'
              +'<div class="eyebrow" style="margin-bottom:6px">Antimicrobial susceptibility (AST)</div>'
-             +'<div class="dt-scroll"><table class="dt"><thead><tr><th>Drug</th><th>S</th><th>I</th><th>R</th></tr></thead><tbody>'
+             +'<div class="dt-scroll"><table class="dt"><thead><tr><th scope="col">Drug</th><th scope="col">S</th><th scope="col">I</th><th scope="col">R</th></tr></thead><tbody>'
              +cult.drugs.map(d=>{ const cur=(s.ast||{})[d]||''; return '<tr><td class="small">'+U.esc(d)+'</td>'
                +['S','I','R'].map(k=>'<td><label class="row gap-sm" style="cursor:pointer"><input type="radio" name="ast_'+U.esc(d)+'" data-ast="'+U.esc(d)+'" value="'+k+'"'+(cur===k?' checked':'')+' style="accent-color:#C9A84C"></label></td>').join('')
                +'</tr>'; }).join('')
@@ -598,10 +597,10 @@ function openSample(id){
     /* The release time is whatever the operator confirms — recording a result a
        day late must not turn a compliant turnaround into a breach. */
     const whenEl=panel.querySelector('#resWhen');
-    const when=whenEl&&whenEl.value?new Date(whenEl.value):new Date();
+    const when=whenEl&&whenEl.value?U.parseKigaliDateTime(whenEl.value):new Date();
     if(isNaN(when.getTime())) return UI.toast('The release date is not valid',{type:'warn'});
     if(when.getTime()>Date.now()+60000) return UI.toast('A result cannot be released in the future',{type:'warn'});
-    const releasedIso=when.toISOString(), localDate=U.isoLocal(when);
+    const releasedIso=when.toISOString(), localDate=U.kigaliISO(when);
     const late=Math.abs(Date.now()-when.getTime())>12*3600*1000;
     S.commit(db2=>{ const x=db2.samples.find(y=>y.id===s.id); if(!x) return;
       x.resultValue=raw; x.flag=flag; x.resultedAt=releasedIso; x.resultDate=localDate;
@@ -776,7 +775,7 @@ function manifestDocHTML(man,opts){
     +'<td style="'+td+';white-space:nowrap">'+U.esc(x.collectionDate?U.fmtDate(x.collectionDate):'—')+'</td>'
     +'<td style="'+td+';text-align:center">'+UI.barcodeSVG(x.sampleId,{height:24})+'</td></tr>').join('');
   const table='<table style="width:100%;border-collapse:collapse;table-layout:auto">'
-    +'<thead><tr>'+['No','Sample ID','Health facility','Patient name','Patient ID','DOB','Sex','Tests','Collection date','Barcode'].map(h=>'<th style="'+th+'">'+h+'</th>').join('')+'</tr></thead>'
+    +'<thead><tr>'+['No','Sample ID','Health facility','Patient name','Patient ID','DOB','Sex','Tests','Collection date','Barcode'].map(h=>'<th scope="col" style="'+th+'">'+h+'</th>').join('')+'</tr></thead>'
     +'<tbody>'+(rows||'<tr><td colspan="10" style="'+td+';text-align:center;color:#888">No samples on this manifest.</td></tr>')+'</tbody></table>';
   /* Who carried it is already known: the transporter was chosen when the order was
      registered, so the manifest reads it back instead of leaving a blank.
@@ -969,9 +968,9 @@ function newWizard(){
      and is the default. Health centres stay on the list for specimens collected there. */
   const hcs=U.uniq(['Ruli DH'].concat(db.catalog.healthCenters.map(h=>h.name)));
   const hospitals=db.catalog.hospitals.map(h=>h.name).concat(['Ruli DH - GeneXpert']);
-  const now=new Date();
+  const now=U.kigaliParts(new Date());
   const state={step:1,patient:{name:'',pid:'',sex:'Female',dob:'',age:''},tests:[],priority:'Routine',origin:'Ruli DH',hospital:hospitals[0],transporter:'',notes:'',sampleId:'',
-    recvDate:U.todayISO(), recvTime:String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0')};
+    recvDate:U.todayISO(), recvTime:now.hour+':'+now.minute};
   /* What the target will be, stated before the sample is created. The number comes
      from the test itself — blood culture seven days, a viral haemorrhagic fever three
      — so the person registering never types it and two samples of one examination

@@ -27,19 +27,17 @@ function pad(n){ return String(n).padStart(2,'0'); }
 function parseDT(v){
   if(!v) return null;
   const s=String(v);
-  const t=Date.parse(s.length<=10? s+'T08:00:00' : s);
-  return isNaN(t)?null:t;
+  const d=U.parseKigaliDateTime(s.length<=10?s+'T08:00:00':s);
+  return isNaN(d.getTime())?null:d.getTime();
 }
 function hBetween(a,b){
   const x=parseDT(a), y=parseDT(b);
   if(x==null||y==null) return null;
   return Math.max(0, Math.round((y-x)/36e5*10)/10);
 }
-const M3=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function fmtDT(v){
   const t=parseDT(v); if(t==null) return '—';
-  const d=new Date(t);
-  return d.getDate()+' '+M3[d.getMonth()]+' · '+pad(d.getHours())+':'+pad(d.getMinutes());
+  return U.fmtDT(new Date(t).toISOString());
 }
 function fmtDay(v){ return v?U.fmtDate(String(v).slice(0,10)):'—'; }
 function hm(h){
@@ -48,7 +46,7 @@ function hm(h){
   if(h<48) return (Math.round(h*10)/10)+' h';
   return (Math.round(h/24*10)/10)+' d';
 }
-function nowLocalInput(){ const d=new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes()); }
+function nowLocalInput(){ return U.kigaliDateTimeLocal(new Date()); }
 
 /* ------------------------------------------------------------- event model */
 function kindOf(ev){ return ev.kind || (/repair|breakdown|incident|fault|supplier/i.test(ev.type||'')?'curative':'preventive'); }
@@ -96,8 +94,8 @@ function repairStats(){
 }
 function evDowntime(ev){
   if(ev.shippedOn){
-    const s=new Date(ev.shippedOn+'T08:00:00').getTime();
-    const en=ev.returnedOn? new Date(ev.returnedOn+'T17:00:00').getTime() : Date.now();
+    const s=parseDT(String(ev.shippedOn).slice(0,10)+'T08:00:00');
+    const en=ev.returnedOn?parseDT(String(ev.returnedOn).slice(0,10)+'T17:00:00'):Date.now();
     return Math.max(num(ev.hours), Math.max(0,(en-s)/36e5));
   }
   return num(ev.hours);
@@ -108,8 +106,8 @@ function downtimeIn(e,days,curativeOnly){
   events(e).forEach(ev=>{
     if(curativeOnly && ev.kind!=='curative') return;
     if(ev.shippedOn){
-      const s=new Date(ev.shippedOn+'T08:00:00').getTime();
-      const en=ev.returnedOn? new Date(ev.returnedOn+'T17:00:00').getTime() : Date.now();
+      const s=parseDT(String(ev.shippedOn).slice(0,10)+'T08:00:00');
+      const en=ev.returnedOn?parseDT(String(ev.returnedOn).slice(0,10)+'T17:00:00'):Date.now();
       const os=Math.max(s,from), oe=Math.min(en,Date.now());
       if(oe>os) h+=(oe-os)/36e5;
     }else{
@@ -750,7 +748,8 @@ M.render=function(root,params){
     else host.innerHTML=fleet()+uptimeChart();
     U.$$('[data-e-tab]',root).forEach(b=>b.classList.toggle('on',b.dataset.eTab===tab));
     if(tab==='fleet'){
-      const months=['May','Jun','Jul','Aug','Sep','Oct'];
+      const today=U.parseISO(U.todayISO());
+      const months=Array.from({length:6},(_,i)=>U.M3[new Date(today.getFullYear(),today.getMonth()-5+i,1).getMonth()]);
       const eqs=primaries().slice(0,4);
       const trend=host.querySelector('#eqTrend');
       if(trend) C.line(trend,{id:'eqTrend',height:240,min:60,max:100,labels:months,series:eqs.map((e,i)=>({name:e.name,color:'var(--chart-'+(i+1)+')',values:[e.uptime-3,e.uptime-2,e.uptime-1.4,e.uptime-0.8,e.uptime-0.4,uptimeOf(e)].map(v=>+Number(v||0).toFixed(1))})),yFmt:v=>Math.round(v)+'%'});

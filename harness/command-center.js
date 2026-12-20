@@ -19,7 +19,7 @@ const assert=require('node:assert/strict'),{boot}=require('./env');
   assert.equal(root.querySelectorAll('.cc-kpi').length,6,'six KPI cards');
   const today=block('today').textContent;assert(/On duty by post/.test(today)&&/Night duty/.test(today)&&/Scheduled today/.test(today),'today panel sections');
   assert.equal(root.querySelectorAll('.cc-quick .cc-quick-btn').length,4,'staff quick actions');
-  assert.deepEqual([...d.querySelectorAll('#bottomNav .bnav-item')].map(b=>b.getAttribute('aria-label')),['Operations','Scheduling','Quality','People','PBF','All modules'],'phone tab bar groups');
+  assert.deepEqual([...d.querySelectorAll('#bottomNav .bnav-item')].map(b=>b.getAttribute('aria-label')),['Operations','Scheduling','Quality','People','PBF','More — all modules'],'phone tab bar groups');
   assert.deepEqual([...d.querySelectorAll('#bottomNav .bnav-item .lbl')].map(b=>b.textContent.trim()),['Operations','Scheduling','Quality','People','PBF','More'],'visible tab labels are rendered, including More');
   assert(!root.querySelector('.cc-quick-raised'),'quick actions are not lifted over the page');
   /* Attention chips: counts from the register, links to the filtered screen, all-clear when nothing is due */

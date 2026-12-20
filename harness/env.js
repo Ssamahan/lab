@@ -23,7 +23,20 @@ async function boot(hash, opts){
   const dom=new JSDOM(html,{
     url:'http://localhost/'+(hash||''), runScripts:'dangerously', resources:new Loader(),
     pretendToBeVisual:true, virtualConsole:vc,
-    beforeParse(window){ if(opts.seed) opts.seed(window); } });
+    beforeParse(window){
+      if(opts.now){
+        /* Deterministic fixture clock only; current-date smoke tests pass their real run-start instant. */
+        const NativeDate=window.Date, fixedNow=new NativeDate(opts.now).getTime();
+        if(Number.isFinite(fixedNow)){
+          class FixedDate extends NativeDate{
+            constructor(...args){ super(...(args.length?args:[fixedNow])); }
+            static now(){ return fixedNow; }
+          }
+          window.Date=FixedDate;
+        }
+      }
+      if(opts.seed) opts.seed(window);
+    } });
   const w=dom.window;
   w.matchMedia=w.matchMedia||(()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}}));
   w.ResizeObserver=w.ResizeObserver||class{observe(){} unobserve(){} disconnect(){}};

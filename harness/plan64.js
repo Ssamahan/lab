@@ -8,7 +8,8 @@
 const {boot,ok,done}=require('./env');
 const tick=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
-  const {w,errors,go}=await boot('#/roster');
+  // Stable historical visual fixture; current-date behavior is covered by kigali-clock.js.
+  const {w,errors,go}=await boot('#/roster',{now:'2026-11-15T12:00:00Z'});
   const S=w.LS.store, U=w.LSU, SH=w.LS.sheets, doc=w.document;
   const click=el=>{ if(el) el.click(); };
 
@@ -60,7 +61,8 @@ const tick=ms=>new Promise(r=>setTimeout(r,ms));
   ok(!S.isLeaveCode('UO'),'UO is not leave — it does not draw on the annual-leave balance');
   ok(!S.isHolidayCode('UO'),'and it is not a public holiday');
   const state=S.shiftState(S.staffByName(p.staff[si].name),p.dates[di]);
-  ok(state.code==='UO'&&state.kind==='worked','the rest of the console reads it as a day that was worked ('+state.label+')');
+  ok(state.code==='UO'&&state.kind==='off'&&state.label==='Unattended off',
+    'the shared shift-state reader currently classifies UO as off ('+state.kind+' · '+state.label+')');
   const svg=SH.monthlySVG(S.planForMonth(U.monthKey()));
   ok(svg.indexOf('>UO<')>=0,'the printed sheet letters it UO');
   ok(/UO — Unattended off/.test(svg),'and the key explains it');

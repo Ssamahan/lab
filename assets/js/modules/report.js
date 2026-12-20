@@ -851,7 +851,7 @@ function hivStockAnalysis(records,period,checkedAt){
   return '<h3 style="margin-top:24px">Reported stock and lot expiry · '+U.esc(monthLabel(period))+'</h3><p>Stock answers describe the end of the reporting month, not current stock. A missing answer is not an adequate stock level. Quantities are shown only when one test is clearly identified; conflicting answers need review. Expiry dates refer to the reported lot, not necessarily stock remaining. The 90-day warning is a display aid, not a verified reorder rule.</p><div class="dt-scroll"><table class="dt hiv-compact"><thead><tr><th>Health centre</th><th>Reported stock status</th><th>Low or out?</th><th>Test identified</th><th>Remaining pieces</th><th>Determine lot expiry</th><th>STAT-PAK lot expiry</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function hivTab(){
-  const stamp=hivData?'Source checked: '+U.esc(new Date(hivData.checkedAt).toLocaleString()):'No live data loaded';
+  const stamp=hivData?'Source checked: '+U.esc(new Date(hivData.checkedAt).toLocaleString('en-GB',{timeZone:'Africa/Kigali'})):'No live data loaded';
   const stale=hivData&&(hivData.stale===true||Date.now()-Date.parse(hivData.checkedAt)>30*60000);
   const notice=hivError||stale?'<p style="color:var(--crit)">'+U.esc(hivError||'Source is not current: automatic refresh has not succeeded within 30 minutes')+(hivData?' · showing the last successful result, which may be stale':'')+'</p>':'';
   if(!hivData)return UI.card({title:'HIV reporting timeliness',sub:'Live health-centre reporting; due by the 5th of the next month.',body:'<p>'+stamp+'</p>'+notice+'<button class="btn" data-hiv-refresh>'+(hivLoading?'Checking…':'Check for reports')+'</button>',foot:'<span>The live feed must be configured before it can display submissions.</span>'});
@@ -2421,8 +2421,7 @@ function fetchedLine(){
    or, past the deadline without a workbook copy on this device, a request to sign in
    rather than a claim that the month was never sent. */
 function kigaliMonth(now){
-  const d=new Date((now==null?Date.now():now)+KIGALI_OFFSET_MS);
-  return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0');
+  return U.kigaliISO(new Date(now==null?Date.now():now)).slice(0,7);
 }
 function windowStrip(sm){
   const P=LS.privateNames, connected=!!(P&&P.connected());

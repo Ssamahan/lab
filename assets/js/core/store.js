@@ -358,14 +358,14 @@ function generateSamples(seedDB,opts){
       const dispatchedAt = status==='Registered'?null : date+'T'+String(Math.min(23,collHour+1+Math.floor(r()*2))).padStart(2,'0')+':'+String(Math.floor(r()*60)).padStart(2,'0')+':00';
       const receivedAt = dispatchedAt;
       const resultDelayH = Math.max(1,Math.round(tat*24*(0.35+r()*0.8)+priBoost*4));
-      const resultedAt = status==='Done'||status==='Resulted' ? new Date(new Date(collectedAt+'Z').getTime()+resultDelayH*3600*1000).toISOString() : null;
+      const resultedAt = status==='Done'||status==='Resulted' ? new Date(U.parseKigaliDateTime(collectedAt).getTime()+resultDelayH*3600*1000).toISOString() : null;
       const source = (d>=17 && out.length<6) ? 'register' : 'telemetry';
       const rec={
         id:'sm'+tag+seq, sampleId:'RDH-'+U.fyLabel().slice(-4)+'-'+String(seq).padStart(6,'0'), patientName:U.CONFIDENTIAL,
         patientId:'4'+Math.floor(r()*900000+100000), dob:'', sex:r()<0.55?'Female':'Male',
         test, testCode:t.code, cat:t.cat, hospital:hosp, healthFacility:hc, district:'Gakenke',
         collectionDate:date, sentDate:date, collectionAt:collectedAt, receivedAt, resultedAt,
-        transporter: r()<0.5? st.name : '', status, resultDate: resultedAt? resultedAt.slice(0,10):null,
+        transporter: r()<0.5? st.name : '', status, resultDate: resultedAt?U.kigaliISO(new Date(resultedAt)):null,
         priority:pri, tatTargetDays:tat, notes:'', manifestId:null, source,
         collector:st.name, resultBy: resultedAt? st.name:null, flag:null, resultValue:null
       };
@@ -1333,8 +1333,8 @@ function normalize(db){
     // A result date on the register IS the result. Without this the four CHUK
     // blood cultures that came back in July looked open, which made referral TAT
     // compliance read as zero.
-    if(!s.resultedAt && s.resultDate) s.resultedAt=new Date(String(s.resultDate).length>10?s.resultDate:s.resultDate+'T17:00:00').toISOString();
-    if(s.resultedAt && !s.resultDate) s.resultDate=String(s.resultedAt).slice(0,10);
+    if(!s.resultedAt && s.resultDate) s.resultedAt=U.parseKigaliDateTime(String(s.resultDate).length>10?s.resultDate:s.resultDate+'T17:00:00').toISOString();
+    if(s.resultedAt && !s.resultDate) s.resultDate=U.kigaliISO(U.parseKigaliDateTime(s.resultedAt));
   });
   /* v6.9.81 — a target is a property of the examination.
      The catalogue carried whatever the wizard needed at the time (a blood culture at
@@ -3645,8 +3645,9 @@ S.referralTAT=function(months){
 /* Month-by-month compliance for one laboratory (or all), 12 buckets. */
 S.referralTATSeries=function(lab,months){
   const n=months||12, out=[];
+  const today=U.parseISO(U.todayISO());
   for(let i=n-1;i>=0;i--){
-    const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-i);
+    const d=new Date(today.getFullYear(),today.getMonth()-i,1);
     const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
     const rows=S.referredSamples().filter(s=>String(s.collectionDate||'').slice(0,7)===key && (!lab||s.hospital===lab));
     const res=rows.filter(s=>s.resultedAt);
@@ -3730,9 +3731,9 @@ S.planFor=mk=>S.db().workingPlans[mk]||null;
    honest fallback, and the selector says which one it used. */
 S.tatStartOf=function(s){
   const at=(s&&s.receivedAt)||null;
-  if(at) return {at:new Date(at), from:'reception'};
+  if(at) return {at:U.parseKigaliDateTime(at), from:'reception'};
   const c=(s&&(s.collectionAt||s.collectionDate))||null;
-  if(c) return {at:new Date(c), from:'collection'};
+  if(c) return {at:U.parseKigaliDateTime(c), from:'collection'};
   return {at:new Date(), from:'unknown'};
 };
 /* Records written before the reception stamp existed have none. Their status and
@@ -3748,7 +3749,7 @@ S.tatFor=function(s){
   const target=s.tatTargetDays||S.tatTarget(s.test);
   const from=S.tatStartOf(s), start=from.at;
   const started=from.from==='reception'||S.receivedEvidence(s);
-  const end=s.resultedAt? new Date(s.resultedAt) : new Date();
+  const end=s.resultedAt?U.parseKigaliDateTime(s.resultedAt):new Date();
   const hours=(end-start)/3600000;
   const elapsedH=s.resultedAt? hours : (Date.now()-start.getTime())/3600000;
   return { targetH:target*24, elapsedH, remainingH:target*24-elapsedH, ratio:elapsedH/(target*24),
@@ -3870,11 +3871,12 @@ S.sampleStats=function(){
   };
 };
 S.throughput=function(days){
-  const db=S.db(); const out=[]; const ref=S.referredSamples();
+  const out=[]; const ref=S.referredSamples();
+  const resultDate=s=>s.resultDate||U.kigaliISO(U.parseKigaliDateTime(s.resultedAt));
   for(let i=(days||14)-1;i>=0;i--){
     const d=U.addDays(U.todayISO(),-i);
     const day=ref.filter(s=>s.collectionDate===d);
-    const resulted=ref.filter(s=>s.resultedAt && s.resultedAt.slice(0,10)===d);
+    const resulted=ref.filter(s=>s.resultedAt && resultDate(s)===d);
     out.push({date:d, registered:day.length, resulted:resulted.length, stat:day.filter(s=>s.priority==='STAT').length});
   }
   return out;
@@ -3882,14 +3884,15 @@ S.throughput=function(days){
 /* Monthly throughput — the unit only refers a few samples a month, and slow
    assays (TB culture, viral load) finish months later, so daily buckets hide them. */
 S.monthlyThroughput=function(months){
-  const db=S.db(); const n=months||12; const out=[]; const now=new Date();
+  const db=S.db(); const n=months||12; const out=[]; const today=U.parseISO(U.todayISO());
   const ref=S.referredSamples();
   const catOf=s=>s.cat||'Other';
+  const resultDate=s=>s.resultDate||U.kigaliISO(U.parseKigaliDateTime(s.resultedAt));
   for(let i=n-1;i>=0;i--){
-    const d=new Date(now.getFullYear(),now.getMonth()-i,1);
+    const d=new Date(today.getFullYear(),today.getMonth()-i,1);
     const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
     const reg=ref.filter(s=>String(s.collectionDate||'').slice(0,7)===key);
-    const res=ref.filter(s=>s.resultedAt&&String(s.resultedAt).slice(0,7)===key);
+    const res=ref.filter(s=>s.resultedAt&&String(resultDate(s)).slice(0,7)===key);
     const byCat={};
     const bump=(s,field)=>{ const c=catOf(s); byCat[c]=byCat[c]||{registered:0,resulted:0}; byCat[c][field]++; };
     reg.forEach(s=>bump(s,'registered'));
@@ -4118,14 +4121,15 @@ S.feed=function(){
   const db=S.db();
   const fromAudit=(db.audit||[]).slice(0,8).map(a=>({icon:a.action.startsWith('stock')?'package':a.action.startsWith('sample')?'flask-conical':a.action.startsWith('leave')?'calendar-clock':'check-circle', tone:a.action.includes('reject')?'rose':a.action==='sample.result'?'teal':a.action.startsWith('sample')?'gold':'gold', text:'<b>'+U.esc(a.actor||'System')+'</b> — '+U.esc(a.detail||a.action), ts:a.ts}));
   const ref=S.referredSamples();
+  const resultDate=s=>s.resultDate||U.kigaliISO(U.parseKigaliDateTime(s.resultedAt));
   const registered=ref.filter(s=>String(s.collectionDate||'')>=U.addDays(U.todayISO(),-2)).slice(-5).reverse().map(s=>({
     icon:'flask-conical', tone:'gold',
     text:'<b>'+U.esc(s.sampleId)+'</b> registered · '+U.esc(s.test)+' · '+U.esc(s.priority)+' → '+U.esc(s.hospital||'referral'),
-    ts:new Date(s.collectionAt||s.collectionDate).toISOString()}));
-  const resulted=ref.filter(s=>s.resultedAt && String(s.resultedAt).slice(0,10)>=U.addDays(U.todayISO(),-3)).slice(-5).reverse().map(s=>({
+    ts:U.parseKigaliDateTime(s.collectionAt||s.collectionDate).toISOString()}));
+  const resulted=ref.filter(s=>s.resultedAt && String(resultDate(s))>=U.addDays(U.todayISO(),-3)).slice(-5).reverse().map(s=>({
     icon:'check-circle', tone:'teal',
     text:'Result back on <b>'+U.esc(s.sampleId)+'</b> · '+U.esc(s.test)+' · '+U.esc(s.resultValue||'released'),
-    ts:new Date(s.resultedAt).toISOString()}));
+    ts:U.parseKigaliDateTime(s.resultedAt).toISOString()}));
   return fromAudit.concat(registered,resulted).sort((a,b)=>String(b.ts).localeCompare(String(a.ts))).slice(0,10);
 };
 
@@ -4244,7 +4248,9 @@ S.createRestorePoint=async function(){
   }
 };
 S.exportJSON=function(){
-  return JSON.stringify(Object.assign({},S.db(),{meta:Object.assign({},S.db().meta,{exportedAt:U.nowISO(),appVersion:'6.5.0'})}),null,1);
+  const db=S.db();
+  const appVersion=LS.shell&&typeof LS.shell.version==='function'?LS.shell.version():'unknown';
+  return JSON.stringify(Object.assign({},db,{meta:Object.assign({},db.meta,{exportedAt:U.nowISO(),appVersion})}),null,1);
 };
 S.importJSON=function(obj){
   if(!obj || !obj.staff || !obj.meta) throw new Error('Not a Lab Systems backup');

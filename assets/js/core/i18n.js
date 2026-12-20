@@ -9,6 +9,7 @@ const U=window.LSU; const I={}; window.LS=window.LS||{}; LS.i18n=I;
 const DICT={
   en:{
     'nav.operations':'Operations','nav.people':'People','nav.scheduling':'Scheduling','nav.quality':'Quality','nav.admin':'Admin',
+    'nav.overview':'Overview','nav.labops':'Laboratory Operations','nav.workforce':'Workforce & Scheduling','nav.qualityperformance':'Quality & Performance','nav.finance':'Finance','nav.administration':'Administration','nav.development':'Development only',
     'nav.dash':'Dashboard','nav.samples':'Referred Samples','nav.stock':'Stock & Supplies','nav.training':'Training Roster',
     'nav.reports':'Monthly Reports','nav.transfusion':'Blood Transfusion','nav.revenue':'Training Revenue','nav.roster':'Working Plan','nav.leave':'Leave & Timeline','nav.eqa':'EQA / PT Scores',
     'nav.pbf':'PBF Evaluation','nav.staff':'Staff & Settings','nav.equipment':'Equipment','nav.qualityhub':'Quality & Compliance',
@@ -21,6 +22,7 @@ const DICT={
   },
   rw:{
     'nav.operations':'Ibikorwa','nav.people':'Abakozi','nav.scheduling':'Gahunda','nav.quality':'Ubuziranenge','nav.admin':'Ubuyobozi',
+    'nav.overview':'Incamake','nav.labops':'Ibikorwa bya laboratwari','nav.workforce':'Abakozi na gahunda','nav.qualityperformance':'Ubuziranenge n’imikorere','nav.finance':'Imari','nav.administration':'Ubuyobozi','nav.development':'Iterambere gusa',
     'nav.dash':'Imbonerahamwe','nav.samples':'Ingero zoherejwe','nav.stock':'Ububiko n\'ibikoresho','nav.training':'Urutonde rw\'amahugurwa',
     'nav.reports':'Raporo z\'ukwezi','nav.transfusion':'Amaraso yo guterwa','nav.revenue':'Amafaranga y\'amahugurwa','nav.roster':'Gahunda y\'akazi','nav.leave':'Uruhushya n\'ibihe','nav.eqa':'Amanota ya EQA',
     'nav.pbf':'Isuzuma rya PBF','nav.staff':'Abakozi n\'igenamiterere','nav.equipment':'Ibikoresho','nav.qualityhub':'Ubuziranenge n\'ubahiriza',
@@ -33,6 +35,7 @@ const DICT={
   },
   fr:{
     'nav.operations':'Opérations','nav.people':'Personnel','nav.scheduling':'Planification','nav.quality':'Qualité','nav.admin':'Administration',
+    'nav.overview':'Vue d’ensemble','nav.labops':'Opérations du laboratoire','nav.workforce':'Personnel et planification','nav.qualityperformance':'Qualité et performance','nav.finance':'Finances','nav.administration':'Administration','nav.development':'Développement uniquement',
     'nav.dash':'Tableau de bord','nav.samples':'Échantillons référés','nav.stock':'Stock et fournitures','nav.training':'Registre de formation',
     'nav.reports':'Rapports mensuels','nav.transfusion':'Transfusion sanguine','nav.revenue':'Revenus de formation','nav.roster':'Plan de travail','nav.leave':'Congés et calendrier','nav.eqa':'Scores EEQ',
     'nav.pbf':'Évaluation PBF','nav.staff':'Personnel et paramètres','nav.equipment':'Équipement','nav.qualityhub':'Qualité et conformité',

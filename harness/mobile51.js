@@ -1,7 +1,5 @@
-/* v6.9.51 — a phone keeps the whole screen for the page: the bottom bar is symbols
-   only, it steps out of the way on the way down and returns on the way up, the
-   upper-left hamburger is gone, and the last symbol is an upward arrow that lifts
-   the full module list. And PBF shows the scorecard the register actually holds. */
+/* Mobile shell checks: visible, labelled primary destinations, grouped More access,
+   a scrolling bottom bar, and PBF statuses grounded in saved scorecard records. */
 const {boot,ok,done}=require('./env');
 const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
 
@@ -9,18 +7,19 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   const {w,go}=await boot('#/dash');
   const doc=w.document;
 
-  /* ── the bar: five symbols, no words under them ─────────────────────── */
+  /* ── the bar: five labelled destinations and grouped More ──────────── */
   const items=[...doc.querySelectorAll('#bottomNav .bnav-item')];
-  ok(items.length===5,'five buttons in the bottom bar');
+  ok(items.length===6,'five primary destinations plus More are in the bottom bar');
   const labels=items.map(b=>b.textContent.replace(/\s+/g,' ').trim());
-  ok(labels.every(t=>t===''),'no label text is drawn in the bar',JSON.stringify(labels));
-  ok(!/Ikibaho|Ingero|Gahunda|More/.test(doc.getElementById('bottomNav').textContent),
-    'no Kinyarwanda titles and no “More” left in the markup');
+  ok(labels.slice(0,5).every(Boolean)&&labels[5]==='More','primary destinations and More have visible labels',JSON.stringify(labels));
+  const primary=items.filter(b=>b.dataset.tab).map(b=>b.dataset.tab);
+  ok(JSON.stringify(primary)===JSON.stringify(['dash','roster','quality','training','pbf']),
+    'the five primary destinations match the current role-aware mobile shell');
   ok(items.every(b=>b.getAttribute('aria-label')&&b.getAttribute('aria-label').length>2),
-    'every button still carries its name for a screen reader');
+    'every button carries an accessible name');
   const last=items[items.length-1];
-  ok(!!last.dataset.more,'the last button opens the module list');
-  ok(/m18 15-6-6-6 6/.test(last.innerHTML),'that button is an upward arrow',last.innerHTML.slice(0,80));
+  ok(!!last.dataset.more,'the More button opens the module directory');
+  ok(/m18 15-6-6-6 6/.test(last.innerHTML),'More retains the upward-arrow cue',last.innerHTML.slice(0,80));
 
   /* ── the hamburger is gone, and so is its handler ───────────────────── */
   ok(!doc.getElementById('hamburger'),'no upper-left hamburger in the page');
@@ -52,12 +51,14 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   ok(!!sheet,'pressing the arrow opens a panel');
   const opened=sheet?sheet.textContent:'';
   ok(/All modules/.test(opened),'the panel is the full module list');
-  ['Stock & Supplies','Training Roster','Leave & Timeline','PBF Evaluation','Staff & Settings']
-    .forEach(t=>ok(opened.indexOf(t)>=0,'“'+t+'” is reachable from the arrow'));
-  /* the four on the bar are not repeated in the list — the bar is the shortcut */
-  ok(opened.indexOf('Working Plan')<0,'the bar’s own four are not repeated in the list');
-  ok(items.slice(0,4).every(b=>/^(Dashboard|Samples|Plan|EQA)$/.test(b.getAttribute('aria-label'))),
-    'the bar covers the dashboard, samples, the plan and EQA');
+  ['Referred Samples','EQA / PT Scores','Stock & Supplies','Leave & Timeline','Staff & Settings']
+    .forEach(t=>ok(opened.indexOf(t)>=0,'“'+t+'” is reachable from More'));
+  const moreRoutes=[...sheet.querySelectorAll('button[data-tab]')].map(b=>b.dataset.tab);
+  ok(moreRoutes.includes('samples')&&moreRoutes.includes('eqa'),'the sample and EQA modules remain reachable in the directory');
+  ok(!['dash','roster','quality','training','pbf'].some(id=>moreRoutes.includes(id)),
+    'primary bottom-bar destinations are not duplicated in More');
+  ok(items.slice(0,5).every(b=>['dash','roster','quality','training','pbf'].includes(b.dataset.tab)),
+    'the bar keeps dashboard, working plan, quality, training and PBF one tap away');
 
   /* ── PBF: a centre carries a mark only from a visit that was made ─────
      v6.9.80 — the screen used to print a generated scorecard for every centre, so
@@ -66,9 +67,14 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   w.LS.ui && w.LS.ui.closeAll && w.LS.ui.closeAll();
   await go('#/pbf');
   const rows=[...doc.querySelectorAll('[data-pbf-row]')];
-  ok(rows.length>=8,'every health centre has a row',rows.length);
+  const pendingRows=[...doc.querySelectorAll('tr[data-pbf-row]')];
+  const unvisited=[...doc.querySelectorAll('.pbf-unvisited-row')];
+  ok(rows.length>=8,'recorded visits and the collapsed unvisited centres are reachable',rows.length);
   ok(rows.every(r=>!/recorded scorecard/i.test(r.textContent)),'no row claims a scorecard nobody entered');
-  ok(rows.every(r=>/not yet visited|marks pending/i.test(r.textContent)),'every row says where it stands');
+  ok(pendingRows.length>0&&pendingRows.every(r=>/marks pending/i.test(r.textContent)),'recorded incomplete visits are explicitly marked pending');
+  ok(!!doc.querySelector('.pbf-unvisited-list summary')&&/Not yet visited/.test(doc.querySelector('.pbf-unvisited-list summary').textContent),
+    'centres without a recorded visit are identified in their own grouped section');
+  ok(unvisited.length>0&&unvisited.every(r=>r.querySelector('small')?.textContent.trim()),'unvisited centres retain their existing source detail');
   ok(!rows.some(r=>/\d{2}%/.test(r.textContent)),'and no index is printed before a scorecard exists');
   const trend=doc.querySelector('#pbfTrend');
   ok(!trend||/No centre has a complete scorecard/i.test(trend.textContent||''),'the trend card says there is nothing to draw yet');

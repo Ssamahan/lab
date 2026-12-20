@@ -99,8 +99,11 @@ const click=el=>el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('cl
   const monCell=[...cal.querySelectorAll('tbody tr')][0].children[1];
   click(monCell); await tick(350);
   ok(!!doc.querySelector('.modal'),'a weekday bench still opens the allocator');
-  const opts=[...(doc.querySelectorAll('.modal select option')||[])].map(o=>o.textContent);
-  ok(opts.some(t=>/at home/i.test(t)),'and the people the plan has at home are named as such ('+(opts.find(t=>/at home/i.test(t))||'—')+')');
+  const homeStaff=S.activeStaff().filter(person=>S.shiftState(person,START).kind==='off');
+  const staffCards=[...doc.querySelectorAll('.modal [data-al-staff]')].map(card=>({name:card.dataset.alStaff,shift:card.querySelector('.allocation-shift-chip')?.textContent.trim()||''}));
+  const visibleHomeStaff=homeStaff.filter(person=>staffCards.some(card=>card.name===person.name&&/^off$/i.test(card.shift)));
+  ok(homeStaff.length>0,'the Monday fixture includes staff the plan has at home');
+  ok(visibleHomeStaff.length>0,'the allocation cards keep at-home staff named with their Off status ('+visibleHomeStaff.map(person=>person.name).join(', ')+')');
   const close=doc.querySelector('.modal [data-close]'); if(close) click(close); await tick(250);
 
   /* ── 7 · the printed week carries the same facts ──────────────────── */

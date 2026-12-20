@@ -22,8 +22,8 @@ const assert=require('node:assert/strict'),{boot}=require('./env');
     assert(insights.querySelector('[data-holiday-review]'));
     const scroll=grid.querySelector('.dt-scroll[role="region"]');
     assert.equal(scroll.getAttribute('tabindex'),'0');
-    assert.match(scroll.getAttribute('aria-label'),/swipe horizontally/i);
+    assert.match(scroll.getAttribute('aria-label'),/scroll(?:ing)? horizontally/i);
     assert(grid.querySelector('.plan-scroll-hint'));
-    console.log('roster-compact205: seeded month grid first, collapsed insights, accessible horizontal scroll and swipe cue passed');
+    console.log('roster-compact205: seeded month grid first, collapsed insights and accessible horizontal scroll cue passed');
   }finally{await new Promise(resolve=>setTimeout(resolve,100));dom.window.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
