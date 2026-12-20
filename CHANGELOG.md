@@ -1,3 +1,9 @@
+# v6.9.271
+
+- Add a “Laboratory Manager & other lab staff” training audience. Mixed-group records count as FIFO turns for recorded attendees when they meet the existing lab, external-venue and three-day criteria; post-only training remains excluded.
+- Keep staff in their current FIFO positions while a qualifying training is booked or underway. Move attendees only once the session is completed, and reassign a later booking only after an earlier completed turn.
+- Derive audience labels from the saved audience key so they remain visible after shared-register projection; include audience in training CSV exports.
+
 # v6.9.270
 
 - Keep the roster swap action visible when many dates are selected. The date-by-date preview scrolls within the dialog while its action footer remains fixed in view.

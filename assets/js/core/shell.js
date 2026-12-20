@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.270';
+const APP_VERSION='6.9.271';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -801,7 +801,8 @@ function shortcutMeta(){
 }
 SH.releaseNotes=function(){
   const rows=[
-    [APP_VERSION,'Clearer weekly roster exports','Keep Swap allocations visible; identify red holiday columns by holiday name and date.','current'],
+    [APP_VERSION,'Training audiences & FIFO attendance','Add Lab Manager plus staff as a training audience; keep queue positions until a session is completed, and count completed mixed-group attendance.','current'],
+    ['6.9.270','Clearer weekly roster exports','Keep Swap allocations visible; identify red holiday columns by holiday name and date.','prev'],
     ['6.9.269','Whole-set, multi-day swaps','Exchange every service allocation between two staff on selected weekdays; Auto-allocate rules are unchanged.','prev'],
     ['6.9.268','Staff allocation editing','Contextual staff swaps and a premium name-and-shift picker with concise Day and Night labels.','prev'],
     ['6.9.267','Weekly roster editing','Responsive service assignments, attributed admin overrides and direct station swaps; automatic allocation rules are unchanged.','prev'],

@@ -15,7 +15,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
    {id:ids[2],name:'Claudine Test',status:'active',role:'Technologist',joinDate:'2020-01-03'}
   ];
   U.todayISO=()=>'2026-11-20';
-  const planned={id:'planned-booking-223',title:'Later planned session',location:'Kigali',start:'2026-11-30',end:'2026-12-02',status:'scheduled',attendees:[ids[0]],labTraining:true};
+  const planned={id:'planned-booking-223',title:'Later planned session',location:'Kigali',start:'2026-11-30',end:'2026-12-02',status:'scheduled',attendees:[ids[0]],labTraining:true,audience:'managerAndStaff',fifoTurnProcessed:false};
   const rolePlanned={id:'role-booking-223',title:'Post-specific session',location:'Kigali',start:'2026-12-05',end:'2026-12-07',status:'scheduled',attendees:[ids[0]],labTraining:true,audience:'manager'};
   S.db().trainings=[planned,rolePlanned];
   const order=()=>w.LS.modules.training.fifoData().map(row=>row.s.id);
@@ -25,11 +25,20 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   let attendeeRow=[...doc.querySelectorAll('.fifo-flow .list-row')].find(row=>row.textContent.includes('Patrick Test'));
   assert(attendeeRow,'the booked attendee is visible');
   assert(attendeeRow.textContent.includes('booked'),'the future booking remains visible');
-  assert(attendeeRow.querySelector('.pill[title*="Keeps this queue position"]'),'the row explains that the future booking does not consume the turn early');
+  assert(attendeeRow.querySelector('.pill[title*="until the session is recorded completed"]'),'the row explains that a booking does not consume a turn before completion');
   assert.deepEqual(order(),baseline,'a future booking keeps its attendee in the current FIFO position');
 
   U.todayISO=()=>planned.start;
-  assert.deepEqual(order(),[ids[1],ids[2],ids[0]],'the attendee moves to the back when the planned start date arrives');
+  await go('#/training');
+  assert.deepEqual(order(),baseline,'reaching the planned start date alone does not change queue order');
+  U.todayISO=()=>planned.end;
+  await go('#/training');
+  assert.deepEqual(order(),baseline,'the attendee keeps their place while the session is still in progress');
+  U.todayISO=()=>w.LSU.addDays(planned.end,1);
+  await go('#/training');
+  assert.deepEqual(order(),[ids[1],ids[2],ids[0]],'the attendee moves to the back after the scheduled session is completed');
+  assert.equal(planned.fifoTurnProcessed,true,'the completed mixed-audience booking is reconciled once');
+  const auditsBeforeEarlierTurn=S.db().audit.filter(entry=>entry.action==='training.fifo-reassign').length;
 
   U.todayISO=()=>'2026-11-20';
   await go('#/training');
@@ -47,10 +56,10 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   assert.deepEqual(rolePlanned.attendees,[ids[0]],'post-specific bookings are not shifted by FIFO turns');
   assert.equal(S.db().trainings.find(t=>t.title==='Earlier qualifying training').fifoTurnProcessed,true,'the completed turn is marked after one reconciliation');
   const auditsAfterShift=S.db().audit.filter(entry=>entry.action==='training.fifo-reassign').length;
-  assert.equal(auditsAfterShift,1,'the attendee change is recorded in the audit trail');
+  assert.equal(auditsAfterShift,auditsBeforeEarlierTurn+1,'the attendee change is recorded in the audit trail');
   await go('#/training');
   assert.equal(S.db().audit.filter(entry=>entry.action==='training.fifo-reassign').length,auditsAfterShift,'redrawing the flow does not shift the booking again');
-  console.log('training-booking223: future holds position; date reached moves to back; earlier attendance reassigns later booking once');
+  console.log('training-booking223: future/ongoing bookings hold position until completion; earlier attendance reassigns later booking once');
  }finally{
   dom.window.close();
  }
