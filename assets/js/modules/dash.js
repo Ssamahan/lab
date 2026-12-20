@@ -99,7 +99,7 @@ function header(){
    +'<h1 id="cc-title">'+greeting(hour)+', '+esc(first)+'</h1>'
    +'<p class="cc-date"><span data-cc-date>'+esc(date)+'</span> · <time data-cc-clock>—:—</time> <small>Africa/Kigali</small></p></div>'
    +'<div class="cc-head-actions"><span class="cc-sync" data-cc-sync data-tone="local" role="status" aria-live="polite"><span class="cc-dot" aria-hidden="true"></span><span data-cc-sync-label>On this device</span></span>'
-   +'<button type="button" class="cc-search" data-cc-search title="Search screens, samples and actions"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button></div>'
+   +'<button type="button" class="cc-search" data-cc-search title="Search modules and actions" aria-describedby="ccSearchDescription"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search modules</span><kbd>Ctrl K</kbd></button><span class="sr-only" id="ccSearchDescription">Search authorized module actions only; record searches stay inside each module.</span></div>'
    +'</header>';
 }
 /* One badge, the same words everywhere. A failure stays red until the retry succeeds,
@@ -608,7 +608,7 @@ function worklistCard(){
      +'<td class="num">'+U.fmtDateShort(s.collectionDate)+'</td></tr>';
   }).join('');
   return '<div class="card table-card"><div class="card-head"><div><div class="card-title">'+UI.ic('clipboard-list',14,'ic')+'Priority worklist</div><div class="card-sub">STAT first, then oldest by collection time</div></div><div class="card-tool"><a class="btn sm" href="#/samples">Open queue '+UI.ic('arrow-right',13)+'</a></div></div>'
-   +'<div class="dt-scroll"><table class="dt"><thead><tr><th style="width:56px">Pri</th><th>Sample</th><th>Test</th><th>TAT window</th><th>Status</th><th>Collected</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6">'+UI.empty({art:'samples',title:'Worklist clear',body:'Every sample has a result. Register the next referral to begin.'})+'</td></tr>')+'</tbody></table></div></div>';
+   +'<div class="dt-scroll" role="region" aria-label="Priority worklist; scroll horizontally for all columns" tabindex="0"><table class="dt"><thead><tr><th style="width:56px">Pri</th><th>Sample</th><th>Test</th><th>TAT window</th><th>Status</th><th>Collected</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6">'+UI.empty({art:'samples',title:'Worklist clear',body:'Every sample has a result. Register the next referral to begin.'})+'</td></tr>')+'</tbody></table></div></div>';
 }
 
 function onboardingCard(){
@@ -741,8 +741,8 @@ M.render=function(root,params){
      shows structure instead of a blank page. Every reader runs inside draw(), so a
      failing block becomes a retry instead of a broken screen. */
   root.innerHTML=header()+offlineStrip()
-   +'<div class="cc-block cc-block-strip" data-block="attention" aria-labelledby="ccb-attention"><div class="cc-block-head"><div><h2 id="ccb-attention">Needs attention</h2></div></div>'
-   +'<div class="cc-block-body" data-block-body="attention"><div class="cc-skeleton cc-skeleton-chips" aria-hidden="true"><span></span><span></span><span></span></div><span class="sr-only" role="status" aria-live="polite">Loading attention items</span></div><div class="cc-state" data-block-state="attention" hidden></div></div>'
+   +'<section class="cc-block cc-block-strip" data-block="attention" aria-labelledby="ccb-attention"><div class="cc-block-head"><div><h2 id="ccb-attention">Needs attention</h2></div></div>'
+   +'<div class="cc-block-body" data-block-body="attention"><div class="cc-skeleton cc-skeleton-chips" aria-hidden="true"><span></span><span></span><span></span></div><span class="sr-only" role="status" aria-live="polite">Loading attention items</span></div><div class="cc-state" data-block-state="attention" hidden></div></section>'
    +block('kpis','Laboratory status',{sub:'Counts from recorded records only',skeletonClass:'cc-skeleton-kpis',skeleton:'<span></span><span></span><span></span><span></span><span></span><span></span>'})
    +'<div class="cc-two">'+block('today','Today',{tools:'<a class="cc-more" href="#/roster">Working plan →</a>',skeletonClass:'cc-skeleton-today',skeleton:'<span></span><span></span><span></span><span></span><span></span>'})
    +block('network','Referral network',{tools:'<a class="cc-more" href="#/samples">All samples →</a>',skeletonClass:'cc-skeleton-table',skeleton:'<span></span><span></span><span></span><span></span><span></span>'})+'</div>'

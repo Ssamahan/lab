@@ -4244,7 +4244,9 @@ S.createRestorePoint=async function(){
   }
 };
 S.exportJSON=function(){
-  return JSON.stringify(Object.assign({},S.db(),{meta:Object.assign({},S.db().meta,{exportedAt:U.nowISO(),appVersion:'6.5.0'})}),null,1);
+  const db=S.db();
+  const appVersion=LS.shell&&typeof LS.shell.version==='function'?LS.shell.version():'unknown';
+  return JSON.stringify(Object.assign({},db,{meta:Object.assign({},db.meta,{exportedAt:U.nowISO(),appVersion})}),null,1);
 };
 S.importJSON=function(obj){
   if(!obj || !obj.staff || !obj.meta) throw new Error('Not a Lab Systems backup');

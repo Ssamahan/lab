@@ -310,6 +310,8 @@ button.chip:hover{border-color:var(--gold); color:var(--text-strong); background
 .input::placeholder,.textarea::placeholder{color:var(--text-faint)}
 .input:focus,.select:focus,.textarea:focus{outline:none; border-color:var(--border-gold); box-shadow:0 0 0 3px rgba(201,168,76,.12); background:var(--surface-2)}
 .select{appearance:none; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238A93A5' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 10px center; padding-right:28px}
+:root .select,[data-theme="porcelain"] .select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23606060' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E")}
+[data-theme="ink"] .select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23A3A3A3' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E")}
 .input.mono{font-family:var(--font-mono); letter-spacing:.02em}
 .searchbox{position:relative; display:flex; align-items:center}
 .searchbox svg{position:absolute; left:10px; width:15px; height:15px; color:var(--text-faint); pointer-events:none}
@@ -337,6 +339,7 @@ button.chip:hover{border-color:var(--gold); color:var(--text-strong); background
 .filter-tab.on{color:var(--text-strong); background:var(--surface-3); box-shadow:inset 0 0 0 1px var(--border-gold)}
 .filter-tab.on .cnt{color:var(--gold-bright); border-color:rgba(201,168,76,.3); background:rgba(201,168,76,.10)}
 .dt-scroll{overflow-x:auto; overflow-y:auto; max-height:min(calc(100vh - 250px),720px); border-radius:0 0 var(--r-lg) var(--r-lg); scrollbar-width:thin}
+.dt-scroll[tabindex="0"]:focus-visible,.sheet-preview-scroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .dt{width:100%; min-width:0; border-collapse:separate; border-spacing:0; font-size:var(--fs-sm)}
 /* A card whose table fits its content is never stretched across the page. */
 .card.fit-card-on[data-fit="narrow"]{width:100%}
@@ -516,7 +519,14 @@ html.scroll-lock, body.scroll-lock{overflow:hidden!important; overscroll-behavio
 .palette-item .meta{margin-left:auto; font-size:10px; color:var(--text-faint); font-family:var(--font-mono)}
 .palette-item.on{background:rgba(201,168,76,.10); color:var(--text-strong); box-shadow:inset 0 0 0 1px rgba(201,168,76,.18)}
 .palette-item.on .pic{color:var(--gold)}
+.palette-item:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .palette-foot{display:flex; align-items:center; gap:14px; padding:9px 14px; border-top:1px solid var(--border); background:var(--surface-inset); font-size:10px; color:var(--text-faint)}
+.more-module-group{margin:14px 0}
+.more-module-heading{margin:0 0 6px;padding:0 3px;color:var(--text-faint);font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+.more-module-label{display:block;margin:0 0 6px;color:var(--text-muted);font-size:12px;font-weight:600}
+.module-directory>.searchbox{width:100%;margin-bottom:8px}
+.module-directory>.searchbox .input{min-height:42px}
+.module-directory>.hint{margin:0 0 12px}
 .palette-foot .k{display:inline-flex; align-items:center; gap:4px}
 
 /* ——— 18. Mobile ——————————————————————————————— */

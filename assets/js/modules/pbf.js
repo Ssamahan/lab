@@ -382,7 +382,10 @@ function centreState(name){
   if(last){
     const card=scorecardOf(last);
     if(card.complete) return {key:'visited',label:'Visited',detail:U.fmtDate(last.date)+' · '+(last.quarter||''),pill:'teal',schedule:sc,visit:last};
-    return {key:'pending',label:'Visited',detail:'marks pending · '+card.answered+' of '+card.total+' questions marked'+((last.date)?' · '+U.fmtDate(last.date):''),pill:'amber',schedule:sc,visit:last};
+    const detail=card.total
+      ?'marks pending · '+card.answered+' of '+card.total+' questions marked'
+      :'marks pending · scorecard question details are unavailable in this visit record';
+    return {key:'pending',label:'Visited',detail:detail+((last.date)?' · '+U.fmtDate(last.date):''),pill:'amber',schedule:sc,visit:last};
   }
   if(sc) return {key:'due',label:'Not yet visited',detail:'scheduled '+U.fmtDate(sc.plannedDate)+' · '+(sc.quarter||'')+(sc.fy?' '+sc.fy:''),pill:'blue',schedule:sc};
   return {key:'due',label:'Not yet visited',detail:'no supervision recorded this quarter',pill:'blue',schedule:null};
@@ -460,13 +463,19 @@ function stats(){
     scored:scored.length, pending:rows.length-scored.length, rows};
 }
 function kpis(){
-  const s=stats();
-  const spark=vals=>C.spark(vals.length?vals:[0],{color:'var(--gold)'});
+  const s=stats(), known=!!s.scored;
+  const spark=vals=>C.spark(vals,{color:'var(--gold)'});
+  const card=(o,missing)=>{
+    let html=UI.stat(o);
+    if(missing) html=html.replace('data-count="0"','data-count-missing="1"');
+    return html;
+  };
+  const values=s.rows.filter(r=>total(r)!=null).map(total);
   return '<div class="grid-12 stagger" style="margin-bottom:16px">'
-   +'<div class="c3">'+UI.stat({label:'District average',value:s.avg==null?0:s.avg,unit:'%',icon:'chart-line',formatted:'0',note:s.scored+' of '+s.rows.length+' centres with a scorecard',spark:spark(s.rows.filter(r=>total(r)!=null).map(total))})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Leading centre',value:s.top?total(s.top):0,unit:'%',icon:'award',formatted:'0',note:s.top?s.top.name:'No scorecard yet',spark:spark(s.rows.filter(r=>total(r)!=null).map(total))})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Below the green band',value:s.below,icon:'alert-triangle',formatted:'0',note:s.below?'Support plan required':(s.scored?'Every scored centre is green':'Nothing scored yet'),spark:spark([s.below])})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Marks pending',value:s.pending,icon:'clipboard-list',formatted:'0',note:s.pending?'Visits recorded without a full scorecard':'Every visit has a full scorecard',spark:spark([s.pending])})+'</div></div>'
+   +'<div class="c3">'+card({label:'District average',value:known?s.avg:0,unit:known?'%':'',icon:'chart-line',formatted:known?String(s.avg):'—',note:known?s.scored+' of '+s.rows.length+' centres with a scorecard':'No complete scorecard is available for this period',spark:known?spark(values):null},!known)+'</div>'
+   +'<div class="c3">'+card({label:'Leading centre',value:s.top?total(s.top):0,unit:s.top?'%':'',icon:'award',formatted:s.top?String(total(s.top)):'—',note:s.top?s.top.name:'No complete scorecard yet',spark:known?spark(values):null},!s.top)+'</div>'
+   +'<div class="c3">'+card({label:'Below the green band',value:known?s.below:0,icon:'alert-triangle',formatted:known?String(s.below):'—',note:known?(s.below?'Support plan required':'Every scored centre is green'):'No complete scorecard is available to assess',spark:known?spark([s.below]):null},!known)+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Centres without a complete scorecard',value:s.pending,icon:'clipboard-list',formatted:String(s.pending),note:s.pending?'Includes centres with no recorded visit and recorded visits awaiting a complete scorecard':'Every centre has a complete scorecard',spark:spark([s.pending])})+'</div></div>'
    +'<div class="pbf-method-note" role="note">'
      +'<span class="pill '+(s.scored?'teal':'slate')+'">'+UI.ic('calculator',12)+'Index method</span>'
      +'<b>Marks earned ÷ marks available × 100</b>'
@@ -486,11 +495,16 @@ function awaitingDrawer(){
     sub:list.length+' supervision'+(list.length===1?'':'s')+' on record without a complete scorecard — a centre enters the index only once every question carries a mark.',
     body:(list.length? list.map(v=>{
       const m=visitMarks(v), card=scorecardOf(v);
+      const progress=card.total?card.answered+' of '+card.total+' questions marked'
+        :'Question-sheet details unavailable in this visit record';
+      const progressBadge=card.total
+        ?'<span class="pill amber mono">'+Math.round(card.answered/card.total*100)+'% marked</span>'
+        :'<span class="pill slate">Question count unavailable</span>';
       return '<div class="list-row" style="padding:9px 0"><div class="lr-main">'
         +'<div class="lr-title">'+U.esc(v.hcName)+' <span class="xs faint">· '+U.esc(v.quarter||'—')+(v.fy?' '+U.esc(v.fy):'')+'</span></div>'
-        +'<div class="lr-sub">'+(v.date?U.fmtDate(v.date)+' · ':'')+U.esc(v.assessor||'Unassessed')+' · '+card.answered+' of '+card.total+' questions marked'
+        +'<div class="lr-sub">'+(v.date?U.fmtDate(v.date)+' · ':'')+U.esc(v.assessor||'Unassessed')+' · '+progress
         +(m.answered?' · '+fmtMarks(m.got)+' of '+fmtMarks(m.max)+' marks so far':'')+'</div></div>'
-        +'<div class="row gap-sm"><span class="pill amber mono">'+Math.round(card.answered/Math.max(1,card.total)*100)+'% marked</span>'
+        +'<div class="row gap-sm">'+progressBadge
         +'<button class="btn xs primary" data-evaluate="'+v.id+'">'+UI.ic('pencil',12)+'Evaluate</button></div></div>';
     }).join('')
     :'<p class="xs faint">Every recorded visit has a complete scorecard.</p>'),
@@ -616,7 +630,10 @@ function matrix(){
     '<div style="overflow-x:auto"><table class="pbf-heat"><thead><tr><th></th>'+liveDomains().map(d=>'<th>'+U.esc(d.label.split(' ')[0])+'<span class="w">'+w[d.key]+'%</span></th>').join('')+'<th>Index</th></tr></thead><tbody>'
     +rows.map(r=>'<tr><td class="pbf-hc">'+U.esc(r.name)+'</td>'+liveDomains().map(d=>{
         const v=r.scores?r.scores[d.key]:null, m=r.dm?r.dm[d.key]:null;
-        const tip=U.esc(d.label)+(m?' · '+fmtMarks(m.got)+'/'+fmtMarks(m.max)+' marks':'')+(v==null?' · no marks recorded':' · '+v+'%');
+        const scope=m&&m.max>0?fmtMarks(m.got)+'/'+fmtMarks(m.max)+' marks'
+          :!r.visit?'no visit recorded'
+            :r.marks&&r.marks.max>0?'no questions from this domain on this visit':'question-sheet details unavailable';
+        const tip=U.esc(d.label)+' · '+U.esc(scope)+(v==null?'': ' · '+v+'%');
         if(v==null) return '<td><span class="heat-tile empty" data-tip="'+tip+'" style="--a:0.04;--tone:120,130,150">—</span></td>';
         return '<td><span class="heat-tile" data-tip="'+tip+'" style="--a:'+((v/100)*0.9+0.06).toFixed(2)+';--tone:'+bandRgb(v)+'">'+v+'</span></td>';
       }).join('')+'<td><b class="mono '+(total(r)==null?'':'idx-text '+bandOf(total(r)))+'">'+(total(r)==null?'—':total(r))+'</b></td></tr>').join('')
@@ -642,36 +659,48 @@ function drawer(id){
   const t=total(r), d=delta(r);
   const w=domainWeights();
   const st=r.state||centreState(r.name);
-  const card=r.visit?scorecardOf(r.visit):{complete:false,answered:0,total:questions().length,missing:questions()};
+  const card=r.visit?scorecardOf(r.visit):{complete:false,answered:0,total:0,missing:[]};
+  const cardText=!r.visit?'No visit is recorded; a scorecard is not available.'
+    :card.total?card.total+' markable questions are recorded for this visit'
+      :'Question-sheet details are unavailable in this visit record; question counts and an index are not inferred.';
+  const completeness=!r.visit
+    ?'<div class="card pad" style="background:var(--surface-inset);margin-bottom:14px"><div class="row between"><span class="small">Scorecard status</span><span class="pill blue">No visit recorded</span></div><div class="xs faint" style="margin-top:6px">A scorecard is not available until a visit is recorded.</div></div>'
+    :card.total
+      ?'<div class="card pad" style="background:var(--surface-inset);margin-bottom:14px"><div class="row between"><span class="small">Scorecard completeness</span><span class="pill '+(card.complete?'teal':'amber')+'">'+card.answered+' / '+card.total+' marked</span></div>'
+        +UI.meter(card.answered/card.total*100,card.complete?'teal':'amber')
+        +(card.complete?'':'<div class="xs faint" style="margin-top:6px">'+card.missing.length+' question'+(card.missing.length===1?'':'s')+' still blank — open the visit and mark them all to calculate the index.</div>')
+        +'</div>'
+      :'<div class="card pad" style="background:var(--surface-inset);margin-bottom:14px"><div class="row between"><span class="small">Scorecard status</span><span class="pill slate">Question details unavailable</span></div><div class="xs faint" style="margin-top:6px">This visit record does not provide a markable question count. No completeness percentage is shown.</div></div>';
+  const questionHeader=!r.visit?'no visit recorded':card.total?card.answered+' of '+card.total+' questions':'question-sheet details unavailable';
   UI.drawer({title:r.name,eyebrow:'PBF evaluation · '+(r.quarter||'Q1')+' '+U.fyLabel(),
     sub:(st.key==='visited'?'Assessed '+U.fmtDate(r.submitted):st.label+' · '+st.detail)+' · '+U.esc(r.assessor||'District PBF team'),wide:true,body:
     '<div class="row gap-lg" style="align-items:center;margin-bottom:16px">'+(t==null?C.ring(0,{size:104,stroke:8,color:'var(--text-faint)',label:'—'}):C.ring(t,{size:104,stroke:8,color:bandColor(t)}))
     +'<div><div class="row gap-sm">'+(t==null?'<span class="pill amber">Index not calculated</span>':'<span class="pill '+tone(t)+'">Index '+t+'%</span>')
     +(r.prior!=null?'<span class="pill slate">Previous '+r.prior+'%</span>':'')
     +(d!=null?'<span class="delta '+(d<0?'down':'')+'">'+UI.ic(d>=0?'arrow-up':'arrow-down',10)+(d>0?'+':'')+d+' pts</span>':'')+'</div>'
-    +'<div class="xs faint" style="margin-top:8px;max-width:380px">'+card.total+' questions on this visit’s sheet across '+liveDomains().length+' domains, '+(r.marks?fmtMarks(r.marks.got)+' of '+fmtMarks(r.marks.max)+' marks':'marks pending')+'. The index is marks earned ÷ marks available ×100 — the only place the weights appear is the report wording. A partial scorecard is never ranked.</div></div></div>'
-    +'<div class="card pad" style="background:var(--surface-inset);margin-bottom:14px"><div class="row between"><span class="small">Scorecard completeness</span>'
-    +'<span class="pill '+(card.complete?'teal':'amber')+'">'+card.answered+' / '+card.total+' marked</span></div>'
-    +UI.meter(card.total?card.answered/card.total*100:0,card.complete?'teal':'amber')
-    +(card.complete?'':'<div class="xs faint" style="margin-top:6px">'+card.missing.length+' question'+(card.missing.length===1?'':'s')+' still blank — open the visit and mark them all to calculate the index.</div>')
+    +'<div class="xs faint" style="margin-top:8px;max-width:380px">'+cardText+' · '+(r.marks&&r.marks.max>0?fmtMarks(r.marks.got)+' of '+fmtMarks(r.marks.max)+' marks recorded':'No complete index is available from this record')+'. The index is marks earned ÷ marks available ×100 — the only place the weights appear is the report wording. A partial scorecard is never ranked.</div></div></div>'
+    +completeness
     +(function(){ if(!r.visit) return ''; const m=visitMarks(r.visit);
       let out='';
-      if(m.addedSince.length) out+='<div class="xs faint" style="margin-top:6px">'+m.addedSince.length+' question'+(m.addedSince.length===1?' has':'s have')+' been added to the form since this visit and '+(m.addedSince.length===1?'is':'are')+' not scored against it. '+visitMarks(r.visit).total+' questions were on the sheet that was marked.</div>';
-      if(m.droppedSince.length) out+='<div class="xs faint" style="margin-top:6px">'+m.droppedSince.length+' question'+(m.droppedSince.length===1?'':'s')+' from this visit '+(m.droppedSince.length===1?'is':'are')+' no longer on the form; '+(m.droppedSince.length===1?'its mark still counts':'their marks still count')+' in this score.</div>';
+      /* A legacy visit with no question IDs or marks does not establish which sheet
+         was used. Do not call every current question "added since" for that record. */
+      if(m.sheet.length&&m.addedSince.length) out+='<div class="xs faint" style="margin-top:6px">'+m.addedSince.length+' question'+(m.addedSince.length===1?' has':'s have')+' been added to the form since this visit and '+(m.addedSince.length===1?'is':'are')+' not scored against it. '+m.sheet.length+' questions were recorded on the sheet that was marked.</div>';
+      if(m.sheet.length&&m.droppedSince.length) out+='<div class="xs faint" style="margin-top:6px">'+m.droppedSince.length+' question'+(m.droppedSince.length===1?'':'s')+' from this visit '+(m.droppedSince.length===1?'is':'are')+' no longer on the form; '+(m.droppedSince.length===1?'its mark still counts':'their marks still count')+' in this score.</div>';
       return out; })()+'</div>'
     +liveDomains().map(d=>{ const v=r.scores?r.scores[d.key]:null; const m=r.dm?r.dm[d.key]:null;
-      return '<div style="margin-bottom:14px"><div class="row between" style="margin-bottom:5px"><span class="small">'+U.esc(d.label)+' <span class="xs faint">· '+w[d.key]+'% of index weight · '+(m?fmtMarks(m.got)+'/'+fmtMarks(m.max)+' marks':'no marks')+'</span></span>'
+      const markNote=m&&m.max>0?fmtMarks(m.got)+'/'+fmtMarks(m.max)+' marks'
+        :!r.visit?'no visit recorded'
+          :card.total===0?'question-sheet details unavailable'
+            :r.marks&&r.marks.max>0?'no questions from this domain on this visit':'domain mark details unavailable';
+      return '<div style="margin-bottom:14px"><div class="row between" style="margin-bottom:5px"><span class="small">'+U.esc(d.label)+' <span class="xs faint">· '+w[d.key]+'% of index weight · '+U.esc(markNote)+'</span></span>'
       +'<span class="mono small idx-text '+bandOf(v)+'">'+(v==null?'—':v+'%')+'</span></div>'
-      +UI.meter(v==null?0:v,v==null?'slate':v>=90?'teal':v>=80?'teal':v>=75?'rose':'rose')+'</div>'; }).join('')
-    +'<div class="section-head"><h2>Verification</h2></div>'
-    +'<div class="custody">'+[['Register reconciliation',r.submitted?U.addDays(r.submitted,-1):'','Laboratory register cross-checked with the district HIS'],
-      ['Stock card audit',r.submitted?U.addDays(r.submitted,-2):'','Physical count matched to stock cards'],
-      ['Staff interviews',r.submitted||'','Competency and duty rosters sampled'],
-      ['District verification','','Awaiting PBF team sign-off']].map(([ti,dt,note])=>
-      '<div class="custody-item'+(dt?'':' pending')+'"><span class="custody-dot"></span><div class="custody-body"><div class="custody-title">'+U.esc(ti)+'</div><div class="custody-meta">'+(dt?U.fmtDate(dt)+' · ':'Pending · ')+U.esc(note)+'</div></div></div>').join('')+'</div>'
+      +(v==null?'<div class="xs faint" role="note">No complete domain percentage is available for this visit.</div>'
+        :UI.meter(v,v>=80?'teal':'rose'))+'</div>'; }).join('')
+    +'<div class="section-head"><h2>Verification evidence</h2></div>'
+    +'<div class="hint" role="note">This visit record does not store separate register-reconciliation, stock-card-audit, staff-interview or district-sign-off evidence. No verification date or status is inferred from the visit date.</div>'
     +recommendationBlock(r.visit)
-    +'<div class="section-head"><h2>Questions evaluated</h2><span class="more">'+(r.visit?card.answered+' of '+card.total+' questions':'no visit recorded')+'</span></div>'
-    +(r.visit?liveDomains().slice().sort((a,b)=>{
+    +'<div class="section-head"><h2>Questions evaluated</h2><span class="more">'+questionHeader+'</span></div>'
+    +(r.visit&&card.total?liveDomains().slice().sort((a,b)=>{
         const an=questionNumber((domainQuestions(a.key)[0]||{}).id)||999, bn=questionNumber((domainQuestions(b.key)[0]||{}).id)||999;
         return an-bn;
       }).map(d=>{
@@ -681,7 +710,8 @@ function drawer(id){
           +qs.map(q=>{ const v=r.visit.answers&&r.visit.answers[q.id]; const pct=v==null?null:Math.round(+v/q.max*100); const ok=pct!=null&&pct>=S.PBF_MIN;
             return '<div class="list-row" style="padding:6px 0"><span class="q-no mono" style="margin-right:8px">'+questionNumber(q.id)+'</span><div class="lr-main"><div class="lr-title" style="font-size:11.4px">'+U.esc(q.text)+'</div><div class="lr-sub">max '+fmtMarks(q.max)+' marks</div></div><span class="pill '+(v==null?'slate':ok?'teal':+v>=q.max*0.5?'amber':'rose')+' mono">'+(v==null?'blank':fmtMarks(v)+'/'+fmtMarks(q.max)+' · '+pct+'%')+'</span></div>';
           }).join('')+'</div>';
-      }).join(''):'<p class="xs faint">No question-level visit has been logged for this centre yet.</p>')
+      }).join(''):!r.visit?'<p class="xs faint">No question-level visit has been logged for this centre yet.</p>'
+        :'<p class="xs faint">Question-sheet details are unavailable in this saved visit. Current questions are not shown as if they were part of it.</p>')
     +'<div class="section-head"><h2>Visit history</h2><span class="more">'+(r.visits||0)+' visit'+(r.visits===1?'':'s')+'</span></div>'
     +(visitsFor(r.name).length?visitsFor(r.name).map(v=>{ const vt=visitTotal(v);
         return '<div class="list-row" data-visit="'+v.id+'" style="cursor:pointer"><div class="lr-main"><div class="lr-title" style="font-size:11.6px">'+U.esc(v.quarter||'')+' · '+U.fmtDate(v.date)+'</div><div class="lr-sub">'+U.esc(v.assessor||'')+(v.recommendations?' · '+U.esc(v.recommendations.slice(0,60)):'')+'</div></div>'

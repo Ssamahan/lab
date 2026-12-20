@@ -1,0 +1,14 @@
+# Decisions and owner-review register
+
+Routine implementation proceeds without interrupting the owner. These items need institutional/domain decisions before a behavior or production policy change.
+
+1. **REQUIRES DOMAIN OWNER REVIEW — UO semantics.** Existing `store.js` maps `UO` to `off` / “Unattended off”; the characterization test reflects source. Do not change the production code until the intended operational meaning is confirmed.
+2. **Staff identity for My shifts.** Current BFF session identities intentionally omit `staffId`. Decide whether/where a trusted server-backed user-to-staff link may be maintained and exposed. Until approved, My shifts safely reports no match for that session; display names/usernames are not used as identity.
+3. **Production security migration.** Existing auth/security docs enumerate broad legacy access paths and staged AAL2 changes. Any RLS, BFF, account, session or MFA cutover needs a staged migration, backup, recovery plan, deployed server changes and institutional approval. No live changes were made.
+4. **Data governance.** Confirm residency, retention, backup location, cloud/cross-border processing, private-name synchronization and account recovery policy before migration or new external processing.
+5. **Permissions.** Existing role matrix is local/UI logic for some workflows; trusted server policy is not fully migrated. Do not introduce a new role/entitlement or treat hidden buttons as authorization.
+6. **Official documents.** Confirm any new noticeboard/HR privacy profiles, official template changes or required approval fields before changing the default workbook/print output.
+7. **Release identity.** The requested “Lab Systems v7 — Operational Reliability & Clinical Clarity” is a milestone proposal only. Keep `6.9.270` unchanged until the repository's release strategy is explicitly updated.
+8. **REQUIRES DOMAIN OWNER REVIEW — PBF verification evidence.** Source: `assets/js/modules/pbf.js` previously derived register/stock-check/interview dates from `visit.submitted`, displayed “Physical count matched” and other fixed outcomes, and showed a templated district sign-off despite no per-visit verification fields in the register. Reproduction: a synthetic visit containing only its recorded date and answers rendered these entries. Consequence: users could read unrecorded checks as historical evidence or approval. To honor the no-fabrication constraint, the generated timeline was removed and replaced with a clear statement that this visit record does not store separate verification evidence; visit data, scoring and outputs are unchanged. Owner should decide whether evidence needs a distinct approved schema/workflow.
+
+Metric discrepancies in stock, quality, EQA/PT, finance, leave and equipment have not yet been traced comprehensively; they are not adjudicated here.

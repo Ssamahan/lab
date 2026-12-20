@@ -13,25 +13,47 @@ const ICON={
   equipment:'microscope', staff:'users', security:'lock', design:'palette', roadmap:'rocket'
 };
 const ROUTES={
-  dash:{title:'Command Center',sub:'Live laboratory operations · Ruli District Hospital',group:'Operations',icon:ICON.dash,file:'dash'},
-  samples:{title:'Referred Samples',sub:'Register · chain of custody · manifest · TAT',group:'Operations',icon:ICON.samples,file:'samples'},
-  stock:{title:'Stock & Supplies',sub:'Consumables · lots · expiry · forecasts',group:'Operations',icon:ICON.stock,file:'stock'},
-  reports:{title:'Monthly Reports',sub:'HMIS return · the form, the analysis, the export',group:'Operations',icon:ICON.reports,file:'report'},
-  transfusion:{title:'Blood Transfusion',sub:'Blood-bank returns · eight groups · receipts, use, losses & reconciliation',group:'Operations',icon:ICON.transfusion,file:'transfusion'},
-  training:{title:'Training Roster',sub:'FIFO queue · registry · competency history',group:'People',icon:ICON.training,file:'training'},
-  revenue:{title:'Training Revenue',sub:'Expenses · reimbursements · balance',group:'People',icon:ICON.revenue,file:'revenue',permission:'revenue'},
-  roster:{title:'Working Plan',sub:'Shift grid · coverage · fairness',group:'Scheduling',icon:ICON.roster,file:'roster'},
-  leave:{title:'Leave & Timeline',sub:'Annual & authorised leave · plans · forecast',group:'Scheduling',icon:ICON.leave,file:'leave'},
-  eqa:{title:'EQA / PT Scores',sub:'Proficiency testing · z-scores · CAPA',group:'Quality',icon:ICON.eqa,file:'eqa'},
-  pbf:{title:'PBF Evaluation',sub:'Health-centre performance-based financing scores',group:'Quality',icon:ICON.pbf,file:'pbf'},
-  quality:{title:'Quality & Compliance',sub:'SOPs · incidents · QC',group:'Quality',icon:ICON.quality,file:'quality'},
-  equipment:{title:'Equipment',sub:'Uptime · preventive & curative maintenance · supplier response',group:'Quality',icon:ICON.equipment,file:'equipment'},
-  staff:{title:'Staff & Settings',sub:'Registry · roles · branding · data',group:'Admin',icon:ICON.staff,file:'staff'},
-  security:{title:'Security Center',sub:'Sessions · 2FA · audit trail · residency',group:'Admin',icon:ICON.security,file:'security',permission:'security'},
-  design:{title:'Design System',sub:'Tokens · components · motion specification',group:'Admin',icon:ICON.design,file:'design',permission:'settings'},
-  roadmap:{title:'Premium Roadmap',sub:'The 100 upgrades behind Lab Systems v6',group:'Admin',icon:ICON.roadmap,file:'roadmap',permission:'settings'}
+  dash:{title:'Command Center',sub:'Live laboratory operations · Ruli District Hospital',group:'Operations',section:'overview',aliases:'home dashboard overview today',icon:ICON.dash,file:'dash'},
+  samples:{title:'Referred Samples',sub:'Register · chain of custody · manifest · TAT',group:'Operations',section:'laboratory-operations',aliases:'sample specimens referral referrals accessioning',icon:ICON.samples,file:'samples'},
+  stock:{title:'Stock & Supplies',sub:'Consumables · lots · expiry · forecasts',group:'Operations',section:'laboratory-operations',aliases:'inventory reagents consumables supplies',icon:ICON.stock,file:'stock'},
+  reports:{title:'Monthly Reports',sub:'HMIS return · the form, the analysis, the export',group:'Operations',section:'laboratory-operations',aliases:'HMIS monthly return reports',icon:ICON.reports,file:'report'},
+  transfusion:{title:'Blood Transfusion',sub:'Blood-bank returns · eight groups · receipts, use, losses & reconciliation',group:'Operations',section:'laboratory-operations',aliases:'blood bank transfusion receipts reconciliation',icon:ICON.transfusion,file:'transfusion'},
+  training:{title:'Training Roster',sub:'FIFO queue · registry · competency history',group:'People',section:'workforce-scheduling',aliases:'training learning education FIFO competency',icon:ICON.training,file:'training'},
+  revenue:{title:'Training Revenue',sub:'Expenses · reimbursements · balance',group:'People',section:'finance',aliases:'finance expenses travel reimbursements',icon:ICON.revenue,file:'revenue',permission:'revenue'},
+  roster:{title:'Working Plan',sub:'Shift grid · coverage · fairness',group:'Scheduling',section:'workforce-scheduling',aliases:'schedule shifts duty roster working plan',icon:ICON.roster,file:'roster'},
+  leave:{title:'Leave & Timeline',sub:'Annual & authorised leave · plans · forecast',group:'Scheduling',section:'workforce-scheduling',aliases:'leave absence timeline annual authorised',icon:ICON.leave,file:'leave'},
+  eqa:{title:'EQA / PT Scores',sub:'Proficiency testing · z-scores · CAPA',group:'Quality',section:'quality-performance',aliases:'external quality assessment proficiency testing PT',icon:ICON.eqa,file:'eqa'},
+  pbf:{title:'PBF Evaluation',sub:'Health-centre performance-based financing scores',group:'Quality',section:'quality-performance',aliases:'performance based financing health centres',icon:ICON.pbf,file:'pbf'},
+  quality:{title:'Quality & Compliance',sub:'SOPs · incidents · QC',group:'Quality',section:'quality-performance',aliases:'quality control SOP incident compliance',icon:ICON.quality,file:'quality'},
+  equipment:{title:'Equipment',sub:'Uptime · preventive & curative maintenance · supplier response',group:'Quality',section:'laboratory-operations',aliases:'facilities maintenance uptime',icon:ICON.equipment,file:'equipment'},
+  staff:{title:'Staff & Settings',sub:'Registry · roles · branding · data',group:'Admin',section:'administration',aliases:'staff people settings',icon:ICON.staff,file:'staff'},
+  security:{title:'Security Center',sub:'Sessions · 2FA · audit trail · residency',group:'Admin',section:'administration',aliases:'security access audit backups restore',icon:ICON.security,file:'security',permission:'security'},
+  design:{title:'Design System',sub:'Tokens · components · motion specification',group:'Admin',section:'development',aliases:'design tokens components developer',icon:ICON.design,file:'design',permission:'settings'},
+  roadmap:{title:'Premium Roadmap',sub:'The 100 upgrades behind Lab Systems v6',group:'Admin',section:'development',aliases:'roadmap development planning',icon:ICON.roadmap,file:'roadmap',permission:'settings'}
 };
-const GROUPS=['Operations','People','Scheduling','Quality','Admin'];
+const NAV_GROUPS=[
+  {id:'overview',key:'nav.overview',label:'Overview'},
+  {id:'laboratory-operations',key:'nav.labops',label:'Laboratory Operations'},
+  {id:'workforce-scheduling',key:'nav.workforce',label:'Workforce & Scheduling'},
+  {id:'quality-performance',key:'nav.qualityperformance',label:'Quality & Performance'},
+  {id:'finance',key:'nav.finance',label:'Finance'},
+  {id:'administration',key:'nav.administration',label:'Administration'},
+  {id:'development',key:'nav.development',label:'Development only'}
+];
+const RECENT_ROUTES_KEY='labSystems.navRecent.v1';
+function navSection(id){return NAV_GROUPS.find(x=>x.id===id)||null;}
+function sectionTitle(id){const g=navSection(id);return g?LS.i18n.t(g.key,g.label):'';}
+function recentRoutes(){
+  try{
+    const stored=JSON.parse(localStorage.getItem(RECENT_ROUTES_KEY)||'[]');
+    return Array.isArray(stored)?stored.filter((id,i)=>ROUTES[id]&&stored.indexOf(id)===i&&(!ROUTES[id].permission||LS.auth.can(ROUTES[id].permission))).slice(0,5):[];
+  }catch(e){return [];}
+}
+function rememberRoute(id){
+  if(!ROUTES[id]||(ROUTES[id].permission&&!LS.auth.can(ROUTES[id].permission))) return;
+  const next=[id].concat(recentRoutes().filter(k=>k!==id)).slice(0,5);
+  try{localStorage.setItem(RECENT_ROUTES_KEY,JSON.stringify(next));}catch(e){}
+}
 SH.ROUTES=ROUTES;
 SH.loadModule=loadModule;   /* the Command Center lazily reads the training and PBF readers */
 /* The build this page is running — read by the update watch in boot.js so a tab
@@ -133,13 +155,14 @@ function reloadModule(id){ delete loaded[id]; }
 /* ——— Render nav ————————————————————————— */
 function navHTML(){
   let h='';
-  GROUPS.forEach(g=>{
-    const items=Object.keys(ROUTES).filter(k=>ROUTES[k].group===g && (!ROUTES[k].permission||LS.auth.can(ROUTES[k].permission)));
+  NAV_GROUPS.forEach(g=>{
+    const items=Object.keys(ROUTES).filter(k=>ROUTES[k].section===g.id && (!ROUTES[k].permission||LS.auth.can(ROUTES[k].permission)));
     if(!items.length) return;
-    h+='<div class="nav-group"><div class="nav-group-label" data-i18n="nav.'+g.toLowerCase()+'">'+LS.i18n.t('nav.'+g.toLowerCase())+'</div>';
+    const label=sectionTitle(g.id);
+    h+='<div class="nav-group" data-nav-group="'+g.id+'"><div class="nav-group-label" data-i18n="'+g.key+'">'+U.esc(label)+'</div>';
     items.forEach(k=>{
       const r=ROUTES[k];
-      h+='<button class="nav-item" data-tab="'+k+'" data-tip="'+U.esc(r.title)+'" data-tip-meta="'+U.esc(LS.i18n.t('nav.'+g.toLowerCase(),g))+'">'+U.ic(r.icon,18)
+      h+='<button class="nav-item" data-tab="'+k+'" data-tip="'+U.esc(r.title)+'" data-tip-meta="'+U.esc(label)+'">'+U.ic(r.icon,18)
        +'<span class="lbl" data-i18n="nav.'+k+'">'+LS.i18n.t('nav.'+k, r.title)+'</span>'
        +'<span class="n-count" data-count-for="'+k+'" hidden></span></button>';
     });
@@ -184,7 +207,7 @@ SH.build=function(){
     const items=[['dash','Operations','layout-dashboard'],['roster','Scheduling','calendar-days'],['quality','Quality','shield-check'],['training','People','users'],['pbf','PBF','target']]
       .filter(([k])=>ROUTES[k]&&(!ROUTES[k].permission||LS.auth.can(ROUTES[k].permission)));
     bn.innerHTML=items.map(([k,tt,ic])=>'<button class="bnav-item" data-tab="'+k+'" title="'+tt+'" aria-label="'+tt+'">'+U.ic(ic,20)+'<span class="lbl" aria-hidden="true">'+tt+'</span></button>').join('')
-      +'<button class="bnav-item" data-more="1" title="All modules" aria-label="All modules">'+U.ic('chevron-up',20)+'<span class="lbl" aria-hidden="true">More</span></button>';
+      +'<button class="bnav-item" data-more="1" title="All modules" aria-label="More — all modules">'+U.ic('chevron-up',20)+'<span class="lbl" aria-hidden="true">More</span></button>';
   }
   LS.auth.renderUserChip();
   paintVisitorBar();
@@ -433,7 +456,7 @@ SH.route=async function(opts){
   if(changed){ try{ LS.ui.closeAll(); }catch(e){} }
   activeNav(id);
   const crumb=document.getElementById('crumbGroup'), title=document.getElementById('pageTitle');
-  if(crumb) crumb.textContent=r.group;
+  if(crumb) crumb.textContent=sectionTitle(r.section)||r.group;
   if(title) title.textContent=r.title;
   document.title=r.title+' · Lab Systems — Ruli District Hospital';
   const page=document.getElementById('page');
@@ -504,6 +527,7 @@ SH.route=async function(opts){
   }
   updateBadges();
   try{ localStorage.setItem('labSystems.lastTab.v1',id); }catch(e){}
+  rememberRoute(id); // Persist route IDs only; never persist a palette query or record value.
   if(window.innerWidth>980) document.getElementById('content')?.focus({preventScroll:true});
 };
 SH.go=function(id,params){
@@ -677,17 +701,33 @@ SH.wireCardExports=wireCardExports;
 let paletteOpen=false, paletteIdx=0, paletteItems=[];
 function commandItems(){
   const items=[];
-  Object.keys(ROUTES).forEach(k=>{ const r=ROUTES[k]; if(r.permission&&!LS.auth.can(r.permission)) return;
-    items.push({group:'Navigate',label:r.title,meta:r.group,icon:r.icon,run:()=>SH.go(k)}); });
-  items.push({group:'Actions',label:'Register a new sample',meta:'N',icon:'flask-conical',run:()=>{ SH.go('samples'); setTimeout(()=>document.dispatchEvent(new CustomEvent('ls:new-sample')),400); }});
-  items.push({group:'Actions',label:'Backup register to JSON',meta:'',icon:'database',run:()=>{ U.download('lab-systems-backup-'+U.todayISO()+'.json',S.exportJSON(),'application/json'); UI.toast('Backup downloaded',{type:'ok'}); }});
+  recentRoutes().forEach(k=>{
+    const r=ROUTES[k];
+    items.push({group:'Recent destinations',label:r.title,meta:sectionTitle(r.section),icon:r.icon,aliases:r.aliases||'',run:()=>SH.go(k)});
+  });
+  Object.keys(ROUTES).forEach(k=>{
+    const r=ROUTES[k]; if(r.permission&&!LS.auth.can(r.permission)) return;
+    items.push({group:'Modules',label:r.title,meta:sectionTitle(r.section)||r.group,aliases:[r.aliases||'',r.sub||''].join(' '),icon:r.icon,run:()=>SH.go(k)});
+  });
+  if(LS.auth.can('edit')){
+    items.push({group:'Actions',label:'Register a new sample',meta:'N',icon:'flask-conical',run:()=>{ SH.go('samples'); setTimeout(()=>document.dispatchEvent(new CustomEvent('ls:new-sample')),400); }});
+  }
+  if(LS.auth.can('export')){
+    items.push({group:'Actions',label:'Export register JSON',meta:'Unencrypted · register only',icon:'database',run:async()=>{
+      const ok=await UI.confirm({title:'Export register JSON?',
+        body:'<p class="small">This is an unencrypted JSON export of the register stored by Lab Systems on this device. It excludes the separately stored private names and separate device records; those are not included in this file. Store the file securely. Exporting does not change or sync the register.</p>',
+        confirm:'Download JSON'});
+      if(!ok) return;
+      U.download('lab-systems-register-'+U.todayISO()+'.json',S.exportJSON(),'application/json');
+      UI.toast('Register JSON exported',{type:'ok'});
+    }});
+  }
   items.push({group:'Actions',label:(S.settings().theme==='ink'?'Switch to Porcelain (light)':'Switch to Ink (dark)'),meta:'T',icon:'sun',run:SH.toggleTheme});
   items.push({group:'Actions',label:'Toggle density (Comfortable / Compact)',meta:'[',icon:'rows-3',run:SH.toggleDensity});
   items.push({group:'Actions',label:'Notification center',meta:'',icon:'bell',run:()=>openNotifs()});
   items.push({group:'Actions',label:'Keyboard shortcuts',meta:'?',icon:'keyboard',run:()=>SH.shortcuts()});
   if(LS.auth.can('settings')){
-    items.push({group:'Actions',label:'Sync the shared register now',meta:'',icon:'refresh-cw',run:async()=>{
-      if(!LS.sync) return;
+    if(LS.sync&&LS.sync.configured&&LS.sync.configured()) items.push({group:'Actions',label:'Sync the shared register now',meta:'',icon:'refresh-cw',run:async()=>{
       const res=await LS.sync.sync();
       UI.toast(res.ok?'Sync complete · '+res.action:(res.reason||'Sync did not finish'),{type:res.ok?'ok':'warn',duration:6000});
     }});
@@ -695,55 +735,65 @@ function commandItems(){
     items.push({group:'Actions',label:'Install Lab Systems on this device',meta:'',icon:'download',run:()=>SH.install()});
   }
   items.push({group:'Actions',label:LS.auth.isVisitor()?'Leave visitor view':'Sign out',meta:'',icon:'log-out',run:()=>SH.logout()});
-  // staff
-  S.db().staff.filter(s=>s.status==='active').forEach(s=>items.push({group:'People',label:s.name,meta:s.role,icon:'user',run:()=>{ SH.go('roster'); setTimeout(()=>UI.drawer({title:s.name,eyebrow:'Staff record',body:LS.modules.roster&&LS.modules.roster.staffDrawer?LS.modules.roster.staffDrawer(s):'<p class="small muted">'+U.esc(s.role)+'</p>',foot:'<button class="btn" data-close>Close</button>'}),350); }}));
-  // samples (recent)
-  S.db().samples.slice(-20).reverse().forEach(s=>items.push({group:'Samples',label:s.sampleId+' · '+U.ptName(s),meta:s.test+' · '+s.priority,icon:'flask-conical',run:()=>{ SH.go('samples',{id:s.id}); }}));
-  // stock
-  S.consumables().forEach(c=>items.push({group:'Inventory',label:c.name,meta:'on hand '+S.onHand(c.id)+' '+c.unit,icon:'package',run:()=>SH.go('stock',{item:c.id})}));
-  // Open the registry filtered by title rather than exposing a private record in a URL.
-  (S.db().trainings||[]).forEach(t=>{
-    if(!t.title) return;
-    const attendees=(t.attendees||[]).map(id=>(S.staffById(id)||{}).name||'').join(' ');
-    items.push({group:'Trainings',label:t.title,meta:[t.start,t.location].filter(Boolean).join(' · '),
-      search:[t.trainer,t.organizer,t.fundingPartner,t.location,t.facilityName,t.facilityType,t.fieldCatchment,(t.fieldCenters||[]).join(' '),attendees].filter(Boolean).join(' '),
-      icon:'graduation-cap',run:()=>SH.go('training',{tab:'registry',q:t.title})});
-  });
+  /* Search contains only route and action metadata. Records remain searchable only
+     inside their existing module; the typed query is held in memory and never saved. */
   return items;
 }
+SH._commandItems=commandItems;
 function openPalette(){
   if(paletteOpen) return;
   paletteOpen=true;
+  const returnFocus=document.activeElement;
   const all=commandItems();
-  const wrap=U.el('<div class="palette-scrim"><div class="palette"><div class="palette-input">'+U.ic('search',18)+'<input id="palInput" placeholder="'+LS.i18n.t('ui.search')+'" autocomplete="off" spellcheck="false"><span class="kbd">ESC</span></div><div class="palette-list" id="palList"></div><div class="palette-foot"><span class="k"><span class="kbd">↑</span><span class="kbd">↓</span> navigate</span><span class="k"><span class="kbd">↵</span> open</span><span class="k"><span class="kbd">⌘K</span> close</span><span style="margin-left:auto">'+all.length+' commands · offline ready</span></div></div></div>');
+  const wrap=U.el('<div class="palette-scrim"><div class="palette" role="dialog" aria-modal="true" aria-label="Module and action search"><div class="palette-input">'+U.ic('search',18)+'<input id="palInput" type="search" role="combobox" aria-controls="palList" aria-expanded="true" aria-autocomplete="list" placeholder="Search modules and actions…" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="kbd">ESC</span></div><div class="palette-list" id="palList" role="listbox" aria-label="Navigation and action results"></div><div class="palette-foot"><span class="k"><span class="kbd">↑</span><span class="kbd">↓</span> navigate</span><span class="k"><span class="kbd">↵</span> open</span><span class="k"><span class="kbd">⌘K</span> close</span><span style="margin-left:auto">Modules &amp; actions only · record searches stay in their modules</span></div></div></div>');
   document.body.appendChild(wrap);
   const input=wrap.querySelector('#palInput'), list=wrap.querySelector('#palList');
-  const close=()=>{ paletteOpen=false; wrap.remove(); };
+  const close=()=>{
+    if(!paletteOpen) return;
+    paletteOpen=false; wrap.remove();
+    if(SH._closePalette===close) SH._closePalette=null;
+    if(returnFocus&&returnFocus.isConnected&&typeof returnFocus.focus==='function')
+      returnFocus.focus({preventScroll:true});
+  };
   const render=(q)=>{
     q=(q||'').toLowerCase().trim();
-    const filtered=all.filter(i=>!q|| (i.label+' '+i.group+' '+(i.meta||'')+' '+(i.search||'')).toLowerCase().indexOf(q)>=0).slice(0,40);
+    const filtered=all.filter(i=>!q|| (i.label+' '+i.group+' '+(i.meta||'')+' '+(i.aliases||'')).toLowerCase().indexOf(q)>=0).slice(0,40);
     paletteItems=filtered; paletteIdx=0;
     const groups=U.groupBy(filtered,i=>i.group);
-    if(!filtered.length){ list.innerHTML='<div class="empty" style="padding:26px">'+UI.illus('search')+'<p class="xs muted">No command or record matches “'+U.esc(q)+'”</p></div>'; return; }
+    if(!filtered.length){
+      list.innerHTML='<div class="empty" style="padding:26px">'+UI.illus('search')+'<p class="xs muted">No module or action matches “'+U.esc(q)+'”. Search records inside their authorized module.</p></div>';
+      input.removeAttribute('aria-activedescendant'); return;
+    }
     list.innerHTML=Object.keys(groups).map(g=>'<div class="palette-group">'+U.esc(g)+'</div>'+groups[g].map(i=>{
       const idx=filtered.indexOf(i);
-      return '<button class="palette-item" data-pi="'+idx+'">'+U.ic(i.icon||'chevron-right',15,'pic')+'<span>'+U.esc(i.label)+'</span>'+(i.meta?'<span class="meta">'+U.esc(i.meta)+'</span>':'')+'</button>';
+      return '<button id="pal-opt-'+idx+'" class="palette-item" role="option" aria-selected="false" tabindex="-1" data-pi="'+idx+'">'+U.ic(i.icon||'chevron-right',15,'pic')+'<span>'+U.esc(i.label)+'</span>'+(i.meta?'<span class="meta">'+U.esc(i.meta)+'</span>':'')+'</button>';
     }).join('')).join('');
     mark();
   };
-  const mark=()=>{ U.$$('.palette-item',list).forEach(b=>b.classList.toggle('on',+b.dataset.pi===paletteIdx)); };
+  const mark=()=>{
+    U.$$('.palette-item',list).forEach(b=>{
+      const on=+b.dataset.pi===paletteIdx;
+      b.classList.toggle('on',on); b.setAttribute('aria-selected',on?'true':'false');
+    });
+    const active=list.querySelector('#pal-opt-'+paletteIdx);
+    if(active) input.setAttribute('aria-activedescendant',active.id); else input.removeAttribute('aria-activedescendant');
+  };
   const run=(i)=>{ const it=paletteItems[i]; if(!it) return; close(); setTimeout(()=>it.run(),20); };
   input.addEventListener('input',()=>render(input.value));
   input.addEventListener('keydown',e=>{
-    if(e.key==='ArrowDown'){ e.preventDefault(); paletteIdx=Math.min(paletteItems.length-1,paletteIdx+1); mark(); U.$('.palette-item.on',list)?.scrollIntoView({block:'nearest'}); }
-    else if(e.key==='ArrowUp'){ e.preventDefault(); paletteIdx=Math.max(0,paletteIdx-1); mark(); U.$('.palette-item.on',list)?.scrollIntoView({block:'nearest'}); }
+    if(e.key==='ArrowDown'&&paletteItems.length){ e.preventDefault(); paletteIdx=Math.min(paletteItems.length-1,paletteIdx+1); mark(); U.$('.palette-item.on',list)?.scrollIntoView({block:'nearest'}); }
+    else if(e.key==='ArrowUp'&&paletteItems.length){ e.preventDefault(); paletteIdx=Math.max(0,paletteIdx-1); mark(); U.$('.palette-item.on',list)?.scrollIntoView({block:'nearest'}); }
+    else if(e.key==='Home'&&paletteItems.length){ e.preventDefault(); paletteIdx=0; mark(); }
+    else if(e.key==='End'&&paletteItems.length){ e.preventDefault(); paletteIdx=paletteItems.length-1; mark(); }
     else if(e.key==='Enter'){ e.preventDefault(); run(paletteIdx); }
-    else if(e.key==='Escape'){ close(); }
+  });
+  wrap.addEventListener('keydown',e=>{
+    if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();close();}
   });
   list.addEventListener('click',e=>{ const b=e.target.closest('[data-pi]'); if(b) run(+b.dataset.pi); });
   wrap.addEventListener('mousedown',e=>{ if(e.target===wrap) close(); });
   render('');
-  setTimeout(()=>input.focus(),40);
+  setTimeout(()=>{if(paletteOpen&&input.isConnected)input.focus();},40);
   SH._closePalette=close;
 }
 function shortcutMeta(){
@@ -1127,12 +1177,37 @@ SH.install=async function(){
   else { UI.modal({title:'Install Lab Systems',sub:'On Android Chrome or Edge, use the browser menu → “Add to Home screen”. On iPhone Safari, tap Share → “Add to Home Screen”. Once installed the console launches full-screen and works offline.',body:'<div class="card pad" style="background:var(--surface-inset)"><div class="row gap-sm">'+U.ic('smartphone',16)+'<span class="small">Offline-first PWA · local register · optional cloud sync</span></div></div>',foot:'<button class="btn primary" data-close>Got it</button>'}); }
 };
 function openMoreSheet(){
-  const items=Object.keys(ROUTES).filter(k=>['dash','roster','quality','training','pbf'].indexOf(k)<0&&(!ROUTES[k].permission||LS.auth.can(ROUTES[k].permission)));
-  UI.drawer({title:'All modules',eyebrow:'Navigate',body:'<div class="stack">'+items.map(k=>'<button class="choice" data-tab="'+k+'">'+U.ic(ROUTES[k].icon,16)+'<span><span class="ct">'+ROUTES[k].title+'</span><span class="cs" style="display:block">'+ROUTES[k].sub+'</span></span></button>').join('')
+  const top=['dash','roster','quality','training','pbf'];
+  const available=Object.keys(ROUTES).filter(k=>top.indexOf(k)<0&&(!ROUTES[k].permission||LS.auth.can(ROUTES[k].permission)));
+  const groups=NAV_GROUPS.map(g=>{
+    const members=available.filter(k=>ROUTES[k].section===g.id);
+    if(!members.length) return '';
+    return '<section class="more-module-group" data-more-group="'+g.id+'"><h3 class="more-module-heading">'+U.esc(sectionTitle(g.id))+'</h3><div class="stack">'
+      +members.map(k=>{
+        const r=ROUTES[k], search=[r.title,r.sub,r.aliases||'',sectionTitle(r.section)].join(' ');
+        return '<button class="choice" data-tab="'+k+'" data-module-search="'+U.esc(search.toLowerCase())+'">'+U.ic(r.icon,16)+'<span><span class="ct">'+U.esc(r.title)+'</span><span class="cs" style="display:block">'+U.esc(r.sub)+'</span></span></button>';
+      }).join('')+'</div></section>';
+  }).join('');
+  const d=UI.drawer({title:'All modules',eyebrow:'Navigate',body:'<div class="module-directory">'
+    +'<label class="more-module-label" for="moreModuleSearch">Search modules</label><div class="searchbox"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="input" id="moreModuleSearch" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Module name or alias"></div>'
+    +'<p class="hint">This directory searches module names and descriptions only. Search records inside their authorized module.</p>'
+    +'<p id="moreModuleEmpty" class="hint" role="status" hidden>No matching module.</p>'+groups
     +'<div class="thread" style="margin:6px 0"></div>'
     +'<button class="choice" data-keyboard-help>'+U.ic('keyboard',16)+'<span><span class="ct">Keyboard shortcuts</span></span></button>'
     +'<button class="choice" data-install>'+U.ic('smartphone',16)+'<span><span class="ct">Install app</span></span></button></div>',
     foot:'<button class="btn" data-close>Close</button>'});
+  const input=d.panel.querySelector('#moreModuleSearch'), empty=d.panel.querySelector('#moreModuleEmpty');
+  input.addEventListener('input',()=>{
+    const q=input.value.toLowerCase().trim(); let visible=0;
+    d.panel.querySelectorAll('[data-module-search]').forEach(item=>{
+      const show=!q||item.dataset.moduleSearch.indexOf(q)>=0;
+      item.hidden=!show; if(show) visible++;
+    });
+    d.panel.querySelectorAll('[data-more-group]').forEach(group=>{
+      group.hidden=!group.querySelector('[data-module-search]:not([hidden])');
+    });
+    empty.hidden=visible>0;
+  });
 }
 
 /* ——— Boot into shell ————————————————— */

@@ -108,6 +108,16 @@ document.addEventListener('keydown',e=>{ if(e.key==='Escape' && layers.length){ 
 window.addEventListener('pagehide',()=>UI.unlockScroll());
 
 function focusables(root){ return Array.from(root.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex]:not([tabindex="-1"])')).filter(x=>x.offsetParent!==null); }
+function restoreFocus(target){
+  if(!target||target===document.body||target===document.documentElement) return;
+  requestAnimationFrame(()=>{
+    if(!target.isConnected||target.disabled) return;
+    const dialogs=Array.from(document.querySelectorAll('#layer [role="dialog"][aria-modal="true"]'));
+    const activeLayer=dialogs[dialogs.length-1];
+    if(activeLayer&&!activeLayer.contains(target)) return;
+    try{ target.focus({preventScroll:true}); }catch(e){ target.focus(); }
+  });
+}
 function trap(root){
   root.addEventListener('keydown',e=>{
     if(e.key!=='Tab') return;
@@ -119,16 +129,17 @@ function trap(root){
   setTimeout(()=>{ const f=focusables(root); if(f[0]) f[0].focus(); },60);
 }
 UI.drawer=function(o){
+  const returnFocus=document.activeElement;
   const host=document.getElementById('layer');
   const scrim=U.el('<div class="scrim"></div>');
-  const panel=U.el('<aside class="drawer '+(o.wide?'wide':'')+'" role="dialog" aria-modal="true">'
+  const panel=U.el('<div class="drawer '+(o.wide?'wide':'')+'" role="dialog" aria-modal="true"'+(o.title?' aria-label="'+U.esc(o.title)+'"':'')+'>'
     +'<div class="drawer-head"><div class="grow">'+(o.eyebrow?'<div class="eyebrow" style="margin-bottom:5px">'+U.esc(o.eyebrow)+'</div>':'')
     +'<h2>'+U.esc(o.title||'')+'</h2>'+(o.sub?'<div class="card-sub" style="margin-top:4px">'+o.sub+'</div>':'')+'</div>'
     +'<button class="icon-btn" data-close aria-label="Close">'+U.ic('x',17)+'</button></div>'
     +'<div class="drawer-body">'+(o.body||'')+'</div>'
-    +(o.foot?'<div class="drawer-foot">'+o.foot+'</div>':'')+'</aside>');
+    +(o.foot?'<div class="drawer-foot">'+o.foot+'</div>':'')+'</div>');
   host.appendChild(scrim); host.appendChild(panel);
-  const close=()=>{ panel.style.animation='none'; panel.style.transform='translateX(24px)'; panel.style.opacity='0'; panel.style.transition='all .18s ease'; scrim.style.opacity='0'; scrim.style.transition='opacity .18s'; setTimeout(()=>{ scrim.remove(); panel.remove(); }, 180); };
+  const close=()=>{ panel.style.animation='none'; panel.style.transform='translateX(24px)'; panel.style.opacity='0'; panel.style.transition='all .18s ease'; scrim.style.opacity='0'; scrim.style.transition='opacity .18s'; setTimeout(()=>{ scrim.remove(); panel.remove(); restoreFocus(returnFocus); }, 180); };
   scrim.onclick=()=>popLayer();
   pushLayer(()=>{ close(); });
   bindClose(panel);
@@ -137,8 +148,9 @@ UI.drawer=function(o){
   return {panel, close:()=>popLayer()};
 };
 UI.modal=function(o){
+  const returnFocus=document.activeElement;
   const host=document.getElementById('layer');
-  const wrap=U.el('<div class="modal-scrim"><div class="modal" role="dialog" aria-modal="true" style="'+(o.width?'width:'+o.width:'')+'">'
+  const wrap=U.el('<div class="modal-scrim"><div class="modal" role="dialog" aria-modal="true"'+(o.title?' aria-label="'+U.esc(o.title)+'"':'')+' style="'+(o.width?'width:'+o.width:'')+'">'
    +(o.eyebrow?'<div class="eyebrow" style="margin-bottom:6px">'+U.esc(o.eyebrow)+'</div>':'')
    +(o.title?'<h2>'+U.esc(o.title)+'</h2>':'')
    +(o.sub?'<div class="modal-sub">'+o.sub+'</div>':'')
@@ -150,7 +162,7 @@ UI.modal=function(o){
      UI.closeAll() — so a surface with a question can settle it here and never leave a
      promise (and whatever is waiting on it, such as a sync) open for ever. */
   let closed=false;
-  const close=()=>{ if(closed) return; closed=true; wrap.style.opacity='0'; wrap.style.transition='opacity .16s'; setTimeout(()=>wrap.remove(),160); if(o.onClose) try{ o.onClose(); }catch(e){} };
+  const close=()=>{ if(closed) return; closed=true; wrap.style.opacity='0'; wrap.style.transition='opacity .16s'; setTimeout(()=>{ wrap.remove(); restoreFocus(returnFocus); },160); if(o.onClose) try{ o.onClose(); }catch(e){} };
   wrap.addEventListener('mousedown',e=>{ if(e.target===wrap) popLayer(); });
   pushLayer(close);
   bindClose(wrap);
@@ -173,7 +185,7 @@ UI.confirm=function(o){
 };
 
 /* ——— Tables ————————————————————————————————— */
-UI.th=(cols)=>'<thead><tr>'+cols.map(c=>'<th '+(c.sort?'data-sort="'+c.k+'" class="sortable '+(c.cls||'')+'" ':'')+(c.width?'style="width:'+c.width+'"':'')+'>'
+UI.th=(cols)=>'<thead><tr>'+cols.map(c=>'<th scope="col" '+(c.sort?'data-sort="'+c.k+'" class="sortable '+(c.cls||'')+'" ':'')+(c.width?'style="width:'+c.width+'"':'')+'>'
   +'<span class="sort">'+U.esc(c.label)+(c.sort?U.ic('chevron-down',10):'')+'</span></th>').join('')+'</tr></thead>';
 UI.table=(o)=>{
   const cols=o.cols||[];

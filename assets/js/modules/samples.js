@@ -301,7 +301,7 @@ function tableHTML(){
    +'</div>'
    +bulk
    +'<div class="dt-scroll" id="smpScroll"><table class="dt" id="smpTable">'
-   +'<thead><tr><th style="width:34px"></th><th style="width:58px">Pri</th><th data-sort="id" class="sortable"><span class="sort">Sample '+UI.ic('chevron-down',10)+'</span></th><th class="hide-sm">Patient name</th><th>Test</th><th class="hide-sm">Origin → laboratory</th><th>Status</th><th data-sort="tat" class="sortable"><span class="sort">TAT '+UI.ic('chevron-down',10)+'</span></th><th class="hide-lg">Flag</th><th class="hide-sm">Audit</th><th></th></tr></thead>'
+   +'<thead><tr><th scope="col" style="width:34px"><span class="sr-only">Select sample</span></th><th scope="col" aria-label="Priority" style="width:58px">Pri</th><th scope="col" data-sort="id" class="sortable"><span class="sort">Sample '+UI.ic('chevron-down',10)+'</span></th><th scope="col" class="hide-sm">Patient name</th><th scope="col">Test</th><th scope="col" class="hide-sm">Origin → laboratory</th><th scope="col">Status</th><th scope="col" data-sort="tat" class="sortable"><span class="sort">TAT '+UI.ic('chevron-down',10)+'</span></th><th scope="col" class="hide-lg">Flag</th><th scope="col" class="hide-sm">Audit</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>'
    +'<tbody id="smpBody">'+(rows||'<tr><td colspan="11">'+UI.empty({art:'samples',title: s.q?'No samples match “'+U.esc(s.q)+'”':'Nothing in this view',body: s.q?'Try a sample ID, patient surname or facility. Filters stay shareable by URL.':'Register a sample to begin the chain of custody. Every registration is stamped to the audit trail.',action:'<button class="btn primary" data-new>'+UI.ic('plus',14)+' Register sample</button>'})+'</td></tr>')+'</tbody></table>'
    +'<div id="smpMore" style="padding:10px 14px;text-align:center">'+(shown.length<list.length?'<button class="btn sm" data-more>Show the remaining '+(list.length-shown.length)+'</button>':'')
      +'<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap"><span class="pill slate mono">'+list.length+' order'+(list.length===1?'':'s')+' shown</span>'
@@ -354,7 +354,7 @@ function tatByLabCard(){
   const rows=S.referralTAT(12);
   return UI.card({title:'TAT compliance by receiving laboratory',sub:'Rolling 12 months · registered vs resulted for referred samples only',icon:'timer',
     tools:'<span class="pill slate">12 months</span>',
-    body:'<div class="dt-scroll" style="max-height:none"><table class="dt"><thead><tr><th>Receiving laboratory</th><th class="num">Registered</th><th class="num">Resulted</th><th class="num">Open</th><th>Compliance</th><th class="num">Mean TAT</th><th class="num">Target</th></tr></thead><tbody>'
+    body:'<div class="dt-scroll" style="max-height:none"><table class="dt"><thead><tr><th scope="col">Receiving laboratory</th><th scope="col" class="num">Registered</th><th scope="col" class="num">Resulted</th><th scope="col" class="num">Open</th><th scope="col">Compliance</th><th scope="col" class="num">Mean TAT</th><th scope="col" class="num">Target</th></tr></thead><tbody>'
       +rows.map(r=>{
         const ok=r.compliance==null?null:r.compliance>=90?'teal':r.compliance>=70?'amber':'rose';
         return '<tr><td><div class="primary-cell"><b>'+U.esc(r.lab)+'</b><small>'+r.resulted+' of '+r.registered+' returned</small></div></td>'
@@ -516,7 +516,7 @@ function openSample(id){
            +'<div class="field" style="margin-top:10px"><label>Organism</label><input class="input" id="resOrg" placeholder="'+U.esc(cult.organism)+'" value="'+U.esc(s.organism||'')+'"></div>'
            +'<div id="astWrap" style="margin-top:12px;'+(s.resultStatus==='Positive'?'':'display:none')+'">'
              +'<div class="eyebrow" style="margin-bottom:6px">Antimicrobial susceptibility (AST)</div>'
-             +'<div class="dt-scroll"><table class="dt"><thead><tr><th>Drug</th><th>S</th><th>I</th><th>R</th></tr></thead><tbody>'
+             +'<div class="dt-scroll"><table class="dt"><thead><tr><th scope="col">Drug</th><th scope="col">S</th><th scope="col">I</th><th scope="col">R</th></tr></thead><tbody>'
              +cult.drugs.map(d=>{ const cur=(s.ast||{})[d]||''; return '<tr><td class="small">'+U.esc(d)+'</td>'
                +['S','I','R'].map(k=>'<td><label class="row gap-sm" style="cursor:pointer"><input type="radio" name="ast_'+U.esc(d)+'" data-ast="'+U.esc(d)+'" value="'+k+'"'+(cur===k?' checked':'')+' style="accent-color:#C9A84C"></label></td>').join('')
                +'</tr>'; }).join('')
@@ -776,7 +776,7 @@ function manifestDocHTML(man,opts){
     +'<td style="'+td+';white-space:nowrap">'+U.esc(x.collectionDate?U.fmtDate(x.collectionDate):'—')+'</td>'
     +'<td style="'+td+';text-align:center">'+UI.barcodeSVG(x.sampleId,{height:24})+'</td></tr>').join('');
   const table='<table style="width:100%;border-collapse:collapse;table-layout:auto">'
-    +'<thead><tr>'+['No','Sample ID','Health facility','Patient name','Patient ID','DOB','Sex','Tests','Collection date','Barcode'].map(h=>'<th style="'+th+'">'+h+'</th>').join('')+'</tr></thead>'
+    +'<thead><tr>'+['No','Sample ID','Health facility','Patient name','Patient ID','DOB','Sex','Tests','Collection date','Barcode'].map(h=>'<th scope="col" style="'+th+'">'+h+'</th>').join('')+'</tr></thead>'
     +'<tbody>'+(rows||'<tr><td colspan="10" style="'+td+';text-align:center;color:#888">No samples on this manifest.</td></tr>')+'</tbody></table>';
   /* Who carried it is already known: the transporter was chosen when the order was
      registered, so the manifest reads it back instead of leaving a blank.

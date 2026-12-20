@@ -132,7 +132,17 @@ U.download = (name,content,mime)=>{
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click();
   setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },400);
 };
-U.toCSV = rows=> rows.map(r=> r.map(c=>{ const s=String(c==null?'':c); return /[",\n]/.test(s)? '"'+s.replace(/"/g,'""')+'"' : s; }).join(',')).join('\r\n');
+/* CSV quoting alone does not stop a spreadsheet from evaluating a user-entered
+   formula. Prefix dangerous text with an apostrophe before CSV escaping; non-string
+   numeric values and the official XLSX renderer are deliberately left untouched. */
+U.csvCell = value=>{
+  const raw=String(value==null?'':value);
+  let start=0;
+  while(start<raw.length&&raw.charCodeAt(start)<=0x20) start++;
+  const safe=typeof value==='string'&&['=','+','-','@'].includes(raw.charAt(start))?"'"+raw:raw;
+  return /[",\r\n]/.test(safe)?'"'+safe.replace(/"/g,'""')+'"':safe;
+};
+U.toCSV = rows=> rows.map(r=>r.map(U.csvCell).join(',')).join('\r\n');
 U.exportCSV = (name,rows,meta)=>{
   const head = meta ? [ ['Lab Systems — Ruli District Hospital Laboratory'], [meta.title||''], ['Generated', new Date().toLocaleString('en-GB',{timeZone:'Africa/Kigali'}), 'by '+(meta.actor||'—')], [] ] : [];
   const csv='\uFEFF'+U.toCSV(head.concat(rows));

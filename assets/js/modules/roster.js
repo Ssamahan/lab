@@ -15,6 +15,9 @@ function sheetsReady(){ if(!SH&&window.LS&&LS.sheets) SH=LS.sheets; return !!SH;
 function ensureSheets(){ return LS.shell.ensureCore('sheets').then(()=>{ SH=SH||LS.sheets; return SH; },e=>{ UI.toast((e&&e.message)||'The export engine could not be loaded — check the connection and try again.',{type:'err',duration:7000}); return null; }); }
 const M={}; LS.modules.roster=M;
 let rootEl=null, mk=null, view='grid', drag=null, suppressClick=false, wk=null;
+/* Presentation-only projections of the selected saved plan. These filters are held
+   in memory and never write to the schedule or persist a staff/search value. */
+let gridProjection='full', projectionMonth='', projectionWeek='', projectionDate='', projectionStaff='';
 /* The letters on the sheet. Leave and absence use the department's standard
    abbreviations: AL annual · ML maternal · PL paternal · SL sick · CL circumstantial ·
    AA authorised · H public holiday · WD work desertion / unauthorised absence. */
@@ -144,6 +147,39 @@ function compOffCard(p){
    It is a table now: what each version was, how long it ran, and one button to put
    it back. The version in force is archived in turn, so a restore is never a
    one-way door. */
+function compareVersion(i){
+  const key=monthKeyOf(),entry=S.db().workingPlans&&S.db().workingPlans[key],archived=entry&&(entry.versions||[])[i],active=entry&&entry.primary;
+  if(!archived||!active)return UI.toast('The saved schedule changed; reopen history to compare it.',{type:'warn'});
+  const oldDates=archived.dates||[],newDates=active.dates||[],oldSet=new Set(oldDates),newSet=new Set(newDates),changes=[];
+  oldDates.filter(d=>!newSet.has(d)).forEach(date=>changes.push({record:'Planning period',date,old:'Included',current:'Not included'}));
+  newDates.filter(d=>!oldSet.has(d)).forEach(date=>changes.push({record:'Planning period',date,old:'Not included',current:'Included'}));
+  const rowKey=s=>s&&s.id!=null?'id:'+String(s.id):'name:'+String(s&&s.name||'').trim().toLowerCase();
+  const oldRows=new Map((archived.staff||[]).map(s=>[rowKey(s),s])),newRows=new Map((active.staff||[]).map(s=>[rowKey(s),s]));
+  const ids=new Set([...oldRows.keys(),...newRows.keys()]);
+  ids.forEach(id=>{
+    const before=oldRows.get(id),after=newRows.get(id),name=(after||before||{}).name||id;
+    if(!before){changes.push({record:name,date:'—',old:'Not on archived plan',current:'Added to active plan'});return;}
+    if(!after){changes.push({record:name,date:'—',old:'On archived plan',current:'Removed from active plan'});return;}
+    const oldCodeAt=new Map(oldDates.map((date,di)=>[date,(before.codes||[])[di]||'']));
+    const newCodeAt=new Map(newDates.map((date,di)=>[date,(after.codes||[])[di]||'']));
+    Array.from(new Set([...oldDates,...newDates])).sort().forEach(date=>{
+      const oldHas=oldSet.has(date),newHas=newSet.has(date);
+      const oldCode=oldCodeAt.get(date)||'',newCode=newCodeAt.get(date)||'';
+      if(oldHas&&newHas&&oldCode!==newCode)
+        changes.push({record:name,date,old:oldCode||'Blank',current:newCode||'Blank'});
+      else if(oldHas&&!newHas&&oldCode)
+        changes.push({record:name,date,old:oldCode,current:'Outside active period'});
+      else if(!oldHas&&newHas&&newCode)
+        changes.push({record:name,date,old:'Outside archived period',current:newCode});
+    });
+  });
+  const mOld=archived.meta||{},mNew=active.meta||{};
+  const rows=changes.map(x=>'<tr><th scope="row">'+U.esc(x.record)+'</th><td>'+U.esc(x.date==='—'?x.date:U.fmtDate(x.date))+'</td><td>'+U.esc(x.old)+'</td><td>'+U.esc(x.current)+'</td></tr>').join('');
+  const body='<div class="hint">Read-only comparison · Archived entry '+(i+1)+' ('+U.esc(mOld.label||mOld.period||'stored version')+') versus the active saved schedule ('+U.esc(mNew.label||mNew.period||'current version')+'). This preview does not restore, edit, publish or regenerate either schedule.</div>'
+    +'<p class="small"><b>'+changes.length+'</b> recorded difference'+(changes.length===1?'':'s')+' · '+oldDates.length+' archived dates versus '+newDates.length+' active dates.</p>'
+    +(changes.length?'<div class="dt-scroll schedule-comparison"><table class="dt"><thead><tr><th>Staff / field</th><th>Date</th><th>Archived value</th><th>Active saved value</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="hint">No date, staff-row or shift-code differences were found in the saved copies.</div>');
+  UI.modal({title:'Compare saved schedules',sub:'No schedule changes will be made.',body,width:'min(920px,96vw)',foot:'<button class="btn" data-close>Close comparison</button>'});
+}
 function historyCard(){
   const key=monthKeyOf();
   const e=S.db().workingPlans&&S.db().workingPlans[key];
@@ -158,7 +194,7 @@ function historyCard(){
     const m=v.meta||{};
     return '<div class="plan-history-item"><div class="small strong">'+U.esc(m.label||m.period||('Version '+(i+1)))+'</div>'
       +'<div class="xs faint">Archived '+(m.date?U.fmtDate(m.date):'—')+' · '+((v.dates||[]).length||'—')+' days</div>'
-      +'<div class="row between">'+state(v)+'<button class="btn xs" data-restore="'+i+'">'+UI.ic('rotate-cw',12)+'Restore</button></div></div>';
+      +'<div class="row between">'+state(v)+'<span class="row" style="gap:5px"><button class="btn xs" data-compare="'+i+'" aria-label="Compare '+U.esc(m.label||m.period||('version '+(i+1)))+' with the active saved schedule">Compare</button><button class="btn xs" data-restore="'+i+'">'+UI.ic('rotate-cw',12)+'Restore</button></span></div></div>';
   }).join('');
   return '<div style="margin-top:14px">'+UI.card({title:'Plan history',sub:U.monthLabel(key)+' · every version this month has carried, newest first',icon:'clock',body:
     '<div class="plan-history-grid">'+rows+'</div>'
@@ -207,22 +243,25 @@ function header(){
   const p=plan();
   const st=planState(p);
   const label=U.monthLabel(mk||U.monthKey());
-  return '<div class="page-head"><div><h1>Working plan</h1><div class="sub">Staff shifts and coverage</div>'
+  const range=p&&p.dates&&p.dates.length?U.fmtDate(p.dates[0])+' – '+U.fmtDate(p.dates[p.dates.length-1])+' · '+p.dates.length+' scheduled dates':'No saved schedule for this period';
+  const tabs=[['sheet','Official sheet'],['grid','Shift grid'],['week','Weekly roster'],['services','Lab services'],['fairness','Fairness'],['swaps','Swap requests']];
+  return '<div class="page-head"><div><h1>Working plan</h1><div class="sub">Staff shifts and coverage · '+U.esc(range)+'</div>'
    +'<div class="row wrap gap-sm" style="margin-top:8px"><span class="pill '+st.tone+'">'+UI.ic(st.official?'lock':'file-text',11)+U.esc(st.label)+'</span>'
    +'</div></div>'
    +'<div class="actions">'
-     +'<div class="seg" style="margin-right:4px"><button data-nav="-1" aria-label="Previous month">'+UI.ic('chevron-left',14)+'</button><button data-nav="0" style="font-family:var(--font-mono);font-size:11px;min-width:92px">'+U.esc(label)+'</button><button data-nav="1" aria-label="Next month">'+UI.ic('chevron-right',14)+'</button></div>'
+     +'<div class="seg" style="margin-right:4px"><button data-nav="-1" aria-label="Previous planning period">'+UI.ic('chevron-left',14)+'</button><button data-nav="0" title="Selected planning period" aria-label="Selected planning period: '+U.esc(label)+'" style="font-family:var(--font-mono);font-size:11px;min-width:92px">'+U.esc(label)+'</button><button data-nav="1" aria-label="Next planning period">'+UI.ic('chevron-right',14)+'</button></div>'
+     +'<button class="btn" data-nav="0" title="Show the plan month containing today">Today</button>'
      +'<details class="roster-more"><summary class="btn">More actions</summary><div class="roster-more-actions">'
      +(p?'<button class="btn" data-revision>Revision details</button>':'')
      +(p&&!(p.meta&&p.meta.official)?'<button class="btn" data-publish>'+UI.ic('badge-check',15)+' Publish plan</button>':'')
      +'<button class="btn" data-leavefill>'+UI.ic('calendar-check',15)+' Fill the leaves</button>'
-     +'<button class="btn" data-generate>'+UI.ic('sparkles',15)+' Generate draft</button>'
+     +'<button class="btn" data-generate title="Explicitly generate a draft for the selected period; the current saved version is archived first">'+UI.ic('sparkles',15)+' Generate draft…</button>'
      +'<button class="btn" data-patterns>'+UI.ic('layers',15)+' Patterns</button>'
      +'<button class="btn" data-print>'+UI.ic('printer',15)+' Print roster</button>'
      +'</div></details>'
      +'<button class="btn primary" data-sheet>'+UI.ic('file-down',15)+' Export sheet</button>'
    +'</div></div>'
-   +'<div class="filters" style="margin-bottom:12px">'+[['sheet','Official sheet'],['grid','Shift grid'],['week','Weekly roster'],['services','Lab services'],['fairness','Fairness'],['swaps','Swap requests']].map(([k,l])=>'<button class="filter-tab '+(view===k?'on':'')+'" data-view="'+k+'">'+l+'</button>').join('')+'</div>';
+   +'<div class="filters plan-view-tabs" role="tablist" aria-label="Working plan views" style="margin-bottom:12px">'+tabs.map(([k,l])=>'<button role="tab" aria-selected="'+(view===k?'true':'false')+'" class="filter-tab '+(view===k?'on':'')+'" data-view="'+k+'">'+l+'</button>').join('')+'</div>';
 }
 /* Read-only reference for the two planning years. Dates and substitute days can
    change by official notice. Islamic holidays are intentionally not guessed. */
@@ -352,35 +391,103 @@ async function reviewSecondCall(si,date){
 function legend(){
   return '<div class="row wrap gap-sm" style="margin-bottom:10px"><span class="shift-code D">D</span><span class="xs faint">Day 08:00–17:00</span><span class="shift-code N">N</span><span class="xs faint">Night 17:00–08:00 next day</span><span class="shift-code DN">DN</span><span class="xs faint">Day + night</span><span class="shift-code AL">AL</span><span class="xs faint">Annual leave</span><span class="shift-code TR">TR</span><span class="xs faint">Training</span><span class="shift-code OFF">OFF</span><span class="xs faint">At home</span><span class="shift-code 2C">2C</span><span class="xs faint">Second call · at home nearby</span><span style="margin-left:auto" class="xs faint">Holiday columns are rose · weekend columns are neutral · drag a shift or click to edit</span></div>';
 }
+function gridWeeks(dates){
+  return Array.from(new Set((dates||[]).map(iso=>S.weekStart(iso)))).sort();
+}
+/* These controls are read-only projections over the saved plan. They never call
+   generation, allocation, persistence or schedule-edit code. */
+function gridProjectionData(p,cov){
+  const allDates=(p.dates||[]).map((iso,di)=>({iso,di})), allRows=rowOrder(p);
+  const months=Array.from(new Set(allDates.map(x=>x.iso.slice(0,7)))), weeks=gridWeeks(p.dates||[]);
+  let dates=allDates, rows=allRows, detail='Complete saved plan';
+  if(gridProjection==='month'){
+    if(!months.includes(projectionMonth)) projectionMonth=months.includes(monthKeyOf())?monthKeyOf():months[0];
+    dates=allDates.filter(x=>x.iso.slice(0,7)===projectionMonth);
+    detail=U.monthLabel(projectionMonth)+' · '+dates.length+' saved dates';
+  }else if(gridProjection==='week'){
+    if(!weeks.includes(projectionWeek)) projectionWeek=weeks.find(w=>U.todayISO()>=w&&U.todayISO()<=U.addDays(w,6))||weeks[0];
+    dates=allDates.filter(x=>x.iso>=projectionWeek&&x.iso<=U.addDays(projectionWeek,6));
+    detail='Week of '+U.fmtDate(projectionWeek)+' · '+dates.length+' plan dates';
+  }else if(gridProjection==='day'){
+    if(!p.dates.includes(projectionDate)) projectionDate=p.dates.includes(U.todayISO())?U.todayISO():p.dates[0];
+    dates=allDates.filter(x=>x.iso===projectionDate);
+    detail=projectionDate?U.fmtDate(projectionDate)+' · one saved date':'No date available';
+  }else if(gridProjection==='coverage'){
+    dates=allDates.filter(x=>{const c=cov[x.iso],r=required(x.iso);return c&&(c.day<r.day||c.night<r.night);});
+    detail=dates.length?dates.length+' dates below an existing coverage requirement':'No dates below the current coverage checks';
+  }else if(gridProjection==='mine'){
+    const staffId=LS.auth&&LS.auth.user&&LS.auth.user.staffId;
+    rows=staffId?allRows.filter(({s})=>{
+      /* Older saved plans may omit row IDs. In that case, resolve only an exact
+         registered staff-name link; never use an account display name as identity. */
+      const rowStaffId=s.id!=null?s.id:(S.staffByName(s.name)||{}).id;
+      return rowStaffId!=null&&String(rowStaffId)===String(staffId);
+    }):[];
+    detail=rows.length?'Matched linked staff record · '+rows[0].s.name
+      :staffId?'No saved row matches this account’s linked staff record'
+        :'This account has no linked staff record; no name-based match is made';
+  }else if(gridProjection==='staff'){
+    if(!allRows.some(x=>String(x.si)===String(projectionStaff))) projectionStaff=allRows.length?String(allRows[0].si):'';
+    rows=allRows.filter(x=>String(x.si)===String(projectionStaff));
+    detail=rows.length?'Staff schedule · '+rows[0].s.name:'No staff row is available';
+  }else{
+    gridProjection='full';
+    detail=p.dates.length+' saved dates · '+allRows.length+' staff rows';
+  }
+  return {allDates,allRows,dates,rows,months,weeks,detail};
+}
+function gridProjectionControls(p,d){
+  const monthOptions=d.months.map(key=>'<option value="'+U.esc(key)+'" '+(key===projectionMonth?'selected':'')+'>'+U.esc(U.monthLabel(key))+'</option>').join('');
+  const weekOptions=d.weeks.map(start=>'<option value="'+U.esc(start)+'" '+(start===projectionWeek?'selected':'')+'>'+U.esc(U.fmtDate(start)+' – '+U.fmtDate(U.addDays(start,6)))+'</option>').join('');
+  const dayOptions=d.allDates.map(x=>'<option value="'+U.esc(x.iso)+'" '+(x.iso===projectionDate?'selected':'')+'>'+U.esc(U.fmtDate(x.iso)+' · '+U.DOWL[U.dow(x.iso)])+'</option>').join('');
+  const staffOptions=d.allRows.map(x=>'<option value="'+x.si+'" '+(String(x.si)===String(projectionStaff)?'selected':'')+'>'+U.esc(x.s.name)+'</option>').join('');
+  const modes=[['full','Full plan'],['month','Month view'],['week','Week view'],['day','Day view'],['mine','My shifts'],['coverage','Coverage exceptions'],['staff','Staff-specific schedule']];
+  const modeOptions=modes.map(([key,label])=>'<option value="'+key+'" '+(gridProjection===key?'selected':'')+'>'+label+'</option>').join('');
+  const selector=gridProjection==='month'?'<label class="plan-projection-field"><span>Calendar month</span><select class="select" id="gridProjectionMonth" aria-label="Choose calendar month">'+monthOptions+'</select></label>'
+    :gridProjection==='week'?'<label class="plan-projection-field"><span>Week range</span><select class="select" id="gridProjectionWeek" aria-label="Choose week">'+weekOptions+'</select></label>'
+    :gridProjection==='day'?'<label class="plan-projection-field"><span>Schedule date</span><select class="select" id="gridProjectionDate" aria-label="Choose schedule date">'+dayOptions+'</select></label>'
+    :gridProjection==='staff'?'<label class="plan-projection-field"><span>Staff member</span><select class="select" id="gridProjectionStaff" aria-label="Choose staff member">'+staffOptions+'</select></label>':'';
+  return '<div class="plan-projection-toolbar"><label class="plan-projection-field"><span>Schedule view</span><select class="select" id="gridProjection" aria-label="Schedule presentation view">'+modeOptions+'</select></label>'
+    +selector+'<span class="plan-projection-note" role="status">'+U.esc(d.detail)+' · Presentation only. Cell edits remain subject to existing permissions and validation; confirmed changes save locally, and sync status remains in the shell.</span></div>';
+}
 function gridView(){
   const p=plan();
   if(!p) return '<div class="card pad">'+UI.empty({art:'calendar',title:'No working plan for '+U.monthLabel(mk),
     body:'This month has never been generated or imported, and the console will not invent one — the plan in force is register data. Create a draft from staff patterns and approved leave, or add shifts cell by cell.',
     action:'<div class="row gap-sm" style="justify-content:center;flex-wrap:wrap"><button class="btn primary" data-empty-generate>'+UI.ic('sparkles',15)+' Generate draft</button><button class="btn" data-empty-blank>'+UI.ic('square-pen',15)+' Start a blank month</button></div>'
       +(S.planMonths().filter(k=>k!==mk).length?'<div class="row wrap gap-sm" style="justify-content:center;margin-top:14px"><span class="xs faint">Stored plans:</span>'+S.planMonths().filter(k=>k!==mk).map(k=>'<button class="btn xs" data-open-month="'+k+'">'+U.ic('calendar-days',12)+U.esc(U.monthLabel(k))+'</button>').join('')+'</div>':'')})+'</div>'+secondCallCard();
-  const cov=coverage(p), rq=req();
-  const head='<thead><tr><th class="staff-cell" style="z-index:4">Staff / day</th>'+p.dates.map(iso=>{
-    const dow=U.dow(iso), today=iso===U.todayISO(), hol=displayHoliday(iso);
-    return '<th class="'+(dow>=5||hol?'wkend':'')+(hol?' holiday':'')+'" '+(hol?'data-tip="'+U.esc(hol.name)+'"':'')+' style="'+(today?'color:var(--gold)':'')+'">'+U.DOW1[dow]+'<div style="font-family:var(--font-mono);font-size:10.5px;color:'+(today?'var(--gold)':'var(--text-muted)')+'">'+U.parseISO(iso).getDate()+'</div></th>';
-  }).join('')+'</tr></thead>';
-  const body=rowOrder(p).map(({s,si})=>{
-    const st=S.staffByName(s.name)||{};
-    return '<tr><td class="staff-cell"><div class="nm pn-wrap" title="'+U.esc(s.name)+'">'+U.nameHTML(s.name)+'</div><div class="rl">'+U.esc(st.role||'')+'</div>'+reqBadge(s.name)+'</td>'
-     +p.dates.map((iso,di)=>{
-        const c=s.codes[di]||''; const dow=U.dow(iso), today=iso===U.todayISO(), hol=displayHoliday(iso);
-        const lv=S.leaveCodeFor(s.name,iso);
-        const show=lv&&!(S.isLeaveCode(c)||c==='TR')?lv:c;
-        /* a hatched cell is a day before the person was employed — it is not a rest day
-           and it is not blank space, so the diagonal hatch says so at a glance */
-        const cls=['day',dow>=5?'wkend':'',today?'today':'',hol?'holiday':'',c==='OFF'?'off':'',c==='UO'?'uo':'',c==='BE'?'be':''].filter(Boolean).join(' ');
-        return '<td class="'+cls+'" data-cell="'+si+'-'+di+'" data-si="'+si+'" data-di="'+di+'" '+(c?'draggable="true"':'')+(lv?' data-tip="Approved leave — the stored plan is unchanged"':'')+(c==='BE'?' data-tip="Before employment — joined later this month"':'')+'><span class="shift-code '+show+'" style="pointer-events:none'+(lv?'':';')+'">'+U.esc(show||'·')+'</span>'
+  const cov=coverage(p), projected=gridProjectionData(p,cov), dates=projected.dates, rows=projected.rows;
+  const monthBands=[];
+  dates.forEach(x=>{const key=x.iso.slice(0,7),last=monthBands[monthBands.length-1];if(last&&last.key===key)last.count++;else monthBands.push({key,count:1});});
+  const monthHead='<tr class="cal-month-row"><th class="staff-cell">Planning period</th>'+monthBands.map(g=>'<th colspan="'+g.count+'" class="cal-month-heading '+(gridProjection==='month'&&g.key===projectionMonth?'selected-month':'')+'">'+U.esc(U.monthLabel(g.key))+'</th>').join('')+'</tr>';
+  const dateHead=dates.map((item,i)=>{
+    const iso=item.iso,dow=U.dow(iso),today=iso===U.todayISO(),hol=displayHoliday(iso),boundary=i===0||iso.slice(0,7)!==dates[i-1].iso.slice(0,7),selected=gridProjection==='day'&&iso===projectionDate;
+    const cls=['cal-date-heading',dow>=5||hol?'wkend':'',hol?'holiday':'',today?'today':'',boundary?'month-boundary':'',selected?'selected-day':''].filter(Boolean).join(' ');
+    const label=[U.DOWL[dow],U.fmtDate(iso),dow>=5?'weekend':'',hol?('public holiday · '+hol.name):'',today?'today':'',selected?'selected date':''].filter(Boolean).join(', ');
+    return '<th scope="col" data-plan-day="'+item.di+'" data-date="'+U.esc(iso)+'" class="'+cls+'" '+(hol?'data-tip="'+U.esc(hol.name)+'"':'')+(today?' aria-current="date"':'')+' aria-label="'+U.esc(label)+'" title="'+U.esc(label)+'"><span class="cal-day-name">'+U.DOW1[dow]+'</span><span class="cal-day-number">'+U.parseISO(iso).getDate()+'</span></th>';
+  }).join('');
+  const head='<thead>'+monthHead+'<tr class="cal-date-row"><th class="staff-cell">Staff / day</th>'+dateHead+'</tr></thead>';
+  const emptyMessage=!dates.length?'No dates match this presentation view.'
+    :gridProjection==='mine'?"No saved row matches this account’s linked staff record. This view does not match by display name."
+      :gridProjection==='staff'?'No staff row is available in this plan.':'No staff rows are available in this plan.';
+  const body=dates.length&&rows.length?rows.map(({s,si},ri)=>{
+    const st=S.staffByName(s.name)||{},selectedRow=(gridProjection==='staff'||gridProjection==='mine')?' selected-staff':'';
+    return '<tr data-plan-row="'+ri+'" class="'+selectedRow.trim()+'"><td class="staff-cell"><div class="nm pn-wrap" title="'+U.esc(s.name)+'">'+U.nameHTML(s.name)+'</div><div class="rl">'+U.esc(st.role||'')+'</div>'+reqBadge(s.name)+'</td>'
+     +dates.map(({iso,di})=>{
+        const c=s.codes[di]||'',dow=U.dow(iso),today=iso===U.todayISO(),hol=displayHoliday(iso),boundary=iso.slice(0,7)!==p.dates[Math.max(0,di-1)].slice(0,7),selected=gridProjection==='day'&&iso===projectionDate;
+        const lv=S.leaveCodeFor(s.name,iso),show=lv&&!(S.isLeaveCode(c)||c==='TR')?lv:c;
+        const shift=CODES.find(x=>x[0]===show),meaning=shift?shift[1]:(show?'Shift '+show:'No shift assigned');
+        const context=[s.name,U.fmtDate(iso),show||'Blank',meaning,lv?'Leave register overlay; stored plan code is unchanged':'',hol?'Public holiday · '+hol.name:'',dow>=5?'Weekend':'',today?'Today':'',selected?'Selected date':''].filter(Boolean).join(' · ');
+        const cls=['day',dow>=5?'wkend':'',today?'today':'',hol?'holiday':'',boundary?'month-boundary':'',selected?'selected-day':'',c==='OFF'?'off':'',c==='UO'?'uo':'',c==='BE'?'be':''].filter(Boolean).join(' ');
+        const tabIndex=ri===0&&dates.length&&di===dates[0].di?0:-1;
+        return '<td class="'+cls+'" tabindex="'+tabIndex+'" aria-label="'+U.esc(context)+'" title="'+U.esc(context)+'" data-cell="'+si+'-'+di+'" data-si="'+si+'" data-di="'+di+'" data-date="'+U.esc(iso)+'" '+(c?'draggable="true"':'')+(lv?' data-tip="Leave register overlay — stored plan unchanged"':'')+(c==='BE'?' data-tip="Before employment — joined later this month"':'')+'><span class="shift-code '+U.esc(show)+'" style="pointer-events:none'+(lv?'':';')+'">'+U.esc(show||'·')+'</span>'
           +(lv?'<i style="position:absolute;inset:2px;border:1px dashed var(--gold);border-radius:4px;pointer-events:none"></i>':'')+'</td>';
      }).join('')+'</tr>';
-  }).join('');
+  }).join(''):'<tr class="plan-grid-empty"><td colspan="'+Math.max(1,dates.length+1)+'">'+U.esc(emptyMessage)+'</td></tr>';
   const footer='<tfoot><tr class="cov-footer"><td class="staff-cell" style="background:var(--surface-inset);font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint)">Day cover</td>'
-   +p.dates.map(iso=>{ const c=cov[iso], r=required(iso); return '<td class="'+(c.day<r.day?'low':'')+'" data-tip="'+c.day+' of '+r.day+' required">'+c.day+'</td>'; }).join('')+'</tr>'
+   +dates.map(({iso})=>{ const c=cov[iso], r=required(iso); return '<td class="'+(c.day<r.day?'low':'')+'" data-date="'+U.esc(iso)+'" data-tip="'+c.day+' of '+r.day+' required">'+c.day+'</td>'; }).join('')+'</tr>'
    +'<tr class="cov-footer"><td class="staff-cell" style="background:var(--surface-inset);font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint)">Night cover</td>'
-   +p.dates.map(iso=>{ const c=cov[iso], r=required(iso); return '<td class="'+(c.night<r.night?'low':'')+'" data-tip="'+c.night+' of '+r.night+' required">'+c.night+'</td>'; }).join('')+'</tr></tfoot>';
+   +dates.map(({iso})=>{ const c=cov[iso], r=required(iso); return '<td class="'+(c.night<r.night?'low':'')+'" data-date="'+U.esc(iso)+'" data-tip="'+c.night+' of '+r.night+' required">'+c.night+'</td>'; }).join('')+'</tr></tfoot>';
   const under=p.dates.filter(iso=>cov[iso].day<required(iso).day);
   /* The table fits the page: every day of the run, from the first date the plan
      covers to the last, with no sideways scrolling and no second column of names
@@ -394,18 +501,20 @@ function gridView(){
       +'<span class="cn"><b class="'+(shortD?'crit':'ok')+'">'+c.day+'</b><i>/</i><b class="'+(shortN?'crit':'ok')+'">'+c.night+'</b></span>'
       +'</div>';
   };
+  const rangeNote=dates.length?U.fmtDate(dates[0].iso)+' – '+U.fmtDate(dates[dates.length-1].iso):'No dates in this view';
   return '<details class="roster-legend"><summary>Shift key</summary>'+legend()+'</details>'
-   +'<div class="card table-card plan-fit"><div class="plan-scroll-hint" role="note"><span>Month grid</span><span>Swipe sideways · names stay pinned</span></div>'
-   +'<div class="dt-scroll" role="region" tabindex="0" aria-label="Working plan month grid. Swipe horizontally to see all dates; staff names remain pinned."><table class="cal">'+head+'<tbody>'+body+'</tbody>'+footer+'</table></div>'
-   +'<div class="card-foot"><span>'+(p.meta&&p.meta.official?'Official published plan — edits are audited':p.meta&&p.meta.transcribed?'Transcribed record of the paper plan — not published':p.meta&&p.meta.generated?'Draft generated from staff patterns':'Edited plan')+' · '+p.dates.length+' days'
+   +gridProjectionControls(p,projected)
+   +'<div class="card table-card plan-fit"><div class="plan-scroll-hint" role="note"><span>'+U.esc(rangeNote)+'</span><span>Scroll horizontally · staff names stay pinned</span></div>'
+   +'<div class="dt-scroll" role="region" tabindex="0" aria-label="Working plan shift grid, '+U.esc(rangeNote)+'. Use arrow keys to move between cells; staff names remain pinned when scrolling horizontally."><table class="cal">'+head+'<tbody>'+body+'</tbody>'+footer+'</table></div>'
+   +'<div class="card-foot"><span>'+(p.meta&&p.meta.official?'Official published plan — edits are audited':p.meta&&p.meta.transcribed?'Transcribed record of the paper plan — not published':p.meta&&p.meta.generated?'Draft generated from staff patterns':'Edited plan')+' · '+p.dates.length+' scheduled dates'
      +(p.meta&&p.meta.carriedFrom?' · takes over from '+U.fmtDateShort(p.meta.carriedFrom)+' (previous month)':'')
-     +' · '+(p.meta&&p.meta.label?U.esc(p.meta.label):'')+'</span><span class="pill '+(under.length?'amber':'teal')+'">'+(under.length?under.length+' days under-covered (day duty)':'Day coverage complete')+'</span></div></div>'
+     +' · '+(p.meta&&p.meta.label?U.esc(p.meta.label):'')+(gridProjection!=='full'?' · Table is a filtered preview; coverage and balance below summarize the complete saved plan':'')+'</span><span class="pill '+(under.length?'amber':'teal')+'">'+(under.length?under.length+' days under-covered (day duty)':'Day coverage complete')+'</span></div></div>'
    +'<div class="plan-pair">'
-     +UI.card({title:'Coverage',sub:'Required vs assigned, every day on the plan',icon:'gauge',body:function(){
+     +UI.card({title:'Coverage',sub:'Complete saved plan · '+p.dates.length+' dates · existing requirements',icon:'gauge',body:function(){
         return '<div class="cov-grid">'+p.dates.map(covCell).join('')+'</div>'
-          +'<div class="hint" style="margin-top:10px">Each tile: date · weekday, then day and night staff against their requirements. Red marks a day-duty shortage; night shortfalls are shown separately.</div>';
+          +'<div class="hint" style="margin-top:10px">Each tile: date · weekday, then day and night staff against their existing requirements. Red marks a day-duty shortage; night shortfalls are shown separately. Selecting a date tile does not change assignments.</div>';
       }()})
-     +UI.card({title:'Balance',sub:'Night · weekend · holiday load, name by name',icon:'scale',body:balanceBody(p)})
+     +UI.card({title:'Balance',sub:'Complete saved plan · night · weekend · holiday load, name by name',icon:'scale',body:balanceBody(p)})
    +'</div>'
    +compOffCard(p)+historyCard();
 }
@@ -574,9 +683,9 @@ function weekView(){
     if(sv.name==='Parasitology'&&ctx.planCount>3&&cellStaff(iso,'TB/Molecular')&&cellStaff(iso,'TB/Molecular')!==n) breaches.push({iso,svc:sv.name,staff:n,why:'Parasitology and TB should be covered by one person when more than three staff are on day duty'});
     if(sv.name==='Parasitology'&&ctx.planCount>2&&cellStaff(iso,'Reception')===n) breaches.push({iso,svc:sv.name,staff:n,why:'Reception and Parasitology must be separate when more than two staff are on duty'});
   }));
-  const head='<thead><tr><th class="staff-cell" style="z-index:4">Service</th>'+dates.map(iso=>{
+  const head='<thead><tr><th scope="col" class="staff-cell" style="z-index:4">Service</th>'+dates.map(iso=>{
     const dow=U.dow(iso), today=iso===U.todayISO(), we=weekendish(iso), hol=displayHoliday(iso);
-    return '<th class="'+(we?'wkend':'')+(hol?' holiday':'')+'" style="'+(today?'color:var(--gold)':'')+'" title="'+U.esc(hol?hol.name:we?weekendLabel(iso)+' — one duty for the whole unit':U.fmtDate(iso))+'">'+U.DOWL[dow]
+    return '<th scope="col" class="'+(we?'wkend':'')+(hol?' holiday':'')+'" style="'+(today?'color:var(--gold)':'')+'" title="'+U.esc(hol?hol.name:we?weekendLabel(iso)+' — one duty for the whole unit':U.fmtDate(iso))+'">'+U.DOWL[dow]
       +'<div style="font-family:var(--font-mono);font-size:10.5px;color:'+(today?'var(--gold)':'var(--text-muted)')+'">'+U.parseISO(iso).getDate()+'</div>'
       +(we||hol?'<div style="font-size:8.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--gold)">'+U.esc(hol?'holiday':'unit duty')+'</div>':'')+'</th>';
   }).join('')+'</tr></thead>';
@@ -605,16 +714,17 @@ function weekView(){
       const breach=!!name&&(!g.ok||pairBreach||tbMismatch);
       const tip=danger?st.label+' — not on duty that day':tbMismatch?'Parasitology and TB should be covered by one person':pairBreach?'Reception and Parasitology must be separate when more than two staff are on duty':breach?g.why:'';
       const overrideTip=ov?'Manual '+(ov.kind==='admin-swap'?'staff swap':'assignment')+' override'+(ov.by?' by '+ov.by:'')+(ov.why?' · '+ov.why:ov.rule?' · '+ov.rule:''):'';
-      return '<td class="day '+(U.dow(iso)>=5?'wkend':'')+' '+(displayHoliday(iso)?'holiday':'')+' '+(iso===U.todayISO()?'today':'')+'" role="button" tabindex="0" aria-label="Edit '+U.esc(sv.name)+' assignment for '+U.esc(U.fmtDate(iso))+': '+U.esc(name||'Unassigned')+'" data-wcell="'+iso+'|'+U.esc(sv.name)+'"'+(tip?' data-tip="'+U.esc(tip)+'"':'')+'>'
+      const covers=name?Object.keys(alloc[iso]||{}).filter(b=>alloc[iso][b]===name).length:0;
+      const orientation=(orientMap[iso]||{})[name],trainingConflict=!!(st&&st.kind==='training'),uoConflict=!!(name&&uo(iso,name));
+      const actionTitle='Edit '+sv.name+' assignment for '+U.fmtDate(iso);
+      return '<td class="day '+(U.dow(iso)>=5?'wkend':'')+' '+(displayHoliday(iso)?'holiday':'')+' '+(iso===U.todayISO()?'today':'')+'" role="button" tabindex="0" title="'+U.esc(actionTitle)+'" data-wcell="'+iso+'|'+U.esc(sv.name)+'"'+(tip?' data-tip="'+U.esc(tip)+'"':'')+'>'
         +(name?'<span class="small pn-wrap'+(danger||breach?' warn-name':'')+'" style="display:block;line-height:1.3">'+U.nameHTML(String(name),{cls:'weekly-name'})+'</span>'
           :'<span class="xs faint">—</span>')
         +'<span class="weekly-edit-cue" aria-hidden="true">'+UI.ic('pencil',10)+'</span>'
-        +(()=>{ const covers=name?Object.keys(alloc[iso]||{}).filter(b=>alloc[iso][b]===name).length:0;
-                return covers>1?'<span class="xs mono" style="display:block;font-size:8.5px;color:var(--text-faint)">'+covers+' benches</span>':''; })()
-        +(()=>{ const o=(orientMap[iso]||{})[name];
-                return o?'<span class="pill blue" style="font-size:8.5px;padding:1px 5px;margin-top:2px">W'+o.week+'</span>':''; })()
-        +(st&&st.kind==='training'?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">Training conflict · not available</span>':'')
-        +(name&&uo(iso,name)?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">UO conflict · not available</span>':'')
+        +(covers>1?'<span class="xs mono" style="display:block;font-size:8.5px;color:var(--text-faint)">'+covers+' benches</span>':'')
+        +(orientation?'<span class="pill blue" style="font-size:8.5px;padding:1px 5px;margin-top:2px">W'+orientation.week+'</span>':'')
+        +(trainingConflict?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">Training conflict · not available</span>':'')
+        +(uoConflict?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">UO conflict · not available</span>':'')
         +(breach?'<span class="pill rose" style="font-size:8.5px;padding:1px 5px;margin-top:2px">rule</span>':'')
         +(ov?'<span class="pill amber" style="font-size:8.5px;padding:1px 5px;margin-top:2px"'+(overrideTip?' data-tip="'+U.esc(overrideTip)+'"':'')+'>override</span>':'')
         +'</td>';
@@ -1903,7 +2013,7 @@ function openMonthSheet(){
   const svg=SH.monthlySVG(monthSheetPlan());
   const filename=monthSheetName();
   UI.modal({title:'Working plan sheet — '+(p?(p.meta&&p.meta.period)||p.label:'no plan stored'),sub:'PNG, PDF and print follow this A4 preview. XLSX uses spreadsheet styling.',width:'min(1180px,96vw)',
-    body:'<div style="border:1px solid var(--border);border-radius:10px;overflow:auto;background:#fff;max-height:60vh">'+fitSVG(svg)+'</div>'
+    body:'<div class="sheet-preview-scroll" role="region" aria-label="Scrollable working-plan sheet preview" tabindex="0" style="border:1px solid var(--border);border-radius:10px;overflow:auto;background:#fff;max-height:60vh">'+fitSVG(svg)+'</div>'
       +(p?'':'<div class="hint" style="margin-top:8px">This month has no stored plan, so the sheet shows the staff register with empty days. Create or import a plan first if you need it signed.</div>'),
     foot:'<button class="btn" data-close>Close</button><button class="btn" data-export-png>'+UI.ic('image',15)+' PNG</button>'
       +'<button class="btn" data-export-pdf>'+UI.ic('file-text',15)+' PDF</button>'
@@ -1937,7 +2047,7 @@ function openWeekSheet(){
   const svg=SH.weeklySVG(data);
   const filename='unit-roster-'+data.weekStart;
   UI.modal({title:'Weekly unit roster — week of '+U.fmtDateShort(data.weekStart),sub:'Allocated units, weekend shading and the night shift row, on one A4 landscape page.',width:'min(1180px,96vw)',
-    body:'<div style="border:1px solid var(--border);border-radius:10px;overflow:auto;background:#fff;max-height:60vh">'+svg+'</div>'
+    body:'<div class="sheet-preview-scroll" role="region" aria-label="Scrollable weekly unit roster sheet preview" tabindex="0" style="border:1px solid var(--border);border-radius:10px;overflow:auto;background:#fff;max-height:60vh">'+fitSVG(svg)+'</div>'
       +'<div class="hint" style="margin-top:8px">Night shift names are read from the working plan (a night code or a day+night code); a night entered by hand overrides the plan and is marked as such.</div>',
     foot:'<button class="btn" data-close>Close</button><button class="btn" data-wpng>'+UI.ic('image',15)+' PNG</button>'
       +'<button class="btn" data-wpdf>'+UI.ic('file-text',15)+' PDF</button>'
@@ -2051,8 +2161,48 @@ async function generateMonth(){
   },{action:official?'roster.regenerate.official':'roster.generate',entity:'workingPlans',entityId:key,detail:(official?'Archived official plan and generated draft for ':'Draft generated for ')+U.monthLabel(key)});
   paint(); UI.toast('Draft generated · '+(plan()?plan().staff.length:0)+' staff · previous version archived',{type:'ok'});
 }
+function wireShiftGrid(table){
+  if(!table) return;
+  const clear=()=>{
+    table.querySelectorAll('.day.col-focus').forEach(x=>x.classList.remove('col-focus'));
+    table.querySelectorAll('tbody tr.focus-row').forEach(x=>x.classList.remove('focus-row'));
+  };
+  const mark=cell=>{
+    clear(); if(!cell) return;
+    cell.closest('tr')?.classList.add('focus-row');
+    table.querySelectorAll('.day[data-di="'+cell.dataset.di+'"]').forEach(x=>x.classList.add('col-focus'));
+  };
+  const focus=cell=>{
+    if(!cell) return;
+    table.querySelectorAll('td.day[tabindex="0"]').forEach(x=>x.tabIndex=-1);
+    cell.tabIndex=0; cell.focus();
+  };
+  table.addEventListener('focusin',e=>{const cell=e.target.closest('td.day[data-si][data-di]');if(cell)mark(cell);});
+  table.addEventListener('pointerover',e=>{const cell=e.target.closest('td.day[data-si][data-di]');if(cell)mark(cell);});
+  table.addEventListener('pointerleave',clear);
+  table.addEventListener('keydown',e=>{
+    const cell=e.target.closest('td.day[data-si][data-di]');if(!cell)return;
+    const row=cell.closest('tr'), rowCells=[...row.querySelectorAll('td.day[data-si][data-di]')], at=rowCells.indexOf(cell);
+    let next=null;
+    if(e.key==='ArrowRight') next=rowCells[at+1]||null;
+    else if(e.key==='ArrowLeft') next=rowCells[at-1]||null;
+    else if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      const rows=[...table.tBodies[0].rows], ri=rows.indexOf(row), nr=rows[ri+(e.key==='ArrowDown'?1:-1)];
+      if(nr) next=[...nr.querySelectorAll('td.day[data-si][data-di]')].find(x=>x.dataset.di===cell.dataset.di)||null;
+    }else if(e.key==='Home') next=rowCells[0]||null;
+    else if(e.key==='End') next=rowCells[rowCells.length-1]||null;
+    else if(e.key==='Enter'||e.key===' '){e.preventDefault();cell.click();return;}
+    if(next){e.preventDefault();focus(next);}
+  });
+}
 function wireBody(){
   const r=rootEl;
+  const projectionSelect=r.querySelector('#gridProjection');
+  if(projectionSelect) projectionSelect.onchange=()=>{gridProjection=projectionSelect.value;paint();};
+  const monthSelect=r.querySelector('#gridProjectionMonth'); if(monthSelect) monthSelect.onchange=()=>{projectionMonth=monthSelect.value;paint();};
+  const weekSelect=r.querySelector('#gridProjectionWeek'); if(weekSelect) weekSelect.onchange=()=>{projectionWeek=weekSelect.value;paint();};
+  const dateSelect=r.querySelector('#gridProjectionDate'); if(dateSelect) dateSelect.onchange=()=>{projectionDate=dateSelect.value;paint();};
+  const staffSelect=r.querySelector('#gridProjectionStaff'); if(staffSelect) staffSelect.onchange=()=>{projectionStaff=staffSelect.value;paint();};
   r.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{ view=b.dataset.view; paint(); });
   r.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>{
     const d=+b.dataset.nav;
@@ -2060,6 +2210,7 @@ function wireBody(){
     paint();
   });
   r.querySelectorAll('[data-generate]').forEach(b=>b.onclick=generateMonth);
+  r.querySelectorAll('[data-compare]').forEach(b=>b.onclick=()=>compareVersion(+b.dataset.compare));
   r.querySelectorAll('[data-restore]').forEach(b=>b.onclick=()=>restoreVersion(+b.dataset.restore));
   r.querySelectorAll('[data-leavefill]').forEach(b=>b.onclick=fillLeaves);
   r.querySelectorAll('[data-revision]').forEach(b=>b.onclick=revisionModal);
@@ -2129,8 +2280,9 @@ function wireBody(){
   r.querySelectorAll('[data-new-swap]').forEach(b=>b.onclick=swapModal);
   r.querySelectorAll('[data-swap-approve]').forEach(b=>b.onclick=()=>{ if(!LS.auth.guard('approve'))return; S.commit(d=>{ const sw=(d.swaps||[]).find(x=>x.id===b.dataset.swapApprove); if(sw){ sw.status='Approved'; sw.approvedBy=LS.auth.user.name; sw.approvedAt=U.nowISO(); } },{action:'roster.swap.approve',entity:'workingPlans',detail:'Swap approved: '+b.dataset.swapApprove}); paint(); UI.toast('Swap approved · roster updated',{type:'ok'}); });
   r.querySelectorAll('[data-swap-decline]').forEach(b=>b.onclick=()=>{ S.commit(d=>{ const sw=(d.swaps||[]).find(x=>x.id===b.dataset.swapDecline); if(sw) sw.status='Declined'; },{action:'roster.swap.decline',entity:'workingPlans',detail:'Swap declined'}); paint(); UI.toast('Swap declined',{type:'warn'}); });
-  // grid interactions
+  // Grid cells stay attached to the same saved plan and use the existing shift picker.
   if(view==='grid'){
+    wireShiftGrid(r.querySelector('.cal'));
     r.querySelectorAll('[data-cell]').forEach(td=>{
       td.addEventListener('click',()=>{ if(suppressClick){ suppressClick=false; return; } shiftPicker(+td.dataset.si,+td.dataset.di); });
       td.addEventListener('dragstart',e=>{ drag={si:+td.dataset.si,di:+td.dataset.di}; e.dataTransfer.effectAllowed='move'; e.dataTransfer.setData('text/plain',td.dataset.cell); });
