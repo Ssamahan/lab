@@ -20,10 +20,46 @@ U.ic = function(name,size,cls){
   return '<svg class="ic '+(cls||'')+'" viewBox="0 0 24 24" width="'+s+'" height="'+s+'" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths+'</svg>';
 };
 
-/* ——— Dates (local, Africa/Kigali) ————————————————————— */
+/* ——— Dates (date-only arithmetic + Africa/Kigali operational time) ——— */
 const pad=n=>String(n).padStart(2,'0');
+const KIGALI_TZ='Africa/Kigali';
+const kigaliDateTimeFormatter=new Intl.DateTimeFormat('en-GB',{timeZone:KIGALI_TZ,calendar:'gregory',numberingSystem:'latn',
+  year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+function kigaliParts(value){
+  const date=value instanceof Date?value:new Date(value==null?Date.now():value);
+  const parts={};
+  kigaliDateTimeFormatter.formatToParts(date).forEach(part=>{if(part.type!=='literal')parts[part.type]=part.value;});
+  return parts;
+}
+/* Date-only records are represented at local noon for calendar arithmetic. Do not
+   use these local getters for an instant or for the institution's current date. */
 U.isoLocal = d=> d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
-U.todayISO = ()=> U.isoLocal(new Date());
+U.kigaliParts = kigaliParts;
+U.kigaliISO = value=>{ const p=kigaliParts(value); return p.year+'-'+p.month+'-'+p.day; };
+U.kigaliDateTimeLocal = value=>{ const p=kigaliParts(value); return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute; };
+/* Convert a zone-less datetime-local control value as Africa/Kigali wall time. */
+U.parseKigaliDateTime = value=>{
+  const raw=String(value==null?'':value).trim();
+  if(/[T ].*(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(raw)) return new Date(raw);
+  const match=/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?$/.exec(raw);
+  if(!match) return new Date(raw);
+  const year=+match[1],month=+match[2],day=+match[3],hour=+(match[4]||0),minute=+(match[5]||0),second=+(match[6]||0),millisecond=Number((match[7]||'').padEnd(3,'0'))||0;
+  const wall=Date.UTC(year,month-1,day,hour,minute,second,millisecond),valid=new Date(wall);
+  if(valid.getUTCFullYear()!==year||valid.getUTCMonth()!==month-1||valid.getUTCDate()!==day
+    ||hour>23||minute>59||second>59) return new Date(NaN);
+  let instant=wall;
+  for(let i=0;i<4;i++){
+    const shown=kigaliParts(new Date(instant));
+    const shownAsUtc=Date.UTC(+shown.year,+shown.month-1,+shown.day,+shown.hour,+shown.minute,+shown.second,millisecond);
+    const correction=wall-shownAsUtc;
+    if(!correction) break;
+    instant+=correction;
+  }
+  const result=new Date(instant),check=kigaliParts(result);
+  if(+check.year!==year||+check.month!==month||+check.day!==day||+check.hour!==hour||+check.minute!==minute||+check.second!==second) return new Date(NaN);
+  return result;
+};
+U.todayISO = ()=> U.kigaliISO(new Date());
 U.nowISO = ()=> new Date().toISOString();
 U.parseISO = iso=> new Date((iso||U.todayISO())+'T12:00:00');
 U.addDays = (iso,n)=>{ const d=U.parseISO(iso); d.setDate(d.getDate()+n); return U.isoLocal(d); };
@@ -38,7 +74,7 @@ U.DOWL=DOWL; U.DOW1=['M','T','W','T','F','S','S'];
 U.monthLabel = k=>{ const [y,m]=String(k).split('-'); return (MONTHS[+m-1]||'')+' '+y; };
 U.fmtDate = iso=>{ if(!iso) return '—'; const d=U.parseISO(String(iso).slice(0,10)); if(isNaN(d)) return String(iso); return d.getDate()+' '+M3[d.getMonth()]+' '+d.getFullYear(); };
 U.fmtDateShort = iso=>{ if(!iso) return '—'; const d=U.parseISO(String(iso).slice(0,10)); return d.getDate()+' '+M3[d.getMonth()]; };
-U.fmtDT = iso=>{ if(!iso) return '—'; const d=new Date(iso); if(isNaN(d)) return String(iso); return d.getDate()+' '+M3[d.getMonth()]+' · '+pad(d.getHours())+':'+pad(d.getMinutes()); };
+U.fmtDT = iso=>{ if(!iso) return '—'; const raw=String(iso),d=/[T ].*(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(raw)?new Date(raw):U.parseKigaliDateTime(raw); if(isNaN(d)) return String(iso); const p=kigaliParts(d); return (+p.day)+' '+M3[+p.month-1]+' · '+p.hour+':'+p.minute; };
 U.fmtTime = (d,opts)=> new Date(d||Date.now()).toLocaleTimeString('en-GB',Object.assign({hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Africa/Kigali'},opts||{}));
 /* Rwandan numbers are read 07XX-XXX-XXX. The register is typed as ten digits —
    0787055121 — and printed in groups so a number can be read aloud across a bench.
@@ -62,7 +98,7 @@ U.relTime = iso=>{
   if(diff<3600) return Math.floor(diff/60)+'m ago';
   if(diff<86400) return Math.floor(diff/3600)+'h ago';
   if(diff<86400*7) return Math.floor(diff/86400)+'d ago';
-  return U.fmtDate(U.isoLocal(d));
+  return U.fmtDate(U.kigaliISO(d));
 };
 U.fyInfo = (iso, startMonth=6)=>{
   const d=U.parseISO(iso||U.todayISO()); let y=d.getFullYear();

@@ -103,9 +103,9 @@ function lotsView(){
    +UI.card({title:'Expiry health',sub:'Days remaining by lot',icon:'hourglass',body:'<div id="expHealth"></div>'})+'</div></div></div>';
 }
 function monthlyIssues(){
-  const now=new Date(), out=[];
+  const today=U.parseISO(U.todayISO()),out=[];
   for(let i=11;i>=0;i--){
-    const d=new Date(now.getFullYear(),now.getMonth()-i,1);
+    const d=new Date(today.getFullYear(),today.getMonth()-i,1);
     out.push({key:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),label:U.M3[d.getMonth()]});
   }
   return out;

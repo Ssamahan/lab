@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict');
 const {boot}=require('./env');
 (async()=>{
+  // Stable 2026-12 cross-year presentation fixture; dynamic today is exercised separately.
   const {w,dom,go}=await boot('#/roster?month=2026-12',{now:'2026-12-20T12:00:00Z'});
   try{
     const d=w.document,S=w.LS.store,A=w.LS.auth;

@@ -8,6 +8,7 @@
 const {boot,ok,done}=require('./env');
 const tick=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
+  // Stable historical visual fixture; current-date behavior is covered by kigali-clock.js.
   const {w,errors,go}=await boot('#/roster',{now:'2026-11-15T12:00:00Z'});
   const S=w.LS.store, U=w.LSU, SH=w.LS.sheets, doc=w.document;
   const click=el=>{ if(el) el.click(); };

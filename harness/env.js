@@ -25,6 +25,7 @@ async function boot(hash, opts){
     pretendToBeVisual:true, virtualConsole:vc,
     beforeParse(window){
       if(opts.now){
+        /* Deterministic fixture clock only; current-date smoke tests pass their real run-start instant. */
         const NativeDate=window.Date, fixedNow=new NativeDate(opts.now).getTime();
         if(Number.isFinite(fixedNow)){
           class FixedDate extends NativeDate{

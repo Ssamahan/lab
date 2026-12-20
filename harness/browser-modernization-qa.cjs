@@ -15,22 +15,34 @@
  *     CHROMIUM_PATH=/tmp/chromium node harness/browser-modernization-qa.cjs
  *
  * Screenshots and print/XLSX artifacts are written to
- * docs/modernization/visual-evidence/ for review.
+ * docs/modernization/visual-evidence/ (or LAB_QA_OUT when set) for review.
  */
 'use strict';
 const fs=require('node:fs');
 const path=require('node:path');
 const http=require('node:http');
 const assert=require('node:assert/strict');
+const {execFileSync}=require('node:child_process');
 const {chromium}=require('playwright-core');
 const {PDFParse}=require('pdf-parse');
 const readExcel=require('read-excel-file/node');
 const ROOT=path.resolve(__dirname,'..');
-const OUT=path.join(ROOT,'docs/modernization/visual-evidence');
-const FIXED_NOW='2026-10-20T12:00:00Z';
+const OUT=path.resolve(process.env.LAB_QA_OUT||path.join(ROOT,'docs/modernization/visual-evidence'));
+// Stable screenshot fixture only; never use this as a checkpoint or current app date.
+const FIXTURE_CLOCK_UTC='2026-10-20T12:00:00Z';
+const FIXTURE_DATE=FIXTURE_CLOCK_UTC.slice(0,10);
 const BROWSER_TIMEZONE='Africa/Kigali';
 const WEEKLY_FIXTURE_START='2026-10-19';
 const EXECUTION_STARTED_AT_UTC=new Date().toISOString();
+const APPLICATION_VERSION=require('../package.json').version;
+const SOURCE_REFERENCE=(()=>{try{return execFileSync('git',['rev-parse','HEAD'],{cwd:ROOT,encoding:'utf8'}).trim();}catch(_){return 'unavailable';}})();
+const SOURCE_BRANCH=(()=>{try{return execFileSync('git',['branch','--show-current'],{cwd:ROOT,encoding:'utf8'}).trim();}catch(_){return 'unavailable';}})();
+const SOURCE_WORKTREE_MODIFIED=(()=>{try{return !!execFileSync('git',['status','--porcelain'],{cwd:ROOT,encoding:'utf8'}).trim();}catch(_){return null;}})();
+function operationalDateAtUtc(value){
+  const p={};new Intl.DateTimeFormat('en-GB',{timeZone:BROWSER_TIMEZONE,calendar:'gregory',numberingSystem:'latn',year:'numeric',month:'2-digit',day:'2-digit'})
+    .formatToParts(new Date(value)).forEach(item=>{if(item.type!=='literal')p[item.type]=item.value;});
+  return p.year+'-'+p.month+'-'+p.day;
+}
 const AXE_PATH=require.resolve('axe-core/axe.min.js');
 
 const iso=(d)=>d.toISOString().slice(0,10);
@@ -605,7 +617,9 @@ async function runAxe(page,view){
 }
 async function main(){
   fs.mkdirSync(OUT,{recursive:true});
-  fs.writeFileSync(path.join(OUT,'browser-qa-run-status.json'),JSON.stringify({status:'running',startedAtUtc:EXECUTION_STARTED_AT_UTC,fixtureClock:FIXED_NOW},null,2));
+  fs.writeFileSync(path.join(OUT,'browser-qa-run-status.json'),JSON.stringify({status:'running',runStartedAtUtc:EXECUTION_STARTED_AT_UTC,
+    kigaliOperationalDateAtStart:operationalDateAtUtc(EXECUTION_STARTED_AT_UTC),fixtureClockUtc:FIXTURE_CLOCK_UTC,fixtureDate:FIXTURE_DATE,
+    applicationVersion:APPLICATION_VERSION,sourceReference:SOURCE_REFERENCE,sourceBranch:SOURCE_BRANCH,sourceWorktreeModified:SOURCE_WORKTREE_MODIFIED},null,2));
   const binary=process.env.CHROMIUM_PATH||'/tmp/chromium';
   if(!fs.existsSync(binary))throw new Error('CHROMIUM_PATH does not point to a Chromium binary. Install a supported browser locally; do not disable sandboxing.');
   const server=staticServer();await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
@@ -622,7 +636,7 @@ async function main(){
       const NativeDate=window.Date, fixed=new NativeDate(now).getTime(), perfOrigin=performance.now();
       class FixedDate extends NativeDate{constructor(...args){super(...(args.length?args:[fixed]));}static now(){return Math.round(fixed+(performance.now()-perfOrigin));}}
       window.Date=FixedDate;
-    },{initialSeed:seed,travel:travelFixtures,now:FIXED_NOW});
+    },{initialSeed:seed,travel:travelFixtures,now:FIXTURE_CLOCK_UTC});
     await context.route('**/*',async route=>{
       const url=new URL(route.request().url());
       if(url.origin!==origin){externalRequests.push({url:url.origin+url.pathname,resource:route.request().resourceType()});await route.abort('blockedbyclient');return;}
@@ -735,7 +749,7 @@ async function main(){
     await mobile.addInitScript(({initialSeed,travel,now})=>{
       try{if(location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.pathname==='/'){localStorage.setItem('labSystems.v1',JSON.stringify(initialSeed));localStorage.removeItem('labSystems.names.v1');localStorage.setItem('labSystems.travelClearances.local.v1',JSON.stringify(travel));}}catch(_){}
       const NativeDate=window.Date,fixed=new NativeDate(now).getTime(),perfOrigin=performance.now();class FixedDate extends NativeDate{constructor(...args){super(...(args.length?args:[fixed]));}static now(){return Math.round(fixed+(performance.now()-perfOrigin));}}window.Date=FixedDate;
-    },{initialSeed:seed,travel:travelFixtures,now:FIXED_NOW});
+    },{initialSeed:seed,travel:travelFixtures,now:FIXTURE_CLOCK_UTC});
     await mobile.route('**/*',async route=>{const url=new URL(route.request().url());if(url.origin!==origin){externalRequests.push({url:url.origin+url.pathname,resource:route.request().resourceType()});await route.abort('blockedbyclient');return;}await route.continue();});
     const mp=await mobile.newPage();
     mp.on('console',message=>{if(message.type()==='error')consoleErrors.push(message.text());});mp.on('pageerror',error=>pageErrors.push(String(error&&error.stack||error)));
@@ -793,7 +807,7 @@ async function main(){
 
     // Desktop-site mode is a distinct emulation: a mobile device context with a 980 CSS-pixel viewport.
     const desktopSite=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true,serviceWorkers:'block',reducedMotion:'reduce'});
-    await desktopSite.addInitScript(({initialSeed,travel,now})=>{try{if(location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.pathname==='/'){localStorage.setItem('labSystems.v1',JSON.stringify(initialSeed));localStorage.removeItem('labSystems.names.v1');localStorage.setItem('labSystems.travelClearances.local.v1',JSON.stringify(travel));}}catch(_){}const NativeDate=window.Date,fixed=new NativeDate(now).getTime(),perfOrigin=performance.now();class FixedDate extends NativeDate{constructor(...args){super(...(args.length?args:[fixed]));}static now(){return Math.round(fixed+(performance.now()-perfOrigin));}}window.Date=FixedDate;},{initialSeed:seed,travel:travelFixtures,now:FIXED_NOW});
+    await desktopSite.addInitScript(({initialSeed,travel,now})=>{try{if(location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.pathname==='/'){localStorage.setItem('labSystems.v1',JSON.stringify(initialSeed));localStorage.removeItem('labSystems.names.v1');localStorage.setItem('labSystems.travelClearances.local.v1',JSON.stringify(travel));}}catch(_){}const NativeDate=window.Date,fixed=new NativeDate(now).getTime(),perfOrigin=performance.now();class FixedDate extends NativeDate{constructor(...args){super(...(args.length?args:[fixed]));}static now(){return Math.round(fixed+(performance.now()-perfOrigin));}}window.Date=FixedDate;},{initialSeed:seed,travel:travelFixtures,now:FIXTURE_CLOCK_UTC});
     await desktopSite.route('**/*',async route=>{const url=new URL(route.request().url());if(url.origin!==origin){externalRequests.push({url:url.origin+url.pathname,resource:route.request().resourceType()});await route.abort('blockedbyclient');return;}await route.continue();});
     const dp=await desktopSite.newPage();await dp.goto(origin+'/',{waitUntil:'domcontentloaded'});await waitForBoot(dp);
     await dp.evaluate(async()=>{LS.store.init();LS.auth.user={id:'visual-synthetic-admin',username:'synthetic-admin',name:'Synthetic Admin',role:'Admin',staffId:'demo-staff-01',email:'qa@example.invalid'};['auth','landing'].forEach(id=>{const e=document.getElementById(id);if(e)e.hidden=true;});document.getElementById('app').hidden=false;LS.shell.applyTheme();LS.shell.build();await LS.shell.route();});
@@ -1109,10 +1123,16 @@ async function main(){
     const percentile=(values,p)=>{const sorted=values.slice().sort((a,b)=>a-b);return sorted.length?sorted[Math.min(sorted.length-1,Math.ceil(sorted.length*p)-1)]:null;};
     const performanceSummary={source:'LS.shell.timings from local headless Chromium; route module-load/render timings only, not a production or target-device benchmark.',
       perModule:Object.fromEntries(Object.entries(byModule).map(([id,rows])=>[id,{samples:rows.length,loadMsMedian:percentile(rows.map(x=>x.loadMs),.5),loadMsP95:percentile(rows.map(x=>x.loadMs),.95),renderMsMedian:percentile(rows.map(x=>x.renderMs),.5),renderMsP95:percentile(rows.map(x=>x.renderMs),.95)}]))};
-    const timestampProvenance={harnessExecutionStartUtc:EXECUTION_STARTED_AT_UTC,syntheticApplicationClockUtc:FIXED_NOW,browserTimezone:BROWSER_TIMEZONE,
+    const runFinishedAtUtc=new Date().toISOString();
+    const checkpoint={runStartedAtUtc:EXECUTION_STARTED_AT_UTC,runFinishedAtUtc,
+      kigaliOperationalDate:operationalDateAtUtc(runFinishedAtUtc),kigaliOperationalDateAtStart:operationalDateAtUtc(EXECUTION_STARTED_AT_UTC),
+      fixtureDate:FIXTURE_DATE,fixtureClockUtc:FIXTURE_CLOCK_UTC,applicationVersion:APPLICATION_VERSION,sourceReference:SOURCE_REFERENCE,
+      sourceBranch:SOURCE_BRANCH,sourceWorktreeModified:SOURCE_WORKTREE_MODIFIED};
+    const timestampProvenance=Object.assign({},checkpoint,{harnessExecutionStartUtc:EXECUTION_STARTED_AT_UTC,
+      syntheticApplicationClockUtc:FIXTURE_CLOCK_UTC,browserTimezone:BROWSER_TIMEZONE,
       weeklyPdf:{creationDate:weeklyPdfParsed.info.CreationDate||'',modificationDate:weeklyPdfParsed.info.ModDate||'',writtenAtUtc:pdfResult.writtenAtUtc||''},
       monthlyPdf:{creationDate:monthlyPdfParsed.info.CreationDate||'',modificationDate:monthlyPdfParsed.info.ModDate||'',writtenAtUtc:monthlyPdf.writtenAtUtc||''},
-      interpretation:'The fixed application date is a synthetic fixture clock. PDF CreationDate/ModDate are retained as emitted by Chromium/Skia and are not used as source-record dates; the QA process and PDF capture timestamps are recorded separately. No PDF metadata was rewritten.'};
+      interpretation:'The fixtureDate/fixtureClockUtc is a deterministic historical application clock for repeatable synthetic screenshots, not the current date. The checkpoint date is derived from actual UTC process times in Africa/Kigali. PDF CreationDate/ModDate are preserved as emitted by Chromium/Skia and are not source-record dates; no PDF metadata was rewritten.'});
     assert(axeChecks.length>0,'Axe checks were not executed.');
     const axeSummary=axeChecks.map(check=>({view:check.view,passes:check.passes,violations:check.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.totalNodes})),incomplete:check.incomplete}));
     const report={browser:browser.version(),sandboxEnabled:true,unsafeSandboxFlagsUsed:[],origin,syntheticIdentity:identity,
@@ -1124,7 +1144,8 @@ async function main(){
         xlsx:printData.monthSummaries.map(({key,days,svgLength,xlsxBytes})=>({key,days,svgLength,xlsxBytes}))},
       externalRequestsBlocked:externalRequests,consoleErrors,pageErrors,requestFailures};
     fs.writeFileSync(path.join(OUT,'browser-qa-results.json'),JSON.stringify(report,null,2));
-    fs.writeFileSync(path.join(OUT,'browser-qa-run-status.json'),JSON.stringify({status:'completed',startedAtUtc:EXECUTION_STARTED_AT_UTC,completedAtUtc:new Date().toISOString(),report:'browser-qa-results.json'},null,2));
+    fs.writeFileSync(path.join(OUT,'clock-correction-checkpoint.json'),JSON.stringify(checkpoint,null,2));
+    fs.writeFileSync(path.join(OUT,'browser-qa-run-status.json'),JSON.stringify({status:'completed',...checkpoint,report:'browser-qa-results.json'},null,2));
     console.log(JSON.stringify({browser:report.browser,sandboxEnabled:report.sandboxEnabled,identity:report.syntheticIdentity,desktopSite:report.desktopSiteMetrics,
       nativeMobile:report.nativeMobileNavigation,matrixCases:report.measurements.length,documentOverflow:report.measurements.filter(x=>x.horizontalDocumentOverflow).map(x=>({id:x.id,size:x.size,width:x.docWidth,viewport:x.viewport.innerWidth})),
       zoom:report.zoomRecords,zoomEquivalentCases:report.zoomEquivalentViewport.length,print:report.print,protectedIntegrity:report.protectedStateIntegrity,performance:report.performanceSummary,
@@ -1136,4 +1157,7 @@ async function main(){
     await new Promise(resolve=>server.close(resolve));
   }
 }
-main().catch(error=>{try{fs.mkdirSync(OUT,{recursive:true});fs.writeFileSync(path.join(OUT,'browser-qa-run-status.json'),JSON.stringify({status:'failed',startedAtUtc:EXECUTION_STARTED_AT_UTC,failedAtUtc:new Date().toISOString(),failure:error&&error.message||String(error)},null,2));}catch(_){}console.error(error&&error.stack||error);process.exitCode=1;});
+main().catch(error=>{try{fs.mkdirSync(OUT,{recursive:true});const runFailedAtUtc=new Date().toISOString();fs.writeFileSync(path.join(OUT,'browser-qa-run-status.json'),JSON.stringify({status:'failed',runStartedAtUtc:EXECUTION_STARTED_AT_UTC,runFailedAtUtc,
+  kigaliOperationalDateAtStart:operationalDateAtUtc(EXECUTION_STARTED_AT_UTC),kigaliOperationalDate:operationalDateAtUtc(runFailedAtUtc),fixtureDate:FIXTURE_DATE,
+  fixtureClockUtc:FIXTURE_CLOCK_UTC,applicationVersion:APPLICATION_VERSION,sourceReference:SOURCE_REFERENCE,sourceBranch:SOURCE_BRANCH,
+  sourceWorktreeModified:SOURCE_WORKTREE_MODIFIED,failure:error&&error.message||String(error)},null,2));}catch(_){}console.error(error&&error.stack||error);process.exitCode=1;});

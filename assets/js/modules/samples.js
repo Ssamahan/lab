@@ -369,9 +369,9 @@ function tatByLabCard(){
 
 /* Monthly registered vs resulted for referred samples — the honest register, not telemetry. */
 function throughputMini(){
-  const series=[];
+  const series=[],today=U.parseISO(U.todayISO());
   for(let i=11;i>=0;i--){
-    const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-i);
+    const d=new Date(today.getFullYear(),today.getMonth()-i,1);
     const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
     const rows=S.referredSamples().filter(x=>String(x.collectionDate||'').slice(0,7)===key);
     series.push({label:U.M3[d.getMonth()],registered:rows.length,resulted:rows.filter(x=>x.resultedAt).length});
@@ -466,11 +466,10 @@ function labEditor(){
 }
 
 /* ——— Drawer: sample detail + chain of custody ————— */
-/* datetime-local input value in local time, defaulting to "now". */
+/* datetime-local values are institutional wall time in Africa/Kigali. */
 function releaseStamp(s){
-  const d=s&&s.resultedAt?new Date(s.resultedAt):new Date();
-  const pad=n=>String(n).padStart(2,'0');
-  return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+  const d=s&&s.resultedAt?U.parseKigaliDateTime(s.resultedAt):new Date();
+  return U.kigaliDateTimeLocal(d);
 }
 function openSample(id){
   const db=S.db(); const s=db.samples.find(x=>x.id===id); if(!s) return;
@@ -498,7 +497,7 @@ function openSample(id){
             ?'<button class="btn xs" data-name-add>'+UI.ic('plus',11)+' Record a name</button>'
             :patientNameFor(s)],['Patient ID',s.patientId||'—'],['Sex',s.sex||'—'],['Date of birth',s.dob?U.fmtDate(s.dob):'—'],['Age',(s.age!==''&&s.age!=null)?(s.age+' yrs'):'—'],['Origin',s.healthFacility||'—'],['Tests',orderedTests(s).join(' · ')],['Receiving lab',s.hospital||'Ruli DH'],['Collected',U.fmtDate(s.collectionDate)],['Received at reception',s.receivedAt?U.fmtDT(s.receivedAt):'not yet received'],['TAT clock',t.awaitingReception?'not started — starts at reception':(t.startFrom==='reception'?'from the reception stamp':'from collection — this record has no reception stamp')],['Target TAT',(s.tatTargetDays!=null?s.tatTargetDays:S.tatTarget(s.test))+' days'+(s.tatManual?' · set by hand':(S.testNamesOf(s).length>1?' · longest of the '+S.testNamesOf(s).length+' tests on it':' · from '+s.test))]].map(([k,v])=>'<div><div class="eyebrow">'+k+'</div><div class="small" style="margin-top:2px"'+(k==='Patient'?' id="ptCell"':'')+'>'+(k==='Patient'?v:U.esc(v))+'</div></div>').join('')
      +'</div></div>'
-   +'<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="card-title">'+UI.ic('timer',14,'ic')+'Turnaround</div><div class="card-sub">'+(s.resultedAt?'Completed in '+Math.round(t.elapsedH)+'h of a '+Math.round(t.targetH)+'h target':'Due '+U.fmtDate(U.isoLocal(t.dueAt)))+'</div></div>'
+   +'<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="card-title">'+UI.ic('timer',14,'ic')+'Turnaround</div><div class="card-sub">'+(s.resultedAt?'Completed in '+Math.round(t.elapsedH)+'h of a '+Math.round(t.targetH)+'h target':'Due '+U.fmtDate(U.kigaliISO(t.dueAt)))+'</div></div>'
      +'<span class="pill '+(t.breached?'rose':t.ratio>.8?'amber':'teal')+'">'+(t.breached?'Breached':t.ratio>.8?'At risk':'On track')+'</span></div>'
      +'<div class="card-body">'+UI.meter(U.clamp(t.ratio*100,1,100),t.breached?'rose':t.ratio>.8?'amber':'teal',100)+'<div class="row between" style="margin-top:6px"><span class="xs faint">'+Math.round(t.elapsedH)+'h elapsed</span><span class="xs faint">'+Math.round(t.targetH)+'h target</span></div></div></div>'
    +'<div class="card" style="margin-bottom:14px"><div class="card-head"><div><div class="card-title">'+UI.ic('git-branch',14,'ic')+'Chain of custody</div><div class="card-sub">Append-only · actor + timestamp on every handoff</div></div></div><div class="card-body"><div class="custody">'
@@ -598,10 +597,10 @@ function openSample(id){
     /* The release time is whatever the operator confirms — recording a result a
        day late must not turn a compliant turnaround into a breach. */
     const whenEl=panel.querySelector('#resWhen');
-    const when=whenEl&&whenEl.value?new Date(whenEl.value):new Date();
+    const when=whenEl&&whenEl.value?U.parseKigaliDateTime(whenEl.value):new Date();
     if(isNaN(when.getTime())) return UI.toast('The release date is not valid',{type:'warn'});
     if(when.getTime()>Date.now()+60000) return UI.toast('A result cannot be released in the future',{type:'warn'});
-    const releasedIso=when.toISOString(), localDate=U.isoLocal(when);
+    const releasedIso=when.toISOString(), localDate=U.kigaliISO(when);
     const late=Math.abs(Date.now()-when.getTime())>12*3600*1000;
     S.commit(db2=>{ const x=db2.samples.find(y=>y.id===s.id); if(!x) return;
       x.resultValue=raw; x.flag=flag; x.resultedAt=releasedIso; x.resultDate=localDate;
@@ -969,9 +968,9 @@ function newWizard(){
      and is the default. Health centres stay on the list for specimens collected there. */
   const hcs=U.uniq(['Ruli DH'].concat(db.catalog.healthCenters.map(h=>h.name)));
   const hospitals=db.catalog.hospitals.map(h=>h.name).concat(['Ruli DH - GeneXpert']);
-  const now=new Date();
+  const now=U.kigaliParts(new Date());
   const state={step:1,patient:{name:'',pid:'',sex:'Female',dob:'',age:''},tests:[],priority:'Routine',origin:'Ruli DH',hospital:hospitals[0],transporter:'',notes:'',sampleId:'',
-    recvDate:U.todayISO(), recvTime:String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0')};
+    recvDate:U.todayISO(), recvTime:now.hour+':'+now.minute};
   /* What the target will be, stated before the sample is created. The number comes
      from the test itself — blood culture seven days, a viral haemorrhagic fever three
      — so the person registering never types it and two samples of one examination
