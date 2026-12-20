@@ -1,5 +1,5 @@
-/* v6.9.216 — future bookings hold their FIFO position until start; completing
-   an earlier qualifying session shifts the later booking to the next person. */
+/* A qualifying booking is a note, not a FIFO turn. Staff move only after the
+   session is recorded completed; an earlier completed turn can reassign a later booking. */
 const {boot,ok,done}=require('./env');
 const fs=require('fs'), path=require('path');
 const root=path.resolve(__dirname,'..');
@@ -76,7 +76,7 @@ const srcSt=fs.readFileSync(path.join(root,'assets/js/core/store.js'),'utf8');
     return U.daysBetween(prev?(prev.end||prev.start):(S.staffById(id).joinDate),last.start); };
   ok(gap('s4')<gap('s3'),'her earlier wait was the shorter of the two ('+gap('s4')+' vs '+gap('s3')+' days)');
 
-  /* ── 5 · a future booking holds the turn until its start date ────────── */
+  /* ── 5 · a booking holds its place until the session is completed ───── */
   const mon=U.addDays(U.todayISO(),2), end=U.addDays(U.todayISO(),6);
   const orderBeforeBooking=q.map(x=>x.name), managerPosition=orderBeforeBooking.indexOf('Kelvin SAMAHANI');
   w.eval(`LS.store.commit(x=>{ x.trainings.unshift({id:'trMonday',title:'Training booked for Monday',organizer:'RBC',location:'Kigali',
@@ -86,12 +86,20 @@ const srcSt=fs.readFileSync(path.join(root,'assets/js/core/store.js'),'utf8');
   ok(q.map(x=>x.name).join('|')===orderBeforeBooking.join('|'),'the future booking does not change anybody\u2019s place before its start date',q.map(x=>x.name).join('|'));
   ok(q[managerPosition].name==='Kelvin SAMAHANI'&&q[managerPosition].booked,'the manager stays in his place and the upcoming session remains visible');
   ok(q.filter(x=>x.booked).length===1,'nobody else is marked booked');
-  ok(/start date/.test(srcTr)&&/activeQualifyingBooking/.test(srcTr),'the flow explains that a booking changes position only when it starts');
+  ok(/recorded completed/.test(srcTr)&&!/activeQualifyingBooking/.test(srcTr),'the flow keeps booked staff in place until completion');
   U.todayISO=()=>mon;
   await go('#/training'); await tick(320);
   q=queue();
-  ok(q[q.length-1].name==='Kelvin SAMAHANI','once the planned date is reached, the attendee moves to the back',q[q.length-1].name);
-  ok(q[q.length-1].booked,'the started session remains visible in the flow');
+  ok(q.map(x=>x.name).join('|')===orderBeforeBooking.join('|'),'reaching the start date alone leaves the queue unchanged',q.map(x=>x.name).join('|'));
+  ok(q[managerPosition].booked,'the started session remains visible in the flow');
+  U.todayISO=()=>U.addDays(end,1);
+  await go('#/training'); await tick(320);
+  q=queue();
+  const managerRow=q.find(x=>x.name==='Kelvin SAMAHANI');
+  const managerData=w.LS.modules.training.fifoData().find(x=>x.s.id==='s1');
+  ok(managerData&&managerData.last&&managerData.last.title==='Training booked for Monday',
+     'the attendee\'s training becomes a completed FIFO turn only after the end date');
+  ok(managerRow&&!managerRow.booked,'a completed training is no longer shown as a booking');
   U.todayISO=()=>today;
   await go('#/training'); await tick(320);
 

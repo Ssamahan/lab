@@ -5,6 +5,7 @@
 'use strict';
 const U=window.LSU, UI=LS.ui, C=LS.charts, S=LS.store;
 const M={}; LS.modules.training=M;
+const MIXED_AUDIENCE='managerAndStaff';
 let rootEl=null, tab='fifo', q='';
 
 /* In-house sessions held at Ruli DH do not reset a person's place in the queue:
@@ -12,15 +13,16 @@ let rootEl=null, tab='fifo', q='';
    training counts as "training attended". An on-site session is still recorded and
    still appears in the registry — it just is not a turn served. */
 const isInHouse=t=>/ruli/i.test(String((t&&t.location)||'')) || /^in-?house$/i.test(String((t&&t.type)||''));
-/* A session is worth a turn in the queue only when it is intended for the lab team,
-   held away from Ruli DH, and runs three days or longer. Post-specific sessions, a
-   one- or two-day briefing, and in-house sessions do not move anybody's place. */
+/* A session is worth a turn in the queue when it is intended for the lab team,
+   held away from Ruli DH, and runs three days or longer. A session aimed only at one
+   post is not a FIFO turn; the mixed manager-and-staff audience is a team session. */
 const trainingDays=t=>{
   if(!t||!t.start) return 0;
   const end=t.end||t.start;
   return Math.max(1,U.daysBetween(t.start,end)+1);
 };
-const countsForFifo=t=>t&&t.labTraining!==false && !t.audience && !isInHouse(t) && trainingDays(t)>=3;
+const postSpecificTraining=t=>!!(t&&t.audience&&t.audience!==MIXED_AUDIENCE);
+const countsForFifo=t=>t&&t.labTraining!==false && !postSpecificTraining(t) && !isInHouse(t) && trainingDays(t)>=3;
 const MIN_COUNTING_DAYS=3;
 /* Attendance is a recorded decision, not inferred from a scheduled date. Legacy
    records without a status retain their historic interpretation after their end. */
@@ -73,7 +75,7 @@ const certPill=t=>certGiven(t)?'<span class="pill teal">'+UI.ic('badge-check',10
 const trainerName=t=>String(t&&t.trainer||'').trim();
 const trainerSuffix=t=>{const name=trainerName(t);return name?' · Trainer: '+U.esc(name):'';};
 function scope(){
-  return S.db().trainings.filter(t=>!q || [t.title,t.trainer,t.organizer,t.location,t.facilityName,t.facilityType,t.fieldCatchment,t.start,t.end,(t.fieldCenters||[]).join(' '),(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join(' ')].join(' ').toLowerCase().indexOf(q.toLowerCase())>=0);
+  return S.db().trainings.filter(t=>!q || [t.title,t.trainer,t.organizer,t.location,t.facilityName,t.facilityType,t.fieldCatchment,audienceLabel(t),t.start,t.end,(t.fieldCenters||[]).join(' '),(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join(' ')].join(' ').toLowerCase().indexOf(q.toLowerCase())>=0);
 }
 function kpis(){
   const db=S.db(),active=S.activeStaff(),today=U.todayISO(),fy=U.fyInfo(today);
@@ -134,8 +136,7 @@ const bookedFor=id=>S.db().trainings
   .filter(t=>(t.attendees||[]).includes(id) && !cancelledTraining(t) && !completedTraining(t) && String(t.end||t.start)>=U.todayISO())
   .sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0]||null;
 const bookingQueueNote=t=>!countsForFifo(t)?'This booking does not change FIFO order'
-  :String(t.start||'')>U.todayISO()?'Keeps this queue position until the start date'
-  :'The session has started; the turn is at the back while it is underway';
+  :'Keeps this queue position until the session is recorded completed';
 /* Two people who went to the same session are level on days served, so the earlier
    history separates them: the number of days each of them had waited to reach that
    shared session. The one with the fewer days goes first — they were served sooner
@@ -158,15 +159,12 @@ function fifoData(){
     const why=!lastAny?null
       :countsForFifo(lastAny)?null
       :lastAny.labTraining===false?'not intended for lab staff — does not count'
+      :postSpecificTraining(lastAny)?'aimed at one post — does not count'
       :isInHouse(lastAny)?'held at Ruli DH — does not count'
       :trainingDays(lastAny)<=2?'only '+trainingDays(lastAny)+' day'+(trainingDays(lastAny)===1?'':'s')+' — does not count'
       :null;
-    const today=U.todayISO();
-    const activeQualifyingBooking=S.db().trainings.filter(t=>(t.attendees||[]).includes(s.id)&&countsForFifo(t)
-      &&!cancelledTraining(t)&&!completedTraining(t)&&String(t.start||'')<=today&&String(t.end||t.start)>=today)
-      .sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0]||null;
     return {s,last,days,all,lastAny,why,count:all.length,
-      counted:all.filter(countsForFifo).length,booked:bookedFor(s.id),activeQualifyingBooking,gap:previousGap(s,last)}; });
+      counted:all.filter(countsForFifo).length,booked:bookedFor(s.id),gap:previousGap(s,last)}; });
   /* The manager-confirmed order is the starting queue until the register has a
      qualifying completed turn. Keep it by both stable ID and name: imported stores
      may use a different ID for the same staff member. */
@@ -186,10 +184,8 @@ function fifoData(){
   };
   const hasCompletedTurns=all.some(x=>x.last);
   return all.sort((a,b)=>{
-    /* A session moves its attendees behind the waiting queue only once it starts. */
-    const activeA=!!a.activeQualifyingBooking,activeB=!!b.activeQualifyingBooking;
-    if(activeA!==activeB)return activeA?1:-1;
-    if(activeA&&activeB)return String(a.activeQualifyingBooking.start).localeCompare(String(b.activeQualifyingBooking.start))||managerOrder(a,b);
+    /* A booking remains a note on the queue, not a turn. Only completed attendance
+       moves its attendee; reaching the scheduled start date alone is not enough. */
     if(!hasCompletedTurns)return managerOrder(a,b);
     /* A reconciled turn is newer than imported baseline history; order those turns
        by their completion dates so the most recently served staff wait at the back. */
@@ -270,8 +266,8 @@ function fifoView(){
       tools:'<button class="btn sm" data-flow-download>'+UI.ic('download',13)+'Download flow</button> <button class="btn sm primary" data-schedule>'+UI.ic('plus',13)+'Schedule training</button>',
       body:'<details class="training-fifo-help"><summary>How the FIFO queue works</summary>'
         +'<div class="training-fifo-help-content"><p><b>Rotation.</b> The manager-confirmed order is the starting queue until a qualifying completed turn is on file. After that, the longest current wait leads; staff who shared a session are ordered by the shorter wait they had before it. A new staff member’s wait starts on their join date.</p>'
-        +'<p><b>Upcoming sessions.</b> A future booking stays visible but does not move its attendee before the planned start date. If that attendee takes an earlier qualifying turn first, the later booking passes to the next eligible person and the handoff is audited.</p>'
-        +'<p><b>What counts.</b> A turn is a lab-team training held externally for at least three days. Shorter, post-specific, non-lab or in-house sessions do not change queue order. Once a qualifying session starts, its attendees move to the back while it is underway.</p>'
+        +'<p><b>Upcoming sessions.</b> A booking stays visible but does not move anyone in the queue until the session is recorded completed. If an attendee completes an earlier qualifying turn first, a later booking can pass to the next person and the handoff is audited.</p>'
+        +'<p><b>What counts.</b> A turn is a lab-team training held externally for at least three days. A completed manager-and-staff session counts for its recorded attendees; a session aimed only at one post, a short or non-lab session, and an in-house session do not change queue order. Scheduled sessions auto-complete after their end date unless held, so verify attendance.</p>'
         +'<p><b>Starting order.</b> Patrick, Bernadette and Claudine lead the manager-confirmed queue. Later qualifying turns update it.</p></div></details>'
         +'<div class="fifo-flow">'+all.map((x,i)=>{ const pct=Math.min(100,x.days/365*100);
         const isNext=i===0;
@@ -311,8 +307,8 @@ function registryView(){
   });
   return '<div class="grid-12"><div class="c12"><div class="card table-card"><div class="toolbar"><div class="searchbox">'+UI.ic('search',15)+'<input class="input" id="trSearch" value="'+U.esc(q)+'" placeholder="Search training, year, organizer, trainer, attendee…"></div><span class="grow"></span><button class="btn sm" data-export>'+UI.ic('download',13)+'Export register</button><button class="btn primary sm" data-schedule>'+UI.ic('plus',13)+'Schedule training</button></div>'
    +'<div class="dt-scroll training-registry-scroll"><table class="dt training-registry"><thead><tr><th>Training</th><th>Organizer</th><th class="hide-sm">Location</th><th>Dates</th><th>Attendees</th><th>Certificate</th><th></th></tr></thead><tbody>'
-   +list.map(t=>{ const names=(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).filter(Boolean);
-      return '<tr data-tr="'+t.id+'"><td><div class="primary-cell"><b>'+U.esc(t.title)+'</b><small>'+U.esc(statusLabel(t))+(t.labTraining===false?' · non-lab · no FIFO turn':'')+(t.audienceLabel?' · aimed at the '+U.esc(t.audienceLabel.toLowerCase()):'')+(t.fromLeave?' · from leave record':'')+trainerSuffix(t)+'</small></div></td>'
+   +list.map(t=>{ const names=(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).filter(Boolean),aud=audienceLabel(t);
+      return '<tr data-tr="'+t.id+'"><td><div class="primary-cell"><b>'+U.esc(t.title)+'</b><small>'+U.esc(statusLabel(t))+(t.labTraining===false?' · non-lab · no FIFO turn':'')+(aud?' · aimed at the '+U.esc(aud.toLowerCase()):'')+(t.fromLeave?' · from leave record':'')+trainerSuffix(t)+'</small></div></td>'
       +'<td class="small" data-label="Organizer">'+U.esc(t.organizer||'—')+'</td><td class="small hide-sm truncate" data-label="Location" style="max-width:130px">'+U.esc(t.location||'—')+(t.trainingSetting==='field'?'<br><span class="faint">'+U.esc(t.fieldScope==='all'?'Field · all health centres':'Field · '+(t.fieldCenters||[]).join(', '))+'</span>':t.facilityName?'<br><span class="faint">'+U.esc(t.facilityName)+'</span>':'')+'</td>'
       +'<td class="num" data-label="Dates">'+U.esc(U.fmtDate(t.start))+(t.end&&t.end!==t.start?' – '+U.esc(U.fmtDate(t.end)):'')+'</td>'
       +'<td data-label="Attendees" title="'+U.esc(names.join(', '))+'"><div class="avatar-stack">'+names.slice(0,3).map(n=>U.avatar(n,'sm')).join('')+(names.length>3?'<span class="avatar sm" style="background:var(--surface-3);color:var(--text-muted)">+'+(names.length-3)+'</span>':'')+'</div></td>'
@@ -364,7 +360,7 @@ function trainingDrawer(id){
   const t=S.db().trainings.find(x=>x.id===id); if(!t) return;
   const names=(t.attendees||[]).map(a=>S.staffById(a)).filter(Boolean);
   UI.drawer({title:t.title,eyebrow:'Training record',sub:(t.organizer||'Internal')+' · '+U.fmtDate(t.start),body:
-    '<div class="row wrap" style="gap:6px;margin-bottom:14px"><span class="pill slate">'+U.esc(statusLabel(t))+'</span>'+certPill(t)+(t.labTraining===false?'<span class="pill slate">non-lab · no turn served</span>':isInHouse(t)?'<span class="pill amber">in-house · does not count for FIFO</span>':'')+'<span class="pill slate">'+(t.end&&t.end!==t.start?U.daysBetween(t.start,t.end)+1+' days':'1 day')+'</span><span class="pill gold">'+U.esc(t.location||'—')+'</span></div>'
+    '<div class="row wrap" style="gap:6px;margin-bottom:14px"><span class="pill slate">'+U.esc(statusLabel(t))+'</span>'+certPill(t)+(audienceLabel(t)?'<span class="pill amber">Aimed at '+U.esc(audienceLabel(t))+'</span>':'')+(postSpecificTraining(t)?'<span class="pill slate">post-specific · no FIFO turn</span>':t.labTraining===false?'<span class="pill slate">non-lab · no turn served</span>':isInHouse(t)?'<span class="pill amber">in-house · does not count for FIFO</span>':'')+'<span class="pill slate">'+(t.end&&t.end!==t.start?U.daysBetween(t.start,t.end)+1+' days':'1 day')+'</span><span class="pill gold">'+U.esc(t.location||'—')+'</span></div>'
     +(trainerName(t)?'<div class="card pad" style="margin-bottom:14px"><div class="eyebrow">Trainer</div><div class="small strong">'+U.esc(trainerName(t))+'</div></div>':'')
     +(t.trainingSetting==='field'?'<div class="card pad" style="margin-bottom:14px"><div class="eyebrow">Field-based training</div><div class="small strong">'+U.esc(t.fieldScope==='all'?'All health centres in the catchment':(t.fieldCenters||[]).join(', ')||'Centres not recorded')+'</div><div class="xs faint">'+U.esc(t.fieldCatchment||'Catchment not recorded')+'</div></div>':'')
     +(t.facilityName?'<div class="card pad" style="margin-bottom:14px"><div class="eyebrow">Host facility</div><div class="small strong">'+U.esc(t.facilityName)+'</div><div class="xs faint">'+U.esc(t.facilityType||'Facility')+' · '+U.esc(t.location||'Location not recorded')+'</div><a class="btn sm" style="margin-top:8px" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent(t.facilityName+' '+(t.location||'')+' Rwanda')+'">Find on Google Maps ↗</a><div class="hint">Confirm the correct result in Google Maps; the name has not been verified automatically.</div></div>':'')
@@ -391,13 +387,29 @@ function trainingDrawer(id){
       };
       panel.querySelector('[data-print]').onclick=()=>{ U.printDoc('Training attendance — '+t.title,'<table><thead><tr><th>#</th><th>Name</th><th>Role</th><th>Signature</th></tr></thead><tbody>'+names.map((s,i)=>'<tr><td>'+(i+1)+'</td><td>'+U.esc(s.name)+'</td><td>'+U.esc(s.role)+'</td><td style="width:120px"></td></tr>').join('')+'</tbody></table>',{meta:'<span>'+U.esc(t.organizer||'')+'</span>'+(trainerName(t)?'<span>Trainer: '+U.esc(trainerName(t))+'</span>':'')+'<span>'+U.fmtDate(t.start)+'</span>'}); }; }});
 }
-/* Training that is aimed at a post — the manager, the quality manager, the
-   safety officer — is not a turn in the queue: it goes to the person who holds
-   the post, and their name is ticked for them. */
+/* A session aimed only at one post is not a FIFO turn. A mixed manager-and-staff
+   session is a lab-team session, so its recorded attendees serve a turn when the
+   ordinary lab / venue / duration criteria are met. */
 const AUDIENCE=[['','Everybody on the establishment'],
-  ['manager','Laboratory Manager'],['qualityManager','Lab Quality Manager'],
-  ['safetyOfficer','Lab Safety Officer']];
+  ['manager','Laboratory Manager'],[MIXED_AUDIENCE,'Laboratory Manager & other lab staff'],
+  ['qualityManager','Lab Quality Manager'],['safetyOfficer','Lab Safety Officer']];
 function holderOf(key){ return key?S.activeStaff().find(x=>S.dutyKeyOf(x)===key):null; }
+const holderForAudience=key=>holderOf(key===MIXED_AUDIENCE?'manager':key);
+const audienceLabel=t=>{
+  const key=typeof t==='string'?t:String(t&&t.audience||'');
+  if(!key)return '';
+  const stored=typeof t==='object'&&t&&String(t.audienceLabel||'').trim();
+  return stored||((AUDIENCE.find(a=>a[0]===key)||[])[1]||key);
+};
+const audienceNote=(key,holder)=>{
+  if(key===MIXED_AUDIENCE)return holder
+    ?'Mixed session: '+holder.name+' is preselected as the Lab Manager; keep checked only people who actually attended, and tick any other staff who attended. Qualifying completed sessions count for recorded attendees.'
+    :'Mixed session: select the Lab Manager and the other staff who actually attended below. Qualifying completed sessions count for recorded attendees.';
+  if(key)return holder
+    ?'Post-specific session: '+holder.name+' is preselected; keep only actual attendees selected. This session does not count as a FIFO turn.'
+    :'Post-specific session; no active holder is assigned. Verify actual attendees; this session does not count as a FIFO turn.';
+  return 'Select only staff who actually attended. A booking does not change FIFO order until the session is recorded completed.';
+};
 function scheduleModal(id, opts){
   if(!LS.auth.guard('edit')) return;
   opts=opts||{};
@@ -440,7 +452,7 @@ function scheduleModal(id, opts){
      +'<div class="field span2"><label for="trLabTraining">Intended for laboratory staff?</label><select class="select" id="trLabTraining"><option value="yes"'+(!t||t.labTraining!==false?' selected':'')+'>Yes · laboratory training</option><option value="no"'+(t&&t.labTraining===false?' selected':'')+'>No · non-lab training</option></select><div class="hint">Non-lab training stays in the registry and financial records and makes attendees unavailable on its dates, but does not affect FIFO rotation. Existing records default to laboratory training until changed.</div></div>'
      +'<div class="field span2"><label>Aimed at</label><select class="select" id="trAudience">'
        +AUDIENCE.map(([k,l])=>'<option value="'+k+'"'+((t?(t.audience||''):'')===k?' selected':'')+'>'+U.esc(l)+'</option>').join('')+'</select>'
-       +'<div class="xs faint" style="margin-top:4px" id="trAudienceNote">A post-based session goes to the person who holds the post — they skip the FIFO queue, exactly as the manager does.</div></div>'
+       +'<div class="xs faint" style="margin-top:4px" id="trAudienceNote">Select only staff who actually attended. A booking does not change FIFO order until the session is recorded completed.</div></div>'
      +'<div class="field span2"><label>Attendees</label><div style="display:flex;flex-wrap:wrap;gap:6px">'
        +everyone.map(s=>'<label class="row gap-sm" style="padding:5px 9px;border:1px solid var(--border);border-radius:8px;cursor:pointer"><input type="checkbox" data-att value="'+s.id+'" style="accent-color:#C9A84C"'+(att.indexOf(s.id)>=0?' checked':'')+'><span class="xs">'+U.esc(s.name)+(s.status!=='active'?' <span class="faint">· left</span>':'')+'</span></label>').join('')+'</div></div>'
      +'<div class="field span2"><label>Description</label><textarea class="textarea" id="trDesc" placeholder="Objectives or competencies covered">'+U.esc(t?(t.description||t.note||''):'')+'</textarea></div>'
@@ -460,19 +472,27 @@ function scheduleModal(id, opts){
         el.querySelector('#trDays').value=n?String(n):''; };
       ['#trStart','#trEnd'].forEach(k=>{ const f=el.querySelector(k); f.onchange=recap; f.oninput=recap; });
       recap();
-      /* choosing a post ticks the person who holds it, and nobody else is
-         assumed to be attending a session that was not aimed at them */
+      /* Single-post sessions preselect only the holder. The mixed audience preselects
+         the Lab Manager but keeps other manually selected attendees intact. */
       const aud=el.querySelector('#trAudience');
-      if(aud) aud.onchange=()=>{
-        const holder=holderOf(aud.value);
-        el.querySelectorAll('[data-att]').forEach(cb=>{ cb.checked = holder? cb.value===holder.id : cb.checked; });
+      if(aud){
+        const updateAudience=()=>{
+          const holder=holderForAudience(aud.value);
+          if(aud.value===MIXED_AUDIENCE){
+            if(holder) el.querySelectorAll('[data-att]').forEach(cb=>{ if(cb.value===holder.id) cb.checked=true; });
+          }else{
+            el.querySelectorAll('[data-att]').forEach(cb=>{ cb.checked = holder? cb.value===holder.id : cb.checked; });
+          }
+          const note=el.querySelector('#trAudienceNote');
+          if(note) note.textContent=audienceNote(aud.value,holder);
+          const titleEl=el.querySelector('#trTitle');
+          if(holder && titleEl && !titleEl.value.trim())
+            titleEl.value='Role training · '+((AUDIENCE.find(a=>a[0]===aud.value)||[])[1]||'');
+        };
+        aud.onchange=updateAudience;
         const note=el.querySelector('#trAudienceNote');
-        if(note) note.textContent=holder?('Goes to '+holder.name+' — the post holder is ticked and does not wait in the queue.')
-          :'A post-based session goes to the person who holds the post — they skip the FIFO queue, exactly as the manager does.';
-        const titleEl=el.querySelector('#trTitle');
-        if(holder && titleEl && !titleEl.value.trim())
-          titleEl.value='Role training · '+((AUDIENCE.find(a=>a[0]===aud.value)||[])[1]||'');
-      };
+        if(note) note.textContent=audienceNote(aud.value,holderForAudience(aud.value));
+      }
       el.querySelector('[data-save]').onclick=()=>{
         const title=el.querySelector('#trTitle').value.trim();
         if(!title) return UI.toast('Give the training a title',{type:'warn'});
@@ -536,7 +556,7 @@ function wireBody(){
   r.querySelectorAll('[data-schedule]').forEach(b=>b.onclick=()=>scheduleModal());
   r.querySelectorAll('[data-history]').forEach(b=>b.onclick=()=>scheduleModal(null,{history:true}));
   r.querySelectorAll('[data-export]').forEach(b=>b.onclick=()=>{
-    const rows=[['Title','Trainer','Organizer','Funding partner','Location','Host facility type','Host facility name','Training setting','Catchment','Health centres covered','Start','End','Attendees','Certificate','Intended for lab staff','Counts for FIFO']].concat(S.db().trainings.map(t=>[t.title,trainerName(t),t.organizer,t.fundingPartner||'',t.location,t.facilityType||'',t.facilityName||'',t.trainingSetting==='field'?'Field-based':'Single venue / other',t.trainingSetting==='field'?t.fieldCatchment||'':'',t.trainingSetting==='field'?(t.fieldScope==='all'?'All health centres':(t.fieldCenters||[]).join('; ')):'',t.start,t.end,(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join('; '),certLabel(t),t.labTraining===false?'no':'yes',countsForFifo(t)?'yes':'no']));
+    const rows=[['Title','Trainer','Organizer','Funding partner','Location','Host facility type','Host facility name','Training setting','Catchment','Health centres covered','Start','End','Attendees','Certificate','Intended for lab staff','Audience','Counts for FIFO']].concat(S.db().trainings.map(t=>[t.title,trainerName(t),t.organizer,t.fundingPartner||'',t.location,t.facilityType||'',t.facilityName||'',t.trainingSetting==='field'?'Field-based':'Single venue / other',t.trainingSetting==='field'?t.fieldCatchment||'':'',t.trainingSetting==='field'?(t.fieldScope==='all'?'All health centres':(t.fieldCenters||[]).join('; ')):'',t.start,t.end,(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join('; '),certLabel(t),t.labTraining===false?'no':'yes',audienceLabel(t),countsForFifo(t)?'yes':'no']));
     U.exportCSV('training-register-'+U.todayISO()+'.csv',rows,{title:'Training registry',actor:LS.auth.user.name}); UI.toast('Training register exported',{type:'ok'});
   });
   r.querySelectorAll('[data-tr]').forEach(tr=>tr.onclick=()=>trainingDrawer(tr.dataset.tr));
