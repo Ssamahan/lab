@@ -116,6 +116,14 @@ function codeAt(plan,name,iso){
     &&codeAt(june,monTueHolder.name,'2027-06-18')==='D',
     'after Monday–Tuesday nights, the worker rests Wednesday–Thursday and returns Friday');
 
+  const trainees=['Kelvin SAMAHANI','Patrick ISHIMWE'].map(name=>S.staffByName(name));
+  S.db().trainings.push({id:'test-training-jan2027',title:'Test scheduled training',
+    start:'2027-01-10',end:'2027-01-15',status:'scheduled',attendees:trainees.map(person=>person.id)});
+  const savedJanuary={label:'Existing January plan',dates:['2027-01-10'],staff:[
+    {id:trainees[0].id,name:trainees[0].name,codes:['D']}
+  ],meta:{official:true}};
+  S.db().workingPlans['2027-01']={primary:savedJanuary,versions:[]};
+  const savedJanuaryBefore=JSON.stringify(savedJanuary);
   const december=S.buildPlan('2026-12');
   S.db().workingPlans['2026-12']={primary:december,versions:[]};
   const carryDate='2027-01-04',carryIndex=december.dates.indexOf(carryDate);
@@ -140,6 +148,14 @@ function codeAt(plan,name,iso){
     'January 1–7 carries every December cell unchanged, including blanks ('+carryChanges.join(', ')+')');
   ok(!leaveConflict||codeAt(january,leaveConflict.name,carryDate)===leaveConflict.codes[carryIndex],
     'a later leave overlay does not repaint a date already owned by the December plan');
+  ok(trainees.every(person=>['2027-01-10','2027-01-11','2027-01-12','2027-01-13','2027-01-14','2027-01-15']
+    .every(iso=>codeAt(january,person.name,iso)==='TR')),
+    'a new January draft records Kelvin and Patrick as TR for every scheduled training day');
+  ok(trainees.every(person=>!['2027-01-10','2027-01-11','2027-01-12','2027-01-13','2027-01-14','2027-01-15']
+    .some(iso=>['D','N','DN'].includes(codeAt(january,person.name,iso)))),
+    'training attendees receive no day or night duty during the recorded session');
+  ok(JSON.stringify(S.db().workingPlans['2027-01'].primary)===savedJanuaryBefore,
+    'generating the training-aware draft leaves the already saved January plan unchanged');
   const newYearIndex=january.dates.indexOf('2027-01-01');
   const newYearDayWorkers=january.staff.filter(r=>r.codes[newYearIndex]==='D');
   const newYearNightWorkers=january.staff.filter(r=>r.codes[newYearIndex]==='N');

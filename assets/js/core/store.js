@@ -428,6 +428,12 @@ function generatePlan(monthKey, seedDB){
     return l?S.leaveCode(l.type):null;
   };
   const onLeave=(name,iso)=>!!leaveOn(name,iso);
+  const trainingOn=(person,iso)=>(seedDB.trainings||[]).some(t=>{
+    const status=String(t&&t.status||'').trim().toLowerCase();
+    return !!t&&!t.deleted&&!/^(cancelled|canceled|postponed)$/.test(status)
+      &&!!t.start&&iso>=t.start&&iso<=String(t.end||t.start)
+      &&(t.attendees||[]).includes(person.id);
+  });
   /* A public holiday is a department rest day. Weekday holiday shifts are
      assigned separately from the surrounding night blocks; weekend coverage
      continues to use the regular weekend rota. */
@@ -601,7 +607,7 @@ function generatePlan(monthKey, seedDB){
     if(!nightEligible(s)||!Array.isArray(block)||!block.length) return false;
     const cap=nightCap(s);
     if(block.length>cap||block.some((iso,i)=>i>0&&U.addDays(block[i-1],1)!==iso)) return false;
-    if(!block.every(iso=>!onLeave(s.name,iso))) return false;
+    if(!block.every(iso=>!onLeave(s.name,iso)&&!trainingOn(s,iso))) return false;
     /* The first thirty days are day shifts. A weekday holiday night belongs to a
        real block, and its day worker must be somebody else. */
     if(block.some(iso=>isNewcomerAt(s,iso)||holidayDay[iso]===s.name)) return false;
@@ -657,7 +663,8 @@ function generatePlan(monthKey, seedDB){
          nights, the newest names are asked rather than leaving the weekend open —
          the department runs day and night at the weekend, and an uncovered night is
          worse than a newcomer on it */
-      const own=weekendTechnologist.filter(s=>eligible(s)&&wkDays.every(iso=>!onLeave(s.name,iso)))[0];
+      const own=weekendTechnologist.filter(s=>eligible(s)
+        &&wkDays.every(iso=>!onLeave(s.name,iso)&&!trainingOn(s,iso)))[0];
       if(own){
         /* she takes Saturday and Sunday, day and night, on `DN` — and she is the
            only person on the roster ever given `DN` */
@@ -670,7 +677,7 @@ function generatePlan(monthKey, seedDB){
         const fri=week.filter(iso=>U.dow(iso)===4)[0];
         const friNight=fri?nights[fri]:null;
         const free=staff.filter(s=>!s.weekendOnly && s.pattern!=='manager' && !isActing(s)
-          && eligible(s) && wkDays.every(iso=>!onLeave(s.name,iso)));
+          && eligible(s) && wkDays.every(iso=>!onLeave(s.name,iso)&&!trainingOn(s,iso)));
         const dayPick=free.filter(s=>crew.indexOf(s)<0 && s.name!==friNight)[0]
           || free.filter(s=>s.name!==friNight)[0] || free[0] || null;
         const nightPool=crew.filter(s=>s!==dayPick && s.name!==friNight && canTake(s,wkDays));
@@ -678,7 +685,7 @@ function generatePlan(monthKey, seedDB){
           /* nobody on the normal night rota can take the weekend: ask the rest of the
              bench, newcomers included, so the two nights are covered */
           staff.filter(s=>s!==dayPick && s.name!==friNight && !s.weekendOnly && s.pattern!=='manager'
-            && wkDays.every(iso=>!onLeave(s.name,iso)) && canTake(s,wkDays)))
+            && wkDays.every(iso=>!onLeave(s.name,iso)&&!trainingOn(s,iso)) && canTake(s,wkDays)))
           .sort((a,b)=>loadOf(a)-loadOf(b))[0] || null;
         if(dayPick){
           wkDays.forEach(iso=>{
@@ -734,7 +741,7 @@ function generatePlan(monthKey, seedDB){
         return (early&&senior.length)?senior:list;
       };
       const allBench=staff.filter(s=>!s.weekendOnly && (s.pattern!=='manager'||s.worksHolidays)
-        && !isNewcomerAt(s,iso) && !onLeave(s.name,iso));
+        && !isNewcomerAt(s,iso) && !onLeave(s.name,iso)&&!trainingOn(s,iso));
       /* Keep the breathing space around an earlier holiday day shift where another
          eligible worker is available; coverage wins only if that leaves no choice. */
       const restedBench=allBench.filter(s=>!(restOff[s.name]||{})[iso]&&!(restRbw[s.name]||{})[iso]);
@@ -998,6 +1005,8 @@ function generatePlan(monthKey, seedDB){
       /* the days before somebody's first day are hatched, not blank: the sheet says
          “not yet employed” rather than “at home” */
       if(!joinedBy(s,iso)){ grid[s.name][di]='BE'; return; }
+      /* The attendance register makes the trainee unavailable in a new draft. */
+      if(trainingOn(s,iso)){ grid[s.name][di]='TR'; return; }
       if(weekend){
         /* only the people actually rostered carry a code at the weekend; every
            other weekend cell stays blank */
