@@ -87,6 +87,49 @@ const {boot}=require('./env');
     assert.equal(after,before,'all projections leave the authoritative saved schedule unchanged');
     assert.equal(generated,0,'view changes never invoke schedule generation');
     assert.equal(saved,0,'view changes never save or publish schedule data');
-    console.log('working-plan-presentation: date grouping, accessible projections, keyboard navigation and no schedule side effects passed');
+
+    const trainingPeople=[
+      S.staffByName('Kelvin SAMAHANI')||{id:'presentation-kelvin',name:'Kelvin SAMAHANI',role:'Lab Manager',status:'active'},
+      S.staffByName('Patrick ISHIMWE')||{id:'presentation-patrick',name:'Patrick ISHIMWE',role:'Lab Technician',status:'active'}
+    ];
+    trainingPeople.forEach(person=>{if(!S.staffById(person.id))S.db().staff.push(person);});
+    const trainingDates=[];for(let day=1;day<=31;day++)trainingDates.push('2027-01-'+String(day).padStart(2,'0'));
+    for(let day=1;day<=7;day++)trainingDates.push('2027-02-'+String(day).padStart(2,'0'));
+    const januaryPlan={label:'Synthetic official January plan',dates:trainingDates,staff:[
+      {id:trainingPeople[0].id,name:'Kelvin SAMAHANI',codes:trainingDates.map(date=>date==='2027-01-10'?'':date>='2027-01-11'&&date<='2027-01-15'?'D':'OFF')},
+      {id:trainingPeople[1].id,name:'Patrick ISHIMWE',codes:trainingDates.map(date=>date==='2027-01-10'?'':date==='2027-01-11'?'OFF':date>='2027-01-12'&&date<='2027-01-15'?'D':'OFF')}
+    ],meta:{period:'January 2027',official:true}};
+    S.db().workingPlans['2027-01']={primary:januaryPlan,versions:[]};
+    S.db().trainings.push({id:'presentation-training-2027',title:'Synthetic scheduled training',start:'2027-01-10',end:'2027-01-15',status:'scheduled',attendees:trainingPeople.map(person=>person.id)});
+    const januaryBefore=JSON.stringify(januaryPlan),decemberBefore=JSON.stringify(S.db().workingPlans['2026-12']);
+
+    await go('#/roster?month=2026-12');
+    const upcoming=d.querySelector('[data-plan-training-note]');
+    assert(upcoming&&/Kelvin SAMAHANI/.test(upcoming.textContent)&&/Patrick ISHIMWE/.test(upcoming.textContent),
+      'the December view calls out both attendees for training just beyond its 7 January range');
+    const openJanuary=upcoming.querySelector('[data-open-month="2027-01"]');
+    assert(openJanuary,'the adjacent scheduled session links to the saved January plan');
+    openJanuary.click();
+    assert.match(d.querySelector('.cal-month-heading').textContent,/January 2027/,'the training callout opens the existing January plan');
+    const januaryRows=[...d.querySelectorAll('.cal tbody tr[data-plan-row]')];
+    const rowFor=name=>januaryRows.find(row=>row.querySelector('.staff-cell .nm').textContent.includes(name));
+    const managerRow=rowFor('Kelvin SAMAHANI'),patrickRow=rowFor('Patrick ISHIMWE');
+    assert(managerRow&&patrickRow,'both scheduled attendees are present in the January plan');
+    const markedTrainingDays=[...d.querySelectorAll('.cal td[data-training-overlay="true"]')].filter(cell=>cell.dataset.date>='2027-01-10'&&cell.dataset.date<='2027-01-15');
+    assert.equal(markedTrainingDays.length,12,'the six-day session is marked for both attendees');
+    const managerJan10=managerRow.querySelector('td[data-date="2027-01-10"]');
+    const managerJan11=managerRow.querySelector('td[data-date="2027-01-11"]');
+    const patrickJan11=patrickRow.querySelector('td[data-date="2027-01-11"]');
+    assert(managerJan10.classList.contains('training-overlay')&&managerJan10.querySelector('.plan-training-marker').textContent==='TR',
+      'a blank saved cell still shows the training marker');
+    assert.match(managerJan10.getAttribute('aria-label'),/saved plan code blank remains unchanged/,
+      'the accessible cell label explains that the empty saved duty is untouched');
+    assert.equal(managerJan11.querySelector('.shift-code').textContent,'D','Kelvin’s saved day-duty code remains visible under the TR marker');
+    assert.equal(patrickJan11.querySelector('.shift-code').textContent,'OFF','Patrick’s saved rest code remains visible under the TR marker');
+    assert.equal(JSON.stringify(S.db().workingPlans['2027-01'].primary),januaryBefore,'showing training markers leaves all January saved duty codes unchanged');
+    assert.equal(JSON.stringify(S.db().workingPlans['2026-12']),decemberBefore,'the adjacent-plan callout leaves the restored December plan unchanged');
+    assert.equal(generated,0,'training overlays never invoke schedule generation');
+    assert.equal(saved,0,'training overlays never save or publish schedule data');
+    console.log('working-plan-presentation: date grouping, accessible projections, keyboard navigation, mobile-safe table hooks, training overlays and no schedule side effects passed');
   }finally{await new Promise(resolve=>setTimeout(resolve,100));dom.window.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

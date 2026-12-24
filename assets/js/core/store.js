@@ -428,19 +428,37 @@ function generatePlan(monthKey, seedDB){
     return l?S.leaveCode(l.type):null;
   };
   const onLeave=(name,iso)=>!!leaveOn(name,iso);
-  /* A public holiday is a rest day for the department: the bench runs on one
-     name for the days and one for the nights, exactly as a weekend does. */
+  const trainingOn=(person,iso)=>(seedDB.trainings||[]).some(t=>{
+    const status=String(t&&t.status||'').trim().toLowerCase();
+    return !!t&&!t.deleted&&!/^(cancelled|canceled|postponed)$/.test(status)
+      &&!!t.start&&iso>=t.start&&iso<=String(t.end||t.start)
+      &&(t.attendees||[]).includes(person.id);
+  });
+  /* A public holiday is a department rest day. Weekday holiday shifts are
+     assigned separately from the surrounding night blocks; weekend coverage
+     continues to use the regular weekend rota. */
   const holDays={}; (seedDB.holidays||[]).forEach(h=>{ if(h.date) holDays[h.date]=h.name||'Public holiday'; });
   const isHol=iso=>!!holDays[iso];
 
-  /* ——— the span: the month, and the first week of the next ———
-     The plan runs exactly seven days past the month it is named for — never more.
-     Running on to the following Sunday looked tidy on paper but pushed a November
-     plan into the middle of December, and the next month's own plan starts there. */
+  /* ——— the span: the month and the first week of the next ———
+     The plan carries seven days past the month. If that boundary is a public
+     holiday, it runs through the next working day so earned holiday rest can be
+     placed. The leading edge adds a date only when needed to complete a weekend
+     or a night block at the start of the month. */
   const monthDays=U.monthRange(monthKey);
-  const end=U.addDays(monthDays[monthDays.length-1],7);
+  const first=monthKey+'-01';
+  /* Add the preceding weekday when a Friday opens the plan, or when an early
+     weekday holiday is its first date, so the first night can join a block. */
+  const dowFirst=U.dow(first);
+  const start=dowFirst<5&&(dowFirst===4||(isHol(first)&&dowFirst>0))
+    ?U.addDays(first,-1):first;
+  let end=U.addDays(monthDays[monthDays.length-1],7);
+  if(isHol(end)){
+    end=U.addDays(end,1);
+    while(U.dow(end)>=5||isHol(end)) end=U.addDays(end,1);
+  }
   const dates=[];
-  for(let iso=monthKey+'-01'; iso<=end; iso=U.addDays(iso,1)) dates.push(iso);
+  for(let iso=start; iso<=end; iso=U.addDays(iso,1)) dates.push(iso);
 
   /* ——— taking over from the month before ———
      The previous plan's own tail is adopted exactly as it stands, so the new
@@ -450,12 +468,20 @@ function generatePlan(monthKey, seedDB){
   const prev=prevEntry&&prevEntry.primary;
   const carried={};
   if(prev&&prev.dates){
+    const prevRows={}; (prev.staff||[]).forEach(r=>{
+      if(r.id)prevRows['id:'+r.id]=r;
+      if(r.name)prevRows['name:'+r.name]=r;
+    });
     dates.forEach(iso=>{
       const pi=prev.dates.indexOf(iso);
       if(pi<0) return;
       const day={};
-      (prev.staff||[]).forEach(r=>{ const c=(r.codes||[])[pi]; if(c) day[r.name]=c; });
-      if(Object.keys(day).length) carried[iso]=day;
+      staff.forEach(s=>{
+        const row=prevRows['id:'+s.id]||prevRows['name:'+s.name];
+        const code=row&&Array.isArray(row.codes)?row.codes[pi]:undefined;
+        day[s.name]=code==null?'':code;
+      });
+      carried[iso]=day;
     });
   }
   /* ——— who answers for the department ————
@@ -471,16 +497,9 @@ function generatePlan(monthKey, seedDB){
   staff.forEach(s=>{ grid[s.name]=dates.map(()=>null); });
   dates.forEach((iso,di)=>{
     const day=carried[iso]; if(!day) return;
-    staff.forEach(s=>{
-      const c=day[s.name]; if(c===undefined) return;
-      const lv=leaveOn(s.name,iso);
-      /* the leave register is the authority. A week carried over from the month
-         before cannot keep somebody on leave the register has already ended, and
-         it cannot keep anybody at work through leave the register records. */
-      if(lv){ grid[s.name][di]=lv; return; }
-      if(S.isLeaveCode(c)) return;                 // the leave is over: let the plan decide
-      grid[s.name][di]=c;
-    });
+    /* The preceding plan owns every overlapping date, including empty weekend
+       cells and its leave codes. Do not fill or repaint any carried cell here. */
+    staff.forEach(s=>{ grid[s.name][di]=day[s.name]===undefined?'':day[s.name]; });
   });
 
   /* the nights already settled by the take-over, and who holds day + night */
@@ -491,8 +510,14 @@ function generatePlan(monthKey, seedDB){
     if(c==='DN') dnOwner[iso]=s.name;
   }));
 
-  const crew=staff.filter(s=>!s.weekendOnly && s.pattern!=='manager'
-    && s.nightPref!=='no' && (s.maxNights||0)>0 && !isActing(s));
+  const nightEligible=s=>!!s&&!s.weekendOnly&&s.pattern!=='manager'
+    &&s.nightPref!=='no'&&(Number(s.maxNights)||0)>0&&!isActing(s);
+  const nightCap=s=>{
+    const cap=Number(s&&s.maxConsecN);
+    return cap>0?cap:(String(s&&s.nightPref)==='3'?3:2);
+  };
+  const crew=staff.filter(nightEligible);
+  const patrick=crew.find(s=>/\bpatrick\s+ishimwe\b/i.test(String(s.name||'')))||null;
   const weekendTechnologist=staff.filter(s=>s.weekendOnly);
   /* A night counts against the ceiling of the month it falls in: the plan runs a
      week into the next month, and that week belongs to that month's count. */
@@ -503,8 +528,21 @@ function generatePlan(monthKey, seedDB){
 
   const weekendDay={};                 // iso -> name, when the weekend is split
   const holidayDay={};                 // iso -> name, the public-holiday day shift
-  const holidayNight={};               // iso -> name, the public-holiday night
+  const holidayCompOffRequests=[];     // one working-day rest for each non-weekend-only day shift
+  const holidayCompOff={};             // name -> iso -> true, written as OFF below
+  const holidayCompOffs=[];            // auditable earned date and scheduled rest date
   const restOff={}, restRbw={};
+  /* A holiday duty already written by the preceding plan remains untouched, but
+     its day worker still earns a weekday rest if the new plan can place one. */
+  if(prev&&Array.isArray(prev.dates)) dates.forEach(iso=>{
+    if(!isHol(iso)||!carried[iso]) return;
+    const pi=prev.dates.indexOf(iso); if(pi<0) return;
+    (prev.staff||[]).forEach(r=>{
+      const code=(r.codes||[])[pi], st=staff.find(s=>s.name===r.name);
+      if(st&&!st.weekendOnly&&(code==='D'||code==='DN'))
+        holidayCompOffRequests.push({name:r.name,earnedOn:iso,source:'carried'});
+    });
+  });
   /* the holiday rota: a count per person, carried over from the month before so
      the duty really does alternate instead of restarting every month. */
   const holCount={}; staff.forEach(s=>{ holCount[s.name]=0; });
@@ -552,6 +590,8 @@ function generatePlan(monthKey, seedDB){
   const markRest=(box,name,iso)=>{ (box[name]=box[name]||{})[iso]=true; };
   const runBefore=(name,iso)=>{ let n=0, d=U.addDays(iso,-1);
     while(nights[d]===name && n<4){ n++; d=U.addDays(d,-1); } return n; };
+  const runAfter=(name,iso)=>{ let n=0, d=U.addDays(iso,1);
+    while(nights[d]===name && n<4){ n++; d=U.addDays(d,1); } return n; };
   /* Six months of employment, counted to the month: the holidays that fall early in
      the week go to somebody who has been in the department long enough to work them
      unsupervised, and the newer names take the Thursday, the Friday and the weekend
@@ -564,9 +604,17 @@ function generatePlan(monthKey, seedDB){
   };
   const isSenior=(s,iso)=>monthsServed(s,iso)>=6;
   const canTake=(s,block)=>{
-    if(!block.every(iso=>!onLeave(s.name,iso))) return false;
-    /* the first thirty days are dayshifts: no night inside the induction month */
-    if(block.some(iso=>isNewcomerAt(s,iso))) return false;
+    if(!nightEligible(s)||!Array.isArray(block)||!block.length) return false;
+    const cap=nightCap(s);
+    if(block.length>cap||block.some((iso,i)=>i>0&&U.addDays(block[i-1],1)!==iso)) return false;
+    if(!block.every(iso=>!onLeave(s.name,iso)&&!trainingOn(s,iso))) return false;
+    /* The first thirty days are day shifts. A weekday holiday night belongs to a
+       real block, and its day worker must be somebody else. */
+    if(block.some(iso=>isNewcomerAt(s,iso)||holidayDay[iso]===s.name)) return false;
+    const before=runBefore(s.name,block[0]), after=runAfter(s.name,block[block.length-1]);
+    if(block.length===1&&before+block.length+after<2
+      &&(block[0]!==dates[dates.length-1]||isHol(block[0]))) return false;
+    if(before+block.length+after>cap) return false;
     const per={}; block.forEach(iso=>{ const m=iso.slice(0,7); per[m]=(per[m]||0)+1; });
     return Object.keys(per).every(m=>nightOf(s.name,m)+per[m]<=(s.maxNights||12));
   };
@@ -588,11 +636,13 @@ function generatePlan(monthKey, seedDB){
      off December's nights must not be given one there either */
   const isLight=(s,iso)=>{ const m=lightMonths(s);
     return m.indexOf(String(iso||monthKey).slice(0,7))>=0 || m.indexOf(monthKey)>=0; };
+  const isLightInBlock=(s,block)=>block.some(iso=>isLight(s,iso));
   /* The month being written is evened out first; where two names stand level in it,
      the one who has carried fewer nights over the months before takes the block. So
      the month stays balanced to a night or two, and month after month the work
      walks round the bench instead of settling on the same two names. */
-  const loadAt=(s,iso)=>runLoadOf(s)*100+(histNights[s.name]||0)+(isLight(s,iso)?100000:0);
+  const loadAt=(s,iso,block)=>runLoadOf(s)*100+(histNights[s.name]||0)
+    +((block?isLightInBlock(s,block):isLight(s,iso))?100000:0);
   const loadOf=s=>loadAt(s,dates[0]);
 
   /* ——— week by week ——— */
@@ -613,17 +663,21 @@ function generatePlan(monthKey, seedDB){
          nights, the newest names are asked rather than leaving the weekend open —
          the department runs day and night at the weekend, and an uncovered night is
          worse than a newcomer on it */
-      const own=weekendTechnologist.filter(s=>eligible(s)&&wkDays.every(iso=>!onLeave(s.name,iso)))[0];
+      const own=weekendTechnologist.filter(s=>eligible(s)
+        &&wkDays.every(iso=>!onLeave(s.name,iso)&&!trainingOn(s,iso)))[0];
       if(own){
         /* she takes Saturday and Sunday, day and night, on `DN` — and she is the
            only person on the roster ever given `DN` */
-        wkDays.forEach(iso=>{ nights[iso]=own.name; dnOwner[iso]=own.name; });
+        wkDays.forEach(iso=>{
+          nights[iso]=own.name; dnOwner[iso]=own.name;
+          if(isHol(iso)) holCount[own.name]=(holCount[own.name]||0)+1;
+        });
       } else {
         /* she is away: one takes the days, another the nights */
         const fri=week.filter(iso=>U.dow(iso)===4)[0];
         const friNight=fri?nights[fri]:null;
         const free=staff.filter(s=>!s.weekendOnly && s.pattern!=='manager' && !isActing(s)
-          && eligible(s) && wkDays.every(iso=>!onLeave(s.name,iso)));
+          && eligible(s) && wkDays.every(iso=>!onLeave(s.name,iso)&&!trainingOn(s,iso)));
         const dayPick=free.filter(s=>crew.indexOf(s)<0 && s.name!==friNight)[0]
           || free.filter(s=>s.name!==friNight)[0] || free[0] || null;
         const nightPool=crew.filter(s=>s!==dayPick && s.name!==friNight && canTake(s,wkDays));
@@ -631,10 +685,16 @@ function generatePlan(monthKey, seedDB){
           /* nobody on the normal night rota can take the weekend: ask the rest of the
              bench, newcomers included, so the two nights are covered */
           staff.filter(s=>s!==dayPick && s.name!==friNight && !s.weekendOnly && s.pattern!=='manager'
-            && wkDays.every(iso=>!onLeave(s.name,iso)) && canTake(s,wkDays)))
+            && wkDays.every(iso=>!onLeave(s.name,iso)&&!trainingOn(s,iso)) && canTake(s,wkDays)))
           .sort((a,b)=>loadOf(a)-loadOf(b))[0] || null;
         if(dayPick){
-          wkDays.forEach(iso=>{ weekendDay[iso]=dayPick.name; });
+          wkDays.forEach(iso=>{
+            weekendDay[iso]=dayPick.name;
+            if(isHol(iso)){
+              holCount[dayPick.name]=(holCount[dayPick.name]||0)+1;
+              if(!dayPick.weekendOnly)holidayCompOffRequests.push({name:dayPick.name,earnedOn:iso,source:'weekend'});
+            }
+          });
           /* the day worker is off the Friday before — the week never runs seven
              days — and off again on the Monday after */
           markRest(restOff,dayPick.name,U.addDays(wkDays[0],-1));
@@ -642,7 +702,9 @@ function generatePlan(monthKey, seedDB){
         }
         if(nightPick){
           wkDays.forEach(iso=>{ nights[iso]=nightPick.name;
-            const m=iso.slice(0,7); nightCount[nightPick.name][m]=(nightCount[nightPick.name][m]||0)+1; });
+            const m=iso.slice(0,7); nightCount[nightPick.name][m]=(nightCount[nightPick.name][m]||0)+1;
+            if(isHol(iso)) holCount[nightPick.name]=(holCount[nightPick.name]||0)+1;
+          });
           /* ——— RBW · Rest Before Work ———
              Nobody covered the weekend, so this person carried both weekend
              nights on top of their week. The day that owes them is taken on the
@@ -661,10 +723,9 @@ function generatePlan(monthKey, seedDB){
     }
 
     /* ——— the public holidays ———
-       A holiday is rostered as a weekend: one name on the days, one on the
-       nights, and the duty alternates so it is shared fairly. The rotation
-       starts from what the previous plan already gave people, and the manager
-       is never put on a holiday unless he has chosen to work them. */
+       A weekday holiday gets one rotating day worker. Its night is assigned with
+       the surrounding weekday nights, so it belongs to a normal two- or three-night
+       block held by someone else. The manager is excluded unless he chose holidays. */
     const holWk=week.filter(iso=>isHol(iso) && isOpen(iso) && U.dow(iso)<5);
     holWk.forEach(iso=>{
       if(nights[iso]) return;
@@ -679,98 +740,161 @@ function generatePlan(monthKey, seedDB){
         const senior=list.filter(s=>isSenior(s,iso));
         return (early&&senior.length)?senior:list;
       };
-      const bench=staff.filter(s=>!s.weekendOnly && (s.pattern!=='manager'||s.worksHolidays)
-        && !isNewcomerAt(s,iso) && !onLeave(s.name,iso));
+      const allBench=staff.filter(s=>!s.weekendOnly && (s.pattern!=='manager'||s.worksHolidays)
+        && !isNewcomerAt(s,iso) && !onLeave(s.name,iso)&&!trainingOn(s,iso));
+      /* Keep the breathing space around an earlier holiday day shift where another
+         eligible worker is available; coverage wins only if that leaves no choice. */
+      const restedBench=allBench.filter(s=>!(restOff[s.name]||{})[iso]&&!(restRbw[s.name]||{})[iso]);
+      const bench=restedBench.length?restedBench:allBench;
       /* a month a name is being kept off the nights for keeps them off the holiday
          duty too, and only comes into it when nobody else is left */
       const lightFree=bench.filter(s=>!isLight(s,iso));
       const free=eligibleFor((lightFree.length?lightFree:bench));
       if(!free.length) return;
-      /* the rota turns one place each time, and the lightest holiday load wins:
-         two rules that both push the duty onto somebody who has not had it */
+      /* the rota turns one place each time, and the lightest holiday load wins */
       const turn=holCursor%free.length;
       const rota=free.slice(turn).concat(free.slice(0,turn));
       const byRota=list=>list.slice().sort((a,b)=>
         (holCount[a.name]||0)-(holCount[b.name]||0)
         || rota.indexOf(a)-rota.indexOf(b));
       const dayPick=byRota(rota)[0] || null;
-      const nightPick=dayPick? (byRota(rota.filter(s=>s!==dayPick && (s.maxNights||0)>0 && s.nightPref!=='no'))[0]||null) : null;
       if(dayPick){
         holidayDay[iso]=dayPick.name;
         holCount[dayPick.name]=(holCount[dayPick.name]||0)+1;
-        /* the day worker is off the day before and the day after, the same
-           breathing space the weekend day worker gets */
         markRest(restOff,dayPick.name,U.addDays(iso,-1));
         markRest(restOff,dayPick.name,U.addDays(iso,1));
-      }
-      if(nightPick){
-        nights[iso]=nightPick.name;
-        holidayNight[iso]=nightPick.name;
-        const m=iso.slice(0,7); nightCount[nightPick.name][m]=(nightCount[nightPick.name][m]||0)+1;
-        holCount[nightPick.name]=(holCount[nightPick.name]||0)+1;
+        if(!dayPick.weekendOnly)holidayCompOffRequests.push({name:dayPick.name,earnedOn:iso,source:'weekday'});
       }
       holCursor++;
     });
 
     /* ——— the weekdays ——— */
     const runs=[]; let cur=[];
-    week.filter(iso=>U.dow(iso)<5 && !isHol(iso)).forEach(iso=>{
+    week.filter(iso=>U.dow(iso)<5).forEach(iso=>{
       if(isOpen(iso)) cur.push(iso);
       else if(cur.length){ runs.push(cur); cur=[]; }
     });
     if(cur.length) runs.push(cur);
     const sizesOf=n=>{ if(n<=0) return []; if(n===1) return [1]; if(n===2) return [2];
       if(n===3) return [3]; if(n===4) return [2,2]; return [3].concat(sizesOf(n-3)); };
-    runs.forEach(run=>{
-      let at=0, lastHolder=null;
-      sizesOf(run.length).forEach(size=>{
-        const block=run.slice(at,at+size); at+=size;
-        let pick=null;
-        /* a block that begins where the one before it ended is continued while it
-           still has room: a block is never cut in half by the edge of the plan */
-        let prevName=nights[U.addDays(block[0],-1)];
-        /* a holiday night is a single duty: it does not run on into the working
-           week, where it would quietly turn a two-night block into three */
-        if(prevName && holidayNight[U.addDays(block[0],-1)]===prevName) prevName=null;
+    const nightRankOf=s=>{
+      const rank=Number(s&&s.nightRank);
+      if(rank>0) return rank;
+      const name=String(s&&s.name||'');
+      if(/\bpatrick\s+ishimwe\b/i.test(name)) return 1;
+      if(/\bjean\s*paul\s+nsengiyumva\b/i.test(name)) return 2;
+      return 9;
+    };
+    const nightCandidateOrder=(list,block,size)=>list.slice().sort((a,b)=>{
+      const light=(isLightInBlock(a,block)?1:0)-(isLightInBlock(b,block)?1:0);
+      if(light) return light;
+      if(block.some(isHol)){
+        const holidayLoad=(holCount[a.name]||0)-(holCount[b.name]||0);
+        if(holidayLoad) return holidayLoad;
+      }
+      const load=loadAt(a,block[0],block)-loadAt(b,block[0],block);
+      if(load) return load;
+      return size===3?nightRankOf(a)-nightRankOf(b):0;
+    });
+    const hasPatrickWedFri=month=>!!patrick&&dates.some(iso=>iso.slice(0,7)===month
+      &&U.dow(iso)===2&&nights[iso]===patrick.name
+      &&nights[U.addDays(iso,1)]===patrick.name&&nights[U.addDays(iso,2)]===patrick.name);
+    /* When the plan ends with a one-night Monday or the second pair of a
+       Monday–Thursday run, the following plan would otherwise inherit a fragment
+       that cannot be staffed on its own. Choose the tail holder as a real 3-night
+       block that the next plan can carry forward; the next month sees that holder
+       immediately before its open dates and completes the same block. */
+    const boundaryContinuation=(block,size)=>{
+      const tail=dates[dates.length-1];
+      if(block[block.length-1]!==tail) return [];
+      const next=U.addDays(tail,1);
+      if(U.dow(next)>=5) return [];
+      const followingWeek=[];
+      for(let iso=next;U.dow(iso)<5;iso=U.addDays(iso,1)) followingWeek.push(iso);
+      if(!followingWeek.length||followingWeek.some(isHol)) return [];
+      const nextSize=sizesOf(followingWeek.length)[0];
+      if(!nextSize||size+nextSize>3) return [];
+      return followingWeek.slice(0,nextSize);
+    };
+    const pickNightBlock=(block,size,lastHolder,excluded)=>{
+      const exclude=new Set(excluded||[]), before=U.addDays(block[0],-1);
+      const continuation=boundaryContinuation(block,size);
+      const choose=candidateBlock=>{
+        const isPatrickWedFri=candidateBlock.length===3&&U.dow(candidateBlock[0])===2
+          &&candidateBlock.every((iso,i)=>iso===U.addDays(candidateBlock[0],i));
+        const overPatrickWedFriLimit=s=>{
+          if(s!==patrick||!isPatrickWedFri) return false;
+          const monWed=[U.addDays(candidateBlock[0],-2),U.addDays(candidateBlock[0],-1),candidateBlock[0]];
+          return canTake(patrick,monWed)||hasPatrickWedFri(candidateBlock[0].slice(0,7));
+        };
+        const prevName=nights[before];
         if(prevName){
-          /* the block is continued by somebody who works weekday nights — the
-             weekend technologist is on `DN` at the weekend and rests on the
-             Monday, so a night handed to her there would disappear into her OFF */
-          const p=staff.filter(s=>s.name===prevName && crew.indexOf(s)>=0)[0];
-          if(p && runBefore(prevName,block[0])+block.length<=3 && canTake(p,block)) pick=p;
+          const prior=staff.find(s=>s.name===prevName&&crew.indexOf(s)>=0);
+          if(prior&&!exclude.has(prior.name)&&!overPatrickWedFriLimit(prior)
+            &&runBefore(prior.name,block[0])+candidateBlock.length<=nightCap(prior)
+            &&canTake(prior,candidateBlock)) return prior;
         }
-        if(!pick){
-          /* nobody begins a block the day after a night of their own: that would
-             run their nights on without a break, past the three-night ceiling */
-          const dayBefore=U.addDays(block[0],-1);
-          const pool=crew.filter(s=>s.name!==lastHolder && nights[dayBefore]!==s.name && canTake(s,block));
-          if(size===3){
-            /* a three-night block only goes to somebody whose ceiling allows it,
-               and among those it goes to whoever is carrying the fewest nights —
-               the rotation is what shares the nights out, not one name's rank */
-            const byLoad=list=>list.slice().sort((a,b)=>loadAt(a,block[0])-loadAt(b,block[0]));
-            const allowed=pool.filter(s=>(s.maxConsecN||0)>=3);
-            const best=byLoad(allowed.length?allowed:pool)[0];
-            pick=best||null;
-          } else {
-            pick=pool.slice().sort((a,b)=>loadAt(a,block[0])-loadAt(b,block[0]))[0] || null;
+        const pool=crew.filter(s=>!exclude.has(s.name)&&s.name!==lastHolder
+          &&nights[before]!==s.name&&!overPatrickWedFriLimit(s)
+          &&canTake(s,candidateBlock)&&(candidateBlock.length!==3||nightCap(s)>=3));
+        return nightCandidateOrder(pool,candidateBlock,candidateBlock.length)[0]||null;
+      };
+      if(continuation.length){
+        const bridged=choose(block.concat(continuation));
+        if(bridged) return bridged;
+      }
+      return choose(block);
+    };
+    const writeNightBlock=(block,pick)=>{
+      if(!pick) return false;
+      block.forEach(iso=>{
+        nights[iso]=pick.name;
+        const m=iso.slice(0,7);
+        nightCount[pick.name][m]=(nightCount[pick.name][m]||0)+1;
+        if(isHol(iso)) holCount[pick.name]=(holCount[pick.name]||0)+1;
+      });
+      return true;
+    };
+    runs.forEach(run=>{
+      let lastHolder=null;
+      const fullMonToFri=run.length===5&&U.dow(run[0])===0
+        &&run.every((iso,i)=>iso===U.addDays(run[0],i));
+      let usedPatrickAlt=false;
+      if(fullMonToFri&&patrick){
+        const monWed=run.slice(0,3), wedFri=run.slice(2,5), monTue=run.slice(0,2);
+        const patternMonth=wedFri[0].slice(0,7);
+        if(!hasPatrickWedFri(patternMonth)&&!canTake(patrick,monWed)&&canTake(patrick,wedFri)){
+          const other=pickNightBlock(monTue,2,lastHolder,[patrick.name]);
+          if(other&&canTake(patrick,wedFri)){
+            writeNightBlock(monTue,other);
+            lastHolder=other.name;
+            writeNightBlock(wedFri,patrick);
+            lastHolder=patrick.name;
+            usedPatrickAlt=true;
           }
         }
+      }
+      if(usedPatrickAlt) return;
+      let at=0;
+      sizesOf(run.length).forEach(size=>{
+        const block=run.slice(at,at+size); at+=size;
+        const pick=pickNightBlock(block,size,lastHolder,[]);
         if(!pick) return;
-        block.forEach(iso=>{ nights[iso]=pick.name;
-          const m=iso.slice(0,7); nightCount[pick.name][m]=(nightCount[pick.name][m]||0)+1; });
+        writeNightBlock(block,pick);
         lastHolder=pick.name;
       });
     });
   });
 
   /* ——— every night is paid back with a day off ——————————————
-     One night worked is one day owed.
-       · a block inside the working week finishes with as many days off as it had
-         nights, starting the morning after the last night;
-       · a block over a weekend or a public holiday is settled the way the weekend
-         is always settled — the rest before it (RBW on the Friday) and the Monday
-         after it — so a two-night weekend costs the bench one weekday, not two.
+     One night worked is one day owed. A two-night Monday–Tuesday block is OFF
+     Wednesday and Thursday, then back Friday. A three-night Monday–Wednesday block
+     is OFF Thursday and Friday; the weekend-only rota covers Saturday and Sunday,
+     and the weekday night worker returns Monday.
+       · a weekday block, including one that contains a public holiday, finishes
+         with as many days off as it had nights, starting the next morning;
+       · only a block that actually reaches a weekend uses the weekend settlement —
+         the rest before it (RBW on the Friday) and the Monday after it.
      A day owed that lands on a Saturday or Sunday is NOT written into the grid —
      the weekend stays clean — but it is recorded on the plan in `meta.compOffs`,
      so the debt is visible even when the cell is empty. */
@@ -795,7 +919,7 @@ function generatePlan(monthKey, seedDB){
       if(nights[dates[i]]!==s.name){ i++; continue; }
       let j=i; while(j+1<dates.length && nights[dates[j+1]]===s.name) j++;
       const from=dates[i], to=dates[j], len=j-i+1;
-      const overRest=U.dow(from)>=5||isHol(from)||U.dow(to)>=5||isHol(to);
+      const overRest=U.dow(from)>=5||U.dow(to)>=5;
       if(overRest){
         /* the Monday after is written; anything beyond that was already paid in
            the rest taken before the weekend */
@@ -822,6 +946,55 @@ function generatePlan(monthKey, seedDB){
       weekendDays:Object.keys(compOffWeekend[name]||{}).sort()};
   }).filter(r=>r.owed>0);
 
+  /* Every non-weekend-only public-holiday day shift earns one weekday off. An
+     existing OFF/RBW immediately after the duty can satisfy it; otherwise place
+     a new OFF on the next available working day, preferring not to thin Tuesdays. */
+  const holidayCompOffUsed={};
+  const compRequests=holidayCompOffRequests.slice().sort((a,b)=>
+    a.earnedOn.localeCompare(b.earnedOn)||a.name.localeCompare(b.name));
+  const workdayOffAlreadyExists=(st,iso,di)=>{
+    if(carried[iso]){
+      const code=carried[iso][st.name];
+      return code==null||code===''||code==='OFF'||code==='RBW';
+    }
+    return !!((compOff[st.name]||{})[iso]||(restOff[st.name]||{})[iso]
+      ||(restRbw[st.name]||{})[iso]);
+  };
+  const compRestOptions=req=>{
+    const st=staff.find(s=>s.name===req.name);
+    if(!st||st.weekendOnly) return [];
+    return dates.filter(iso=>iso>req.earnedOn&&U.dow(iso)<5&&!isHol(iso)
+      &&joinedBy(st,iso)&&!onLeave(st.name,iso));
+  };
+  compRequests.forEach(req=>{
+    const st=staff.find(s=>s.name===req.name);
+    if(!st||st.weekendOnly) return;
+    holidayCompOffUsed[st.name]=holidayCompOffUsed[st.name]||{};
+    const options=compRestOptions(req).filter(iso=>!holidayCompOffUsed[st.name][iso]);
+    const existing=options.find(iso=>workdayOffAlreadyExists(st,iso,dates.indexOf(iso)));
+    const newOff=options.filter(iso=>{
+      const di=dates.indexOf(iso);
+      return !workdayOffAlreadyExists(st,iso,di)&&nights[iso]!==st.name
+        &&grid[st.name][di]==null;
+    }).sort((a,b)=>{
+      const tue=(U.dow(a)===1?1:0)-(U.dow(b)===1?1:0);
+      return tue||a.localeCompare(b);
+    })[0];
+    const chosen=existing||newOff||null;
+    if(!chosen){
+      holidayCompOffs.push({name:req.name,earnedOn:req.earnedOn,date:null,
+        source:req.source,pending:true});
+      return;
+    }
+    holidayCompOffUsed[st.name][chosen]=true;
+    if(!existing){
+      holidayCompOff[st.name]=holidayCompOff[st.name]||{};
+      holidayCompOff[st.name][chosen]=true;
+    }
+    holidayCompOffs.push({name:req.name,earnedOn:req.earnedOn,date:chosen,
+      source:req.source,alreadyOff:!!existing});
+  });
+
   /* ——— the daily grid ——— */
   dates.forEach((iso,di)=>{
     const weekend=U.dow(iso)>=5||isHol(iso);
@@ -832,6 +1005,8 @@ function generatePlan(monthKey, seedDB){
       /* the days before somebody's first day are hatched, not blank: the sheet says
          “not yet employed” rather than “at home” */
       if(!joinedBy(s,iso)){ grid[s.name][di]='BE'; return; }
+      /* The attendance register makes the trainee unavailable in a new draft. */
+      if(trainingOn(s,iso)){ grid[s.name][di]='TR'; return; }
       if(weekend){
         /* only the people actually rostered carry a code at the weekend; every
            other weekend cell stays blank */
@@ -841,6 +1016,7 @@ function generatePlan(monthKey, seedDB){
       }
       if(s.weekendOnly){ grid[s.name][di]='OFF'; return; }
       if(nights[iso]===s.name){ grid[s.name][di]='N'; return; }
+      if((holidayCompOff[s.name]||{})[iso]){ grid[s.name][di]='OFF'; return; }
       /* the days a block of nights has earned, written in the working week */
       if((compOff[s.name]||{})[iso]){ grid[s.name][di]='OFF'; return; }
       if((restOff[s.name]||{})[iso]){ grid[s.name][di]='OFF'; return; }
@@ -862,6 +1038,7 @@ function generatePlan(monthKey, seedDB){
          are therefore recorded only — the grid stays clean, the debt does not
          disappear */
       compOffs,
+      holidayCompOffs,
       runsThrough:dates[dates.length-1],
       note:carriedFrom?('Takes over from the '+U.monthLabel(prevKey)+' plan to '+U.addDays(carriedFrom,-1)
         +'; runs through '+U.fmtDateShort(dates[dates.length-1])):('Runs through '+U.fmtDateShort(dates[dates.length-1]))}
@@ -3479,11 +3656,15 @@ S.leaveChargedFy=function(l){ return chargedFy(l); };
 /* The annual-leave plan is the authority the working plan reads. This writes every
    block in the register onto the cells it covers, on a plan that may be blank or
    hand-edited — used when a month is created, and by the button on the roster. */
-S.applyLeaveToPlan=function(plan){
+S.applyLeaveToPlan=function(plan,opts){
   if(!plan||!Array.isArray(plan.dates)||!Array.isArray(plan.staff)) return 0;
+  const preserveCarried=!!(opts&&opts.preserveCarried);
+  const carriedFrom=preserveCarried&&plan.meta&&plan.meta.carriedFrom;
+  const carriedThrough=preserveCarried&&plan.meta&&plan.meta.carriedThrough;
   let written=0;
   plan.staff.forEach(row=>{
     plan.dates.forEach((iso,di)=>{
+      if(carriedFrom&&carriedThrough&&iso>=carriedFrom&&iso<=carriedThrough) return;
       const lv=S.leaveCodeFor(row.name,iso);
       if(lv && row.codes[di]!==lv){ row.codes[di]=lv; written++; }
     });
@@ -3709,7 +3890,7 @@ S.eqaPrograms=()=>U.uniq((S.db().eqa||[]).map(e=>e.program)).sort();
 /* Every path that produces a plan goes through here, so the leave register is
    always written over the grid it returns — a generated month, a rebuilt draft, a
    month created from the console. */
-S.buildPlan=mk=>{ const p=generatePlan(mk,S.db()); S.applyLeaveToPlan(p); return p; };
+S.buildPlan=mk=>{ const p=generatePlan(mk,S.db()); S.applyLeaveToPlan(p,{preserveCarried:true}); return p; };
 S.ensurePlan=function(mk){ const db=S.db(); return db.workingPlans[mk]||null; };
 S.hasPlan=mk=>!!(S.db().workingPlans[mk]&&S.db().workingPlans[mk].primary);
 S.createPlan=function(mk){
