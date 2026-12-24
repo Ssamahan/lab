@@ -462,12 +462,20 @@ function generatePlan(monthKey, seedDB){
   const prev=prevEntry&&prevEntry.primary;
   const carried={};
   if(prev&&prev.dates){
+    const prevRows={}; (prev.staff||[]).forEach(r=>{
+      if(r.id)prevRows['id:'+r.id]=r;
+      if(r.name)prevRows['name:'+r.name]=r;
+    });
     dates.forEach(iso=>{
       const pi=prev.dates.indexOf(iso);
       if(pi<0) return;
       const day={};
-      (prev.staff||[]).forEach(r=>{ const c=(r.codes||[])[pi]; if(c) day[r.name]=c; });
-      if(Object.keys(day).length) carried[iso]=day;
+      staff.forEach(s=>{
+        const row=prevRows['id:'+s.id]||prevRows['name:'+s.name];
+        const code=row&&Array.isArray(row.codes)?row.codes[pi]:undefined;
+        day[s.name]=code==null?'':code;
+      });
+      carried[iso]=day;
     });
   }
   /* ——— who answers for the department ————
@@ -483,16 +491,9 @@ function generatePlan(monthKey, seedDB){
   staff.forEach(s=>{ grid[s.name]=dates.map(()=>null); });
   dates.forEach((iso,di)=>{
     const day=carried[iso]; if(!day) return;
-    staff.forEach(s=>{
-      const c=day[s.name]; if(c===undefined) return;
-      const lv=leaveOn(s.name,iso);
-      /* the leave register is the authority. A week carried over from the month
-         before cannot keep somebody on leave the register has already ended, and
-         it cannot keep anybody at work through leave the register records. */
-      if(lv){ grid[s.name][di]=lv; return; }
-      if(S.isLeaveCode(c)) return;                 // the leave is over: let the plan decide
-      grid[s.name][di]=c;
-    });
+    /* The preceding plan owns every overlapping date, including empty weekend
+       cells and its leave codes. Do not fill or repaint any carried cell here. */
+    staff.forEach(s=>{ grid[s.name][di]=day[s.name]===undefined?'':day[s.name]; });
   });
 
   /* the nights already settled by the take-over, and who holds day + night */
@@ -3646,11 +3647,15 @@ S.leaveChargedFy=function(l){ return chargedFy(l); };
 /* The annual-leave plan is the authority the working plan reads. This writes every
    block in the register onto the cells it covers, on a plan that may be blank or
    hand-edited — used when a month is created, and by the button on the roster. */
-S.applyLeaveToPlan=function(plan){
+S.applyLeaveToPlan=function(plan,opts){
   if(!plan||!Array.isArray(plan.dates)||!Array.isArray(plan.staff)) return 0;
+  const preserveCarried=!!(opts&&opts.preserveCarried);
+  const carriedFrom=preserveCarried&&plan.meta&&plan.meta.carriedFrom;
+  const carriedThrough=preserveCarried&&plan.meta&&plan.meta.carriedThrough;
   let written=0;
   plan.staff.forEach(row=>{
     plan.dates.forEach((iso,di)=>{
+      if(carriedFrom&&carriedThrough&&iso>=carriedFrom&&iso<=carriedThrough) return;
       const lv=S.leaveCodeFor(row.name,iso);
       if(lv && row.codes[di]!==lv){ row.codes[di]=lv; written++; }
     });
@@ -3876,7 +3881,7 @@ S.eqaPrograms=()=>U.uniq((S.db().eqa||[]).map(e=>e.program)).sort();
 /* Every path that produces a plan goes through here, so the leave register is
    always written over the grid it returns — a generated month, a rebuilt draft, a
    month created from the console. */
-S.buildPlan=mk=>{ const p=generatePlan(mk,S.db()); S.applyLeaveToPlan(p); return p; };
+S.buildPlan=mk=>{ const p=generatePlan(mk,S.db()); S.applyLeaveToPlan(p,{preserveCarried:true}); return p; };
 S.ensurePlan=function(mk){ const db=S.db(); return db.workingPlans[mk]||null; };
 S.hasPlan=mk=>!!(S.db().workingPlans[mk]&&S.db().workingPlans[mk].primary);
 S.createPlan=function(mk){

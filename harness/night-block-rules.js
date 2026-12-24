@@ -116,10 +116,37 @@ function codeAt(plan,name,iso){
     &&codeAt(june,monTueHolder.name,'2027-06-18')==='D',
     'after Monday–Tuesday nights, the worker rests Wednesday–Thursday and returns Friday');
 
+  const december=S.buildPlan('2026-12');
+  S.db().workingPlans['2026-12']={primary:december,versions:[]};
+  const carryDate='2027-01-04',carryIndex=december.dates.indexOf(carryDate);
+  const leaveConflict=december.staff.find(row=>['D','N'].includes(row.codes[carryIndex]));
+  if(leaveConflict){
+    const person=S.db().staff.find(st=>st.id===leaveConflict.id);
+    S.db().leaves.push({id:'test-carry-leave-overlay',staffId:person.id,type:'AL',
+      from:carryDate,to:carryDate,status:'Planned'});
+  }
   const january=S.buildPlan('2027-01');
+  const carryChanges=[];
+  ['2027-01-01','2027-01-02','2027-01-03','2027-01-04','2027-01-05','2027-01-06','2027-01-07']
+    .forEach(iso=>{
+      const pi=december.dates.indexOf(iso),ji=january.dates.indexOf(iso);
+      december.staff.forEach(previous=>{
+        const current=january.staff.find(row=>row.id===previous.id||row.name===previous.name);
+        if(pi>=0&&ji>=0&&current&&(previous.codes[pi]||'')!==(current.codes[ji]||''))
+          carryChanges.push(iso+' '+previous.name);
+      });
+    });
+  ok(carryChanges.length===0,
+    'January 1–7 carries every December cell unchanged, including blanks ('+carryChanges.join(', ')+')');
+  ok(!leaveConflict||codeAt(january,leaveConflict.name,carryDate)===leaveConflict.codes[carryIndex],
+    'a later leave overlay does not repaint a date already owned by the December plan');
   const newYearIndex=january.dates.indexOf('2027-01-01');
-  const newYearDay=january.staff.find(r=>r.codes[newYearIndex]==='D');
-  const newYearNight=january.staff.find(r=>r.codes[newYearIndex]==='N');
+  const newYearDayWorkers=january.staff.filter(r=>r.codes[newYearIndex]==='D');
+  const newYearNightWorkers=january.staff.filter(r=>r.codes[newYearIndex]==='N');
+  const newYearDay=newYearDayWorkers[0],newYearNight=newYearNightWorkers[0];
+  ok(newYearDayWorkers.length===1&&newYearNightWorkers.length===1
+    &&newYearDay.name!==newYearNight.name,
+    'the carried New Year weekday holiday has one day worker and a different night worker');
   ok(january.dates[newYearIndex-1]==='2026-12-31'&&newYearDay&&newYearNight
     &&newYearDay.name!==newYearNight.name,
     'a holiday on the first of the month is bridged by the preceding night');
