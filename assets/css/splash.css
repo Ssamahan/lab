@@ -11,7 +11,6 @@
 [data-theme="porcelain"] #boot .halo{background:radial-gradient(circle,rgba(177,143,56,.13),transparent 62%)}
 [data-theme="porcelain"] #boot .boot-word{color:#131A28}
 [data-theme="porcelain"] #boot .boot-sub{color:rgba(19,26,40,.58)}
-[data-theme="porcelain"] #boot .boot-thread{background:rgba(19,26,40,.10)}
 [data-theme="porcelain"] #boot .boot-status{color:rgba(19,26,40,.60)}
 [data-theme="porcelain"] #boot .boot-skeleton i{background:rgba(19,26,40,.10)}
 [data-theme="porcelain"] #boot .boot-foot{color:rgba(19,26,40,.48)}
@@ -24,9 +23,6 @@
 .boot-word{font-family:var(--font-display); font-size:1.72rem; font-weight:500; letter-spacing:-.03em; color:#F7F4EC; animation:fadeUp .9s var(--spring-soft) .25s both}
 .boot-word b{font-weight:600}
 .boot-sub{font-size:10.5px; letter-spacing:.24em; text-transform:uppercase; color:rgba(233,217,167,.62); margin-top:8px; font-weight:600; animation:fadeUp .9s var(--spring-soft) .4s both}
-.boot-thread{position:relative; width:196px; height:2px; margin-top:30px; background:rgba(255,255,255,.07); border-radius:2px; overflow:hidden}
-.boot-thread i{position:absolute; inset:0; width:42%; border-radius:2px; background:linear-gradient(90deg,transparent,#C9A84C,#E9D9A7,#C9A84C,transparent); animation:threadRun 1.5s var(--ease) infinite}
-@keyframes threadRun{0%{transform:translateX(-110%)}100%{transform:translateX(340%)}}
 .boot-status{font-family:var(--font-mono); font-size:10.5px; color:rgba(255,255,255,.42); margin-top:12px; letter-spacing:.05em; min-height:16px; animation:fadeUp .8s var(--spring-soft) .55s both}
 .boot-skeleton{display:flex;gap:6px;margin-top:12px;height:4px}
 .boot-skeleton i{display:block;width:34px;height:4px;border-radius:4px;background:rgba(255,255,255,.10);animation:bootPulse 1.4s ease-in-out infinite}
