@@ -1,3 +1,7 @@
+# v6.9.277
+
+- Require explicit programme and round-code selections, leave new delivery/test dates blank until supplied, and show no dispatch age without a recorded delivery date.
+
 # v6.9.276
 
 - Require the old v6.3 EQA migration marker and exact original field set before cleanup; preserve edited, extended, or unmarked records and never rerun the one-time cleanup.

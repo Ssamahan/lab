@@ -100,12 +100,17 @@ function kpis(){
   const zs=[];
   S.db().eqa.filter(e=>e.scoring==='SD').forEach(e=>Object.entries(e.analytes||{}).forEach(([name,v])=>{if(ptAnalyteIncluded(e.program,name)&&v!=null&&v!==''&&Number.isFinite(Number(v))) zs.push(Math.abs(Number(v)));}));
   const waiting=awaitingRounds();
-  const oldest=waiting.map(e=>U.daysBetween(e.delivered||U.todayISO(),U.todayISO())).sort((a,b)=>b-a)[0]||0;
+  const ages=waiting.filter(e=>e.delivered).map(e=>U.daysBetween(e.delivered,U.todayISO())).filter(Number.isFinite);
+  const oldest=ages.length?Math.max.apply(null,ages):null;
+  const hasUndated=waiting.some(e=>!e.delivered);
+  const waitingNote=!waiting.length?'Nothing outstanding'
+    :oldest===null?'Dispatch date not recorded'
+      :'Oldest recorded dispatch: '+oldest+' days'+(hasUndated?' · some dates not recorded':'');
   const closed=S.db().eqa.filter(e=>stageOf(e)==='scored'&&e.reported&&e.delivered);
   const avgTat=closed.length?Math.round(U.avg(closed.map(e=>U.daysBetween(e.delivered,e.reported)))*10)/10:null;
   return '<div class="grid-12 stagger" style="margin-bottom:16px">'
    +'<div class="c3">'+UI.stat({label:'Composite score',value:composite(),dec:1,unit:'%',icon:'target',formatted:'0.0',delta:movement(),note:'Mean of the latest score in '+schemes.length+' schemes',spark:C.spark(trend().values.length?trend().values:[composite()],{color:'var(--gold)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Awaiting results',value:waiting.length,icon:'hourglass',formatted:'0',note:waiting.length?'Oldest: '+oldest+' days since dispatch':'Nothing outstanding',spark:C.spark([0,1,1,2,1,2,2,3,waiting.length],{color:'var(--amber)'})})+'</div>'
+   +'<div class="c3">'+UI.stat({label:'Awaiting results',value:waiting.length,icon:'hourglass',formatted:'0',note:waitingNote,spark:C.spark([0,1,1,2,1,2,2,3,waiting.length],{color:'var(--amber)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Report turnaround',value:avgTat==null?0:avgTat,dec:1,unit:'days',icon:'timer',formatted:'0.0',note:closed.length?closed.length+' rounds from dispatch to report':'No completed rounds yet',spark:C.spark([9,8,9,7,7,6,6,5,avgTat||0],{color:'var(--info)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Max |z| score',value:Math.round(Math.max.apply(null,zs.concat([0]))*10)/10,dec:1,icon:'activity',formatted:'0.0',note:'Acceptable ≤ 2.0 · alert ≥ 3.0',spark:C.spark(zs.slice(-12),{color:'var(--teal, #3fb3a6)'})})+'</div></div>';
 }
@@ -289,20 +294,20 @@ function eqaModal(id, presetProgram){
   const scoring=e?e.scoring:'SD';
   const an=e?Object.fromEntries(Object.entries(e.analytes||{}).filter(([name])=>ptAnalyteIncluded(e.program,name))):{};
   const courses=U.uniq(S.db().eqa.map(x=>x.program).filter(Boolean).concat(PROGRAMS));
-  const program=(e&&e.program)||presetProgram||courses[0];
+  const program=(e&&e.program)||presetProgram||'';
   const known=analyteCatalog(program);
   const rows=Object.keys(an).length
     ? Object.keys(an).map(a=>analyzeRow(a,an[a],scoring)).join('')
     : (known.length?known.map(a=>analyzeRow(a,null,scoring)).join(''):analyzeRow('',null,scoring)+analyzeRow('',null,scoring));
   const title=e?(stage==='awaiting'?'Add results — ':'Edit EQA / PT round — ')+e.program+' '+e.code:(presetProgram?'Record a '+presetProgram+' round':'Record an EQA / PT round');
-  UI.modal({title,sub:'Record the dispatch now and come back for the results. Nothing is lost while you wait, and the wait itself is measured.',width:'min(820px,100%)',
+  UI.modal({title,sub:'Record details supplied for this PT round. Dates and results remain blank until entered; the device date is not evidence.',width:'min(820px,100%)',
     body:'<div class="form-grid">'
-      +'<div class="field"><label>Scheme / programme</label><select class="select" id="eqProgram">'+courses.map(c=>'<option'+(program===c?' selected':'')+'>'+U.esc(c)+'</option>').join('')+'<option value="__other">Add another programme…</option></select></div>'
+      +'<div class="field"><label>Scheme / programme</label><select class="select" id="eqProgram"><option value="" disabled'+(!program?' selected':'')+'>Choose a programme…</option>'+courses.map(c=>'<option'+(program===c?' selected':'')+'>'+U.esc(c)+'</option>').join('')+'<option value="__other">Add another programme…</option></select></div>'
       +'<div class="field" id="eqOtherField" hidden><label>New programme</label><input class="input" id="eqOtherProgram"></div>'
       +'<div class="field"><label>Round code</label><input class="input mono" id="eqCode" value="'+U.esc(e?e.code:'')+'" placeholder="Q3 2026/27"></div>'
       +'<div class="field"><label>Scoring</label><select class="select" id="eqScoring"><option value="SD"'+(scoring==='SD'?' selected':'')+'>SD index (z-score)</option><option value="%'+(scoring==='%'?' selected':'')+'">Percentage recovery</option></select></div>'
-      +'<div class="field"><label>Material delivered</label><input class="input" type="date" id="eqDelivered" value="'+(e&&e.delivered?String(e.delivered).slice(0,10):U.todayISO())+'"></div>'
-      +'<div class="field"><label>Tested &amp; submitted on</label><input class="input" type="date" id="eqTested" value="'+(e&&e.tested?String(e.tested).slice(0,10):U.todayISO())+'"></div>'
+      +'<div class="field"><label>Material delivered</label><input class="input" type="date" id="eqDelivered" value="'+(e&&e.delivered?String(e.delivered).slice(0,10):'')+'"></div>'
+      +'<div class="field"><label>Tested &amp; submitted on</label><input class="input" type="date" id="eqTested" value="'+(e&&e.tested?String(e.tested).slice(0,10):'')+'"></div>'
       +'<div class="field"><label>Results received <span class="xs faint">— leave empty while waiting</span></label><input class="input" type="date" id="eqReported" value="'+(e&&e.reported?String(e.reported).slice(0,10):'')+'"></div>'
       +'<div class="field"><label>Score published</label><input class="input" type="date" id="eqPublished" value="'+(e&&e.scorePublished?String(e.scorePublished).slice(0,10):'')+'"></div>'
       +'<div class="field"><label>Verdict</label><select class="select" id="eqOverall"><option value=""'+(e&&!e.overall?' selected':'')+'>— pending —</option><option'+(e&&e.overall==='Pass'?' selected':'')+'>Pass</option><option'+(e&&e.overall==='Review'?' selected':'')+'>Review</option><option'+(e&&/Fail/i.test(e.overall||'')?' selected':'')+'>Fail</option></select></div>'
@@ -311,7 +316,7 @@ function eqaModal(id, presetProgram){
       +'<button class="btn xs" data-add-analyte style="margin-top:4px">'+UI.ic('plus',12)+'Add analyte</button>'
       +'<span class="xs faint" style="margin-left:8px">'+(known.length?known.length+' known for '+U.esc(program)+' — pre-filled from earlier rounds.':'First round for this scheme — the analytes you enter are remembered.')+'</span></div>'
       +'<div class="field span2"><label>Note / root cause</label><textarea class="textarea" id="eqNote" rows="2">'+U.esc(e?e.note||'':'')+'</textarea></div></div>'
-      +'<div class="hint" style="margin-top:8px">Saving without results keeps the round <b>open · awaiting results</b>. The scorecard then counts the days from dispatch to report, and flags rounds that run past 30 days.</div>',
+      +'<div class="hint" style="margin-top:8px">For a new round, delivery and test dates start blank. Enter dates only from supplied provider or lab records; without a recorded delivery date, no dispatch age is calculated. Saving without results leaves the round <b>awaiting results</b>.</div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>'+UI.ic('check',15)+(e?'Save round':'Record round')+'</button>',
     onMount:(el,close)=>{
       const host=el.querySelector('#eqAnalyteRows');
@@ -334,7 +339,8 @@ function eqaModal(id, presetProgram){
         const selected=el.querySelector('#eqProgram').value;
         const program=selected==='__other'?el.querySelector('#eqOtherProgram').value.trim():selected;
         if(!program) return UI.toast('Enter a programme name',{type:'warn'});
-        const code=el.querySelector('#eqCode').value.trim()||'Round';
+        const code=el.querySelector('#eqCode').value.trim();
+        if(!code) return UI.toast('Enter the round code exactly as supplied',{type:'warn'});
         const scoring=scoringSel.value;
         const analytes={};
         host.querySelectorAll('[data-analyte-row]').forEach(row=>{
@@ -496,9 +502,10 @@ function wireBody(){
       target:{value:S.EQA_MIN,label:'minimum '+S.EQA_MIN+'%'},
       yFmt:v=>Math.round(v)+'%',tipFmt:v=>v+'%',drawMs:1400,padLeft:46});
     r.querySelectorAll('[data-eqa]').forEach(tr2=>tr2.onclick=()=>{ const e=S.db().eqa.find(x=>x.id===tr2.dataset.eqa); if(!e) return;
-      const st=stageOf(e), tu=turnaround(e), waiting=U.daysBetween(e.delivered||U.todayISO(),U.todayISO());
+      const st=stageOf(e), tu=turnaround(e), waiting=e.delivered?U.daysBetween(e.delivered,U.todayISO()):null;
+      const waitLabel=Number.isFinite(waiting)?waiting+' days since dispatch':'Dispatch date not recorded';
       UI.drawer({title:e.program+' · '+e.code,eyebrow:'EQA round',body:'<div class="row wrap gap-sm" style="margin-bottom:12px"><span class="pill '+STAGE[st].tone+'">'+STAGE[st].label+'</span>'
-        +(st==='awaiting'?'<span class="pill '+(waiting>30?'rose':'slate')+'">'+waiting+' days since dispatch</span>':'')
+        +(st==='awaiting'?'<span class="pill '+(Number.isFinite(waiting)&&waiting>30?'rose':'slate')+'">'+waitLabel+'</span>':'')
         +(tu.toResult!=null?'<span class="pill slate">report in '+tu.toResult+'d</span>':'')+'</div>'
         +'<div class="split-2">'+[['Delivered',U.fmtDate(e.delivered)],['Tested / submitted',U.fmtDate(e.tested)],['Results received',e.reported?U.fmtDate(e.reported):'waiting'],['Score published',U.fmtDate(e.scorePublished)],['Scoring',e.scoring==='%'?'Percentage':'Standard deviation index'],['Verdict',e.overall||'pending']].map(([k,v])=>'<div class="hstat"><span class="lb">'+k+'</span><span class="vl" style="font-size:11.5px">'+U.esc(v)+'</span></div>').join('')+'</div>'
       +'<div class="section-head"><h2>Analyte detail</h2></div>'+Object.keys(e.analytes||{}).filter(a=>ptAnalyteIncluded(e.program,a)).map(a=>{ const z=e.analytes[a]; const az=Math.abs(z); return '<div class="list-row"><div class="lr-main"><div class="lr-title">'+U.esc(a)+'</div><div class="lr-sub">'+(e.scoring==='%'?'recovery':'z-score')+' · '+(az>=3?'unsatisfactory':az>=2?'warning':'acceptable')+'</div></div><span class="pill '+(az>=3?'rose':az>=2?'amber':'teal')+' mono">'+(z>0?'+':'')+z+'</span></div>'; }).join('')

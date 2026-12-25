@@ -1988,7 +1988,7 @@ function normalize(db){
   // EQA/PT rounds are source records, not forecasts. Never invent dispatch dates,
   // testing events or provider notes during normalisation; only an explicit user save
   // may add a round through the EQA form.
-  // v6.9.276 — remove only untouched placeholders produced by the retired v6.3
+  // v6.9.277 — remove only untouched placeholders produced by the retired v6.3
   // auto-dispatch migration. Require the old migration's date marker to match the
   // generated row as well as its complete template; unrelated records stay untouched.
   if(!db.meta.eqaAutoDispatchCleanupV69275){
