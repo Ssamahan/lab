@@ -20,18 +20,18 @@
 #auth.auth-refresh .login-expired{color:var(--lab-warn);border-color:color-mix(in srgb,var(--lab-warn) 35%,var(--lab-border))}
 #auth.auth-refresh .login-expired::before{background:var(--lab-warn)}
 #auth.auth-refresh .auth-card{width:100%;padding:clamp(22px,4vw,34px);border:1px solid var(--lab-border);border-radius:var(--lab-card-radius);background:var(--lab-surface);box-shadow:var(--lab-shadow);color:var(--lab-ink);box-sizing:border-box;animation:none}
-#auth.auth-refresh .login-eyebrow{margin:0 0 9px;color:var(--lab-accent);font:650 11px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.1em;text-transform:uppercase}
+#auth.auth-refresh .login-eyebrow{margin:0 0 9px;color:var(--lab-accent);font:650 12px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.1em;text-transform:uppercase}
 #auth.auth-refresh .auth-card h1{margin:0;color:var(--lab-ink);font:var(--lab-display);letter-spacing:-.025em}
-#auth.auth-refresh .login-lead{margin:8px 0 17px;color:var(--lab-muted);font:var(--lab-body);font-size:14px}
+#auth.auth-refresh .login-lead{margin:8px 0 17px;color:var(--lab-muted);font:var(--lab-body)}
 #auth.auth-refresh .login-feedback{display:grid;gap:6px;margin:0 0 12px}
 #auth.auth-refresh .login-feedback[hidden]{display:none!important}
 #auth.auth-refresh .login-error{margin:0;padding:10px 12px;border:1px solid color-mix(in srgb,var(--lab-danger) 38%,var(--lab-border));border-radius:8px;background:color-mix(in srgb,var(--lab-danger) 8%,var(--lab-surface));color:var(--lab-danger);font:var(--lab-caption);font-weight:550;line-height:1.45}
-#auth.auth-refresh .login-retry{justify-self:start;min-height:36px;padding:0 12px;border:1px solid var(--lab-border);border-radius:7px;background:var(--lab-surface);color:var(--lab-accent);font:600 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;cursor:pointer}
+#auth.auth-refresh .login-retry{justify-self:start;min-height:38px;padding:0 12px;border:1px solid var(--lab-border);border-radius:7px;background:var(--lab-surface);color:var(--lab-accent);font:600 14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;cursor:pointer}
 #auth.auth-refresh .login-retry:hover{border-color:var(--lab-accent);background:color-mix(in srgb,var(--lab-accent) 6%,var(--lab-surface))}
 #auth.auth-refresh .login-retry[hidden]{display:none!important}
 #auth.auth-refresh .auth-form{gap:12px}
 #auth.auth-refresh .login-field{display:grid;gap:6px;margin:0 0 12px}
-#auth.auth-refresh .login-field label{color:var(--lab-ink);font:600 13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;text-transform:none;letter-spacing:0}
+#auth.auth-refresh .login-field label{color:var(--lab-ink);font:600 14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;text-transform:none;letter-spacing:0}
 #auth.auth-refresh .login-field .input{width:100%;height:48px;padding:0 13px;border:1px solid var(--lab-border);border-radius:var(--lab-input-radius);background:var(--lab-surface);color:var(--lab-ink);font:var(--lab-body);font-size:16px;box-sizing:border-box;letter-spacing:normal}
 #auth.auth-refresh .login-field .input::placeholder{color:color-mix(in srgb,var(--lab-muted) 75%,transparent)}
 #auth.auth-refresh .login-field .input:focus{outline:3px solid color-mix(in srgb,var(--lab-accent) 28%,transparent);outline-offset:1px;border-color:var(--lab-accent)}
@@ -41,7 +41,7 @@
 #auth.auth-refresh #authShowPw{color:var(--lab-muted)!important}
 #auth.auth-refresh .login-password button{position:absolute;right:3px;top:50%;transform:translateY(-50%);width:44px;height:44px;display:grid;place-items:center;border:0;border-radius:7px;background:transparent;color:var(--lab-muted);cursor:pointer}
 #auth.auth-refresh .login-password button:hover{background:color-mix(in srgb,var(--lab-accent) 8%,transparent);color:var(--lab-accent)}
-#auth.auth-refresh .login-mode-back{min-height:40px;padding:0 2px;border:0;background:transparent;color:var(--lab-accent);font:600 13px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;text-align:left;cursor:pointer}
+#auth.auth-refresh .login-mode-back{min-height:42px;padding:0 2px;border:0;background:transparent;color:var(--lab-accent);font:600 14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;text-align:left;cursor:pointer}
 #auth.auth-refresh .login-mode-back:hover{text-decoration:underline}
 #auth.auth-refresh .login-options{min-height:36px;display:flex;align-items:center;justify-content:space-between;margin:2px 0 8px;color:var(--lab-muted);font:var(--lab-caption)}
 #auth.auth-refresh .login-remember{display:inline-flex;align-items:center;gap:9px;min-height:36px;cursor:pointer;color:var(--lab-muted);font:var(--lab-caption)}
@@ -69,7 +69,7 @@
 #auth.auth-refresh .auth-trust small{display:block;margin-top:3px;color:var(--lab-muted);font:var(--lab-caption)}
 #auth.auth-refresh .login-standard{margin:24px 0 0;padding-top:16px;border-top:1px solid var(--lab-border);color:var(--lab-muted);font:var(--lab-caption)}
 #auth.auth-refresh .login-standard span{padding:0 7px;color:var(--lab-accent)}
-#auth.auth-refresh .login-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:32px;padding-top:14px;border-top:1px solid var(--lab-border);color:var(--lab-muted);font:400 12px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+#auth.auth-refresh .login-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:32px;padding-top:14px;border-top:1px solid var(--lab-border);color:var(--lab-muted);font:400 13px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 #auth.auth-refresh .login-back:focus-visible,#auth.auth-refresh .login-mark:focus-visible,#auth.auth-refresh .login-help a:focus-visible,#auth.auth-refresh .login-retry:focus-visible,#auth.auth-refresh .login-mode-back:focus-visible,#auth.auth-refresh .login-password button:focus-visible,#auth.auth-refresh .login-submit:focus-visible,#auth.auth-refresh .login-account-links summary:focus-visible{outline:3px solid var(--lab-accent);outline-offset:3px}
 #auth.auth-refresh .auth-card input:disabled{opacity:.75}
 @media(max-width:1023px){
@@ -79,7 +79,7 @@
   #auth.auth-refresh .login-main{max-width:400px}
   #auth.auth-refresh .auth-card{padding:18px}
   #auth.auth-refresh .login-eyebrow{margin-bottom:6px}
-  #auth.auth-refresh .login-lead{margin:6px 0 12px;font-size:14px;line-height:1.4}
+  #auth.auth-refresh .login-lead{margin:6px 0 12px;font-size:16px;line-height:1.5}
   #auth.auth-refresh .login-field{gap:4px;margin:0 0 8px}
   #auth.auth-refresh .login-field:last-child{margin-bottom:0}
   #auth.auth-refresh .login-options{min-height:32px;margin:0 0 4px}

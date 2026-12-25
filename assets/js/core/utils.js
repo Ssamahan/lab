@@ -938,7 +938,11 @@ U.fitTables = function(root){
   (root||document).querySelectorAll('.card').forEach(card=>{
     const table=card.querySelector('table.dt, table.cal, table.heat');
     if(!table) return;
-    const cols=(table.tHead&&table.tHead.rows[0]?table.tHead.rows[0].cells.length:0)||0;
+    /* The Working Plan groups its first header row by month, not by day. Count the
+       actual date columns or a cross-month plan is incorrectly measured as a tiny
+       table and capped to a few hundred pixels. */
+    const dayColumns=table.classList.contains('cal')?table.querySelectorAll('col.cal-day-col').length:0;
+    const cols=dayColumns?dayColumns+1:((table.tHead&&table.tHead.rows[0]?table.tHead.rows[0].cells.length:0)||0);
     if(!cols) return;
     card.classList.add('fit-card-on');
     /* 132 px a column is the comfortable width of a register column; anything
