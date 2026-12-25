@@ -1985,23 +1985,9 @@ function normalize(db){
     });
     db.meta.workforceV610=1;
   }
-  // v6.3: two PT rounds received today (Hematology, Biochemistry) are recorded as
-  // dispatched-and-submitted with no results yet, so the wait to report is measured.
-  if(!db.meta.eqaAwaitingV63){
-    const today=U.todayISO();
-    [['Hematology','Q3 2026/27'],['Biochemistry','Q3 2026/27']].forEach(([program,code])=>{
-      const exists=db.eqa.some(e=>e.program===program&&e.code===code);
-      db.eqaAnalytes=db.eqaAnalytes||{};
-      db.eqaAnalytes[program]=db.eqaAnalytes[program]||{};
-      if(!exists){
-        db.eqa.unshift({id:U.uid('eqa'),program,code,scoring:'SD',stage:'awaiting',
-          delivered:today,tested:today,reported:null,scorePublished:null,overall:'',
-          analytes:{},note:'Material received and tested on '+today+' — awaiting the provider report.',
-          kpiBasis:'dispatch'});
-      }
-    });
-    db.meta.eqaAwaitingV63=today;
-  }
+  // EQA/PT rounds are source records, not forecasts. Never invent dispatch dates,
+  // testing events or provider notes during normalisation; only an explicit user save
+  // may add a round through the EQA form.
   // v6.4: curative maintenance. Every asset gets a role and a service email, and
   // a small backup pool is registered so a breakdown can be covered the same day.
   // No maintenance event is invented — the log starts empty and is filled by the lab.

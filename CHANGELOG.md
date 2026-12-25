@@ -1,3 +1,7 @@
+# v6.9.274
+
+- Stop inventing EQA/PT dispatches during startup. A round is recorded only when a user explicitly saves it; the device date is never treated as proof of material delivery, testing, or submission.
+
 # v6.9.273
 
 - Increase the comfortable reading scale to 16px body text, improve secondary copy and controls across the landing page, sign-in, console and connection check, and keep compact density at a readable 15px body size.
