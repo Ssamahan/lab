@@ -8,7 +8,7 @@ function checkShellChrome(){
  assert.equal(d.querySelectorAll('#boot .boot-skeleton i').length,3,'the three-bar loader remains');
  const version=d.querySelector('#topbar .app-version');
  assert(version,'the signed-in shell exposes its version in the top bar');
- assert.equal(version.textContent.trim(),'v6.9.274','the visible top-bar version matches this release');
+ assert.equal(version.textContent.trim(),'v6.9.275','the visible top-bar version matches this release');
  assert(!version.classList.contains('hide-sm'),'the version remains visible on small screens');
  dom.window.close();
 }

@@ -1,3 +1,7 @@
+# v6.9.275
+
+- Remove only untouched EQA placeholders from the old auto-dispatch migration; retain any round with a changed field, results, or a different provenance.
+
 # v6.9.274
 
 - Stop inventing EQA/PT dispatches during startup. A round is recorded only when a user explicitly saves it; the device date is never treated as proof of material delivery, testing, or submission.

@@ -1988,6 +1988,22 @@ function normalize(db){
   // EQA/PT rounds are source records, not forecasts. Never invent dispatch dates,
   // testing events or provider notes during normalisation; only an explicit user save
   // may add a round through the EQA form.
+  // v6.9.275 — remove only untouched placeholders produced by the retired v6.3
+  // auto-dispatch migration. The internal row marker plus the complete original template
+  // are required; any round with a changed field, results, or a different source stays.
+  if(!db.meta.eqaAutoDispatchCleanupV69275){
+    db.eqa=db.eqa.filter(e=>{
+      if(!e||e.kpiBasis!=='dispatch'||!['Hematology','Biochemistry'].includes(e.program)
+         ||e.code!=='Q3 2026/27'||e.scoring!=='SD'||e.stage!=='awaiting'
+         ||!e.delivered||e.tested!==e.delivered||e.reported!==null||e.scorePublished!==null
+         ||e.overall!==''||!e.analytes||typeof e.analytes!=='object'||Array.isArray(e.analytes)
+         ||Object.keys(e.analytes).length!==0
+         ||Object.prototype.hasOwnProperty.call(e,'score')
+         ||Object.prototype.hasOwnProperty.call(e,'scorePercent')) return true;
+      return e.note!=='Material received and tested on '+e.delivered+' — awaiting the provider report.';
+    });
+    db.meta.eqaAutoDispatchCleanupV69275=1;
+  }
   // v6.4: curative maintenance. Every asset gets a role and a service email, and
   // a small backup pool is registered so a breakdown can be covered the same day.
   // No maintenance event is invented — the log starts empty and is filled by the lab.
