@@ -20,6 +20,7 @@ const {boot}=require('./env');
     {action:'roster.generate',entity:'workingPlans',entityId:month});
   assert(store.db().workingPlans[month],'reviewer can generate a plan locally');
   assert.equal(store.pendingChanges(),before+1);
+  await new Promise(resolve=>setTimeout(resolve,350)); // Let the save-triggered shell route finish before closing JSDOM.
   const wrong=store.commit(d=>{d.trainingExpenses=[];},{action:'roster.generate',entity:'trainingExpenses'});
   assert.equal(wrong,false,'generation action must name the expected entity');
   auth.user={id:'manager-test',name:'Manager',role:'Manager'};

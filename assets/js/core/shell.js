@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.271';
+const APP_VERSION='6.9.272';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -313,26 +313,39 @@ function startClock(){
   tick(); clearInterval(SH._clock); SH._clock=setInterval(tick,1000);
 }
 /* 'auto' resolves against the operating system, light unless the device actually
-   asks for dark — most desktop browsers report no preference, so the console
-   opens light on a PC and dark only on a phone that is set to dark. */
+   asks for dark. The synchronous theme-bootstrap script applies the same rule before
+   CSS paints, so the console and opening splash do not flash dark on a light device. */
 function resolvedTheme(){
-  const s=S.settings(); const t=s.theme||'auto';
-  if(t!=='auto') return t;
+  const t=S.settings().theme;
+  if(t==='ink'||t==='porcelain') return t;
   try{ return window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'ink':'porcelain'; }
   catch(e){ return 'porcelain'; }
 }
+let systemThemeMedia=null;
+function watchSystemTheme(){
+  if(systemThemeMedia||!window.matchMedia) return;
+  try{
+    const media=window.matchMedia('(prefers-color-scheme: dark)');
+    const changed=()=>{ if((S.settings().theme||'auto')==='auto') applyTheme(); };
+    if(media.addEventListener) media.addEventListener('change',changed);
+    else if(media.addListener) media.addListener(changed);
+    systemThemeMedia={media,changed};
+  }catch(e){}
+}
 function applyTheme(){
+  const preference=S.settings().theme||'auto';
   const theme=resolvedTheme();
+  try{ if(['auto','ink','porcelain'].includes(preference)) window.localStorage.setItem('labSystems.theme.v1',preference); }catch(e){}
+  watchSystemTheme();
   document.documentElement.setAttribute('data-theme',theme);
   U.$$('[data-theme-label]').forEach(e=>e.textContent=theme==='ink'?'Ink':'Porcelain');
   U.$$('[data-theme-icon]').forEach(e=>e.innerHTML=U.ic(theme==='ink'?'moon':'sun',15));
   U.$$('[data-theme-label]').forEach(e=>e.textContent=(S.settings().theme==='auto'?'Auto · ':'')+(theme==='ink'?'Ink':'Porcelain'));
-  /* Two metas, one per scheme, so the phone's chrome is right before this code runs.
-     Each is updated with its own colour; the dark console no longer flashes a light bar
-     on first paint, and an explicit theme choice re-colours both. */
+  /* Both theme-color hints follow the resolved application theme. The bootstrap
+     script sets the matching system color before first paint; explicit choices update
+     the browser chrome here as well. */
   U.$$('meta[name="theme-color"]').forEach(m=>{
-    const dark=/dark/i.test(m.getAttribute('media')||'');
-    m.content=(theme==='ink')?'#0B101C':'#FAFAF9';
+    m.content=theme==='ink'?'#0B101C':'#FAFAF9';
   });
 }
 SH.applyTheme=applyTheme;
@@ -1141,7 +1154,11 @@ function wireGlobal(){
   });
   // data change refresh badge
   window.addEventListener('ls:saved',()=>{ const el=document.getElementById('saveState'); if(el){ el.textContent='Saved '+U.fmtTime(); } updateBadges(); });
-  document.addEventListener('ls:changed',(e)=>{ updateBadges(); if(e.detail!=='session'&&e.detail!=='training.fifo-reassign') SH.refresh(); });
+  window.addEventListener('ls:changed',(e)=>{
+    updateBadges();
+    const reason=String(e.detail||'');
+    if(reason!=='session'&&reason!=='training.fifo-reassign'&&!/^report(?:\.|$)/.test(reason)) SH.refresh();
+  });
   // pull-to-refresh (mobile)
   let startY=null, pulling=false;
   document.addEventListener('touchstart',e=>{ if(window.scrollY<=0) startY=e.touches[0].clientY; },{passive:true});

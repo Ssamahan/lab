@@ -17,8 +17,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  const assignments={[date]:{Biochemistry:originalBio,Reception:uo.name,Hematology:other,Serology:other,Phlebotomy:others[2].name,'TB/Molecular':trainee.name,Parasitology:other2},[dates[1]]:Object.assign({},repeatAssignments),[dates[2]]:Object.assign({},repeatAssignments),[dates[4]]:Object.assign({},repeatAssignments)};
  db.unitRosters[start]={weekStart:start,assignments,auto:Object.fromEntries(Object.entries(assignments).map(([day,map])=>[day,Object.assign({},map)])),overrides:{}};
  w.LS.auth.user={id:'u1',name:manager.name,role:'Admin'};
- const beforePlans=JSON.stringify(db.workingPlans),host=doc.querySelector('#roBody').parentElement;
- w.LS.modules.roster.render(host,{tab:'week',month:'2026-11'});
+  const beforePlans=JSON.stringify(db.workingPlans);
+  w.LS.modules.roster.render(doc.querySelector('#roBody').parentElement,{tab:'week',month:'2026-11'});
  assert(doc.querySelector('[data-swap-staff]'),'admin sees the direct staff-swap action');
  assert.equal(doc.querySelector('[data-wcell="'+date+'|Biochemistry"]').getAttribute('role'),'button','service cells are keyboard-accessible');
 
@@ -26,7 +26,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  doc.querySelector('[data-wcell="'+date+'|Biochemistry"]').click();await wait(10);
  let modal=doc.querySelector('.modal-scrim:last-child'),picker=modal.querySelector('#alStaff');
  assert.equal(picker.value,originalBio,'the existing assignment is selected when the editor opens');
- picker.value=manager.name;modal.querySelector('[data-save]').click();await wait(25);
+ picker.value=manager.name;modal.querySelector('[data-save]').click();await wait(350);
  let week=db.unitRosters[start],a=week.assignments[date];
  assert.equal(a.Biochemistry,manager.name,'admin can manually assign themself');
  assert.equal(week.overrides[date].Biochemistry.kind,'admin-manual');
@@ -36,7 +36,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
  // Admin overrides an availability rule too; Auto-allocate policy itself is unchanged.
  doc.querySelector('[data-wcell="'+date+'|TB/Molecular"]').click();await wait(10);
- modal=doc.querySelector('.modal-scrim:last-child');modal.querySelector('#alStaff').value=trainee.name;modal.querySelector('[data-save]').click();await wait(25);
+ modal=doc.querySelector('.modal-scrim:last-child');modal.querySelector('#alStaff').value=trainee.name;modal.querySelector('[data-save]').click();await wait(350);
  week=db.unitRosters[start];a=week.assignments[date];
  assert.equal(a['TB/Molecular'],trainee.name,'admin can manually assign a person booked for training');
  assert.equal(week.overrides[date]['TB/Molecular'].kind,'admin-manual');
@@ -56,7 +56,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  assert(modal.querySelector('.modal-foot [data-swap-apply]'),'the swap action remains in the visible dialog footer after several dates are selected');
  assert(modal.querySelector('#ssPreview').textContent.includes('Reception')&&modal.querySelector('#ssPreview').textContent.includes('Hematology')&&modal.querySelector('#ssPreview').textContent.includes('Serology')&&modal.querySelector('#ssPreview').textContent.includes('4 days'),'preview shows each staff member receiving the other’s full service set on all selected dates');
  assert.equal(modal.querySelector('[data-swap-apply]').disabled,false);
- modal.querySelector('[data-swap-apply]').click();await wait(25);
+ modal.querySelector('[data-swap-apply]').click();await wait(350);
  week=db.unitRosters[start];a=week.assignments[date];
  [date,dates[1],dates[2],dates[4]].forEach(day=>{
   assert.equal(week.assignments[day].Reception,other);assert.equal(week.assignments[day].Hematology,uo.name);assert.equal(week.assignments[day].Serology,uo.name,'each selected date receives the complete staff-set swap');
@@ -71,7 +71,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
  // A Manager still sees the selected off-duty assignment and cannot bypass the hard UO check.
  w.LS.auth.user={id:'manager-user',name:'Roster Manager',role:'Manager'};
- w.LS.modules.roster.render(host,{tab:'week',month:'2026-11'});
+ w.LS.modules.roster.render(doc.querySelector('#roBody').parentElement,{tab:'week',month:'2026-11'});
  assert(!doc.querySelector('[data-swap-staff]'),'direct staff swaps are admin-only');
  doc.querySelector('[data-wcell="'+date+'|Hematology"]').click();await wait(10);
  modal=doc.querySelector('.modal-scrim:last-child');picker=modal.querySelector('#alStaff');
@@ -90,7 +90,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  });
  week.assignments[unavailableDate]={Reception:inlineA,Hematology:unrelated};
  week.auto[unavailableDate]=Object.assign({},week.assignments[unavailableDate]);
- w.LS.modules.roster.render(host,{tab:'week',month:'2026-11'});
+ w.LS.modules.roster.render(doc.querySelector('#roBody').parentElement,{tab:'week',month:'2026-11'});
  doc.querySelector('[data-wcell="'+inlineDate+'|Reception"]').click();await wait(10);
  modal=doc.querySelector('.modal-scrim:last-child');
  assert(modal.querySelector('[data-allocation-mode="swap"]'),'the service-allocation popup exposes a swap tab');
@@ -105,7 +105,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  assert.equal(modal.querySelector('[data-swap-apply]').disabled,false,'the swap is ready for the selected dates');
  const preview=modal.querySelector('#alSwapPreview').textContent;
  assert(preview.includes('Biochemistry')&&preview.includes('Serology')&&preview.includes('Reception')&&preview.includes('4 days'),'preview shows the full service-set exchange on all selected dates');
- modal.querySelector('[data-swap-apply]').click();await wait(25);week=db.unitRosters[start];
+ modal.querySelector('[data-swap-apply]').click();await wait(350);week=db.unitRosters[start];
  inlineEligibleDates.forEach(day=>{
   assert.equal(week.assignments[day].Reception,inlineB);assert.equal(week.assignments[day].Biochemistry,inlineA);assert.equal(week.assignments[day].Serology,inlineA);
   assert.equal(week.assignments[day].Hematology,unrelated,'unrelated service allocations remain unchanged');

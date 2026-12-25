@@ -2,6 +2,7 @@
 const {boot,ok,done}=require('./env');
 (async()=>{
  const {w,go,errors}=await boot('#/staff',{authProvider:'supabase-bff',seed(win){
+  win.fetch=async()=>new Response(JSON.stringify({ok:false,error:'signed_out'}),{status:401,headers:{'content-type':'application/json'}});
   win.localStorage.setItem('labSystems.syncSession.v1',JSON.stringify({token:'legacy-access-token',refresh:'legacy-refresh-token',exp:Date.now()+3600000,who:'old@example.test'}));
  }});
  const SY=w.LS.sync,S=w.LS.store,calls=[],direct=[];

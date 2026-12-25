@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="ink" data-density="comfortable">
+<html lang="en" data-theme="porcelain" data-density="comfortable">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -9,7 +9,8 @@
      The old watchdog script moved to assets/js/core/watchdog.js so scripts stay
      external only, and 147 innerHTML sinks can no longer execute a remote origin. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' https://lab.smhnklvn.workers.dev https://lkjwztvhmzhasclmlocx.supabase.co https://lab-hiv-timeliness.smhnklvn.workers.dev https://nominatim.openstreetmap.org https://router.project-osrm.org; worker-src 'self'; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; upgrade-insecure-requests">
-<script src="assets/js/core/github-pages-redirect.js?v=6.9.271"></script>
+<script src="assets/js/core/github-pages-redirect.js?v=6.9.272"></script>
+<script src="assets/js/core/theme-bootstrap.js?v=6.9.272"></script>
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0B101C">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FAFAF9">
 <meta name="description" content="Lab Systems — the laboratory operating console of Ruli District Hospital. Referred samples, stock, scheduling, quality and PBF evaluation in one offline-first workspace.">
@@ -24,19 +25,19 @@
 <meta name="lab-auth-provider" content="supabase-bff">
 <link rel="preload" href="assets/fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/fraunces-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/css/tokens.css?v=6.9.271">
-<link rel="stylesheet" href="assets/css/app.css?v=6.9.271">
-<link rel="stylesheet" href="assets/css/landing.css?v=6.9.271">
+<link rel="stylesheet" href="assets/css/tokens.css?v=6.9.272">
+<link rel="stylesheet" href="assets/css/app.css?v=6.9.272">
+<link rel="stylesheet" href="assets/css/landing.css?v=6.9.272">
 <!-- The splash is the one screen every device paints first, so it has its own blocking file. -->
-<link rel="stylesheet" href="assets/css/splash.css?v=6.9.271">
+<link rel="stylesheet" href="assets/css/splash.css?v=6.9.272">
 <!-- The console surfaces (modules.css, command-center.css) are requested by
      assets/js/core/css-late.js in the same place they used to stand, without blocking the
      splash, the sign-in page or the public overview — none of which need them. Unlike the
      6.9.134 attempt, nothing draws the signed-in console until both files are applied
      (window.LS_cssReady, see shell.afterAuth), and if the loader itself did not run the
      shell loads them itself before drawing. Reliability first, still. -->
-<link rel="stylesheet" href="assets/css/lab-tokens.css?v=6.9.271" data-css-anchor>
-<link rel="stylesheet" href="assets/css/auth-page.css?v=6.9.271">
+<link rel="stylesheet" href="assets/css/lab-tokens.css?v=6.9.272" data-css-anchor>
+<link rel="stylesheet" href="assets/css/auth-page.css?v=6.9.272">
 <style>@keyframes spin{to{transform:rotate(360deg)}}</style>
 </head>
 <body>
@@ -64,10 +65,9 @@
   </div>
   <div class="boot-word">Lab <b>Systems</b></div>
   <div class="boot-sub">Ruli District Hospital · Laboratory</div>
-  <div class="boot-thread"><i></i></div>
   <div class="boot-status" id="bootStatus" role="status" aria-live="polite">Preparing your workspace…</div>
   <div class="boot-skeleton" aria-hidden="true"><i></i><i></i><i></i></div>
-  <div class="boot-foot"><span>ISO 15189 aligned</span><span>·</span><span>Offline-first</span><span>·</span><span>v6.9.271</span></div>
+  <div class="boot-foot"><span>ISO 15189 aligned</span><span>·</span><span>Offline-first</span><span>·</span><span>v6.9.272</span></div>
 </div>
 
 
@@ -279,7 +279,7 @@
     <span>© 2026 Ruli District Hospital · Laboratory Department</span>
     <span class="row" style="gap:12px">
       <button class="land-back" type="button" id="landConsole" hidden>Back to the console</button>
-      <span class="mono">Lab Systems v6.9.271</span>
+      <span class="mono">Lab Systems v6.9.272</span>
     </span>
   </footer>
 </section>
@@ -374,7 +374,7 @@
       </aside>
     </div>
 
-    <footer class="login-foot"><span>Ruli District Hospital · Laboratory Department</span><span>Lab Systems v6.9.271</span></footer>
+    <footer class="login-foot"><span>Ruli District Hospital · Laboratory Department</span><span>Lab Systems v6.9.272</span></footer>
   </div>
 </section>
 
@@ -446,6 +446,7 @@
           <span class="ph">Search, jump, act…</span>
           <span class="k"><span class="kbd">⌘</span><span class="kbd">K</span></span>
         </button>
+        <span class="app-version" id="appVersion" aria-label="Application version 6.9.272" title="Lab Systems version 6.9.272">v6.9.272</span>
         <div class="clock hide-sm">
           <b id="clockTime">--:--:--</b>
           <small id="clockDate">Africa/Kigali</small>
@@ -476,14 +477,14 @@
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <noscript><div style="padding:40px;text-align:center;font-family:system-ui">Lab Systems requires JavaScript. Contact the laboratory manager for an offline APK build.</div></noscript>
 
-<script defer src="assets/js/core/css-late.js?v=6.9.271"></script>
-<script defer src="assets/js/core/icons.js?v=6.9.271"></script>
-<script defer src="assets/js/core/seed.js?v=6.9.271"></script>
-<script defer src="assets/data/plan-archive.js?v=6.9.271"></script>
-<script defer src="assets/js/core/utils.js?v=6.9.271"></script>
-<script defer src="assets/js/core/store.js?v=6.9.271"></script>
-<script defer src="assets/js/core/ui.js?v=6.9.271"></script>
-<script defer src="assets/js/core/charts.js?v=6.9.271"></script>
+<script defer src="assets/js/core/css-late.js?v=6.9.272"></script>
+<script defer src="assets/js/core/icons.js?v=6.9.272"></script>
+<script defer src="assets/js/core/seed.js?v=6.9.272"></script>
+<script defer src="assets/data/plan-archive.js?v=6.9.272"></script>
+<script defer src="assets/js/core/utils.js?v=6.9.272"></script>
+<script defer src="assets/js/core/store.js?v=6.9.272"></script>
+<script defer src="assets/js/core/ui.js?v=6.9.272"></script>
+<script defer src="assets/js/core/charts.js?v=6.9.272"></script>
 <!-- The sheet layout engine (sheets.js) is loaded on demand (SH.ensureCore('sheets')), like
      the workbook reader below. 6.9.109 deferred it behind a module load and made thirteen
      screens wait for it before their own file even started; here it is only the export
@@ -492,21 +493,21 @@
      screen that does not export draw without it. -->
 <!-- The workbook reader is still on demand (SH.ensureCore('xlsx')): nothing renders
      without it, and only an import needs it. -->
-<script defer src="assets/js/core/crypto.js?v=6.9.271"></script>
-<script defer src="assets/js/core/device-backup.js?v=6.9.271"></script>
-<script defer src="assets/js/core/i18n.js?v=6.9.271"></script>
-<script defer src="assets/js/core/auth.js?v=6.9.271"></script>
-<script defer src="assets/js/core/auth-adapter.js?v=6.9.271"></script>
-<script defer src="assets/js/core/login-page.js?v=6.9.271"></script>
-<script defer src="assets/js/core/landing.js?v=6.9.271"></script>
-<script defer src="assets/js/core/shell.js?v=6.9.271"></script>
-<script defer src="assets/js/core/shared.js?v=6.9.271"></script>
-<script defer src="assets/js/core/bff-client.js?v=6.9.271"></script>
-<script defer src="assets/js/core/admin-transport.js?v=6.9.271"></script>
-<script defer src="assets/js/core/sync.js?v=6.9.271"></script>
-<script defer src="assets/js/core/private-names.js?v=6.9.271"></script>
-<script defer src="assets/js/core/boot.js?v=6.9.271"></script>
-<script defer src="assets/js/core/watchdog.js?v=6.9.271"></script>
+<script defer src="assets/js/core/crypto.js?v=6.9.272"></script>
+<script defer src="assets/js/core/device-backup.js?v=6.9.272"></script>
+<script defer src="assets/js/core/i18n.js?v=6.9.272"></script>
+<script defer src="assets/js/core/auth.js?v=6.9.272"></script>
+<script defer src="assets/js/core/auth-adapter.js?v=6.9.272"></script>
+<script defer src="assets/js/core/login-page.js?v=6.9.272"></script>
+<script defer src="assets/js/core/landing.js?v=6.9.272"></script>
+<script defer src="assets/js/core/shell.js?v=6.9.272"></script>
+<script defer src="assets/js/core/shared.js?v=6.9.272"></script>
+<script defer src="assets/js/core/bff-client.js?v=6.9.272"></script>
+<script defer src="assets/js/core/admin-transport.js?v=6.9.272"></script>
+<script defer src="assets/js/core/sync.js?v=6.9.272"></script>
+<script defer src="assets/js/core/private-names.js?v=6.9.272"></script>
+<script defer src="assets/js/core/boot.js?v=6.9.272"></script>
+<script defer src="assets/js/core/watchdog.js?v=6.9.272"></script>
 <noscript><div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#14120E;color:#EFE7D6;font-family:system-ui,sans-serif;padding:24px;text-align:center;z-index:400"><div><b style="font-size:1.1rem">JavaScript is switched off</b><p style="color:#B9AE99;font-size:13px;margin-top:8px">The laboratory console runs in this browser and needs JavaScript enabled. Nothing has been lost.</p></div></div></noscript>
 </body>
 </html>

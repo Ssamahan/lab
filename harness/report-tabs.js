@@ -260,7 +260,7 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(S.reportUnmatched('2028-04').length===1&&S.reportUnmatched('2028-04')[0].figures[2].cell==='AQ73',
     'unmapped row labels and source-cell evidence remain separate until manually placed');
   const olderRecord={month:'2028-02',meta:{catchment:'120,000'},values:{},blood:{},notes:''};
-  S.commit(db=>{db.reporting.months['2028-02']=olderRecord;},{action:'test.legacy.population',entity:'reporting'});
+  S.commit(db=>{db.reporting.months['2028-02']=olderRecord;},{action:'report.legacy.population',entity:'reporting'});
   ok(S.reportPopulation('2028-02').value===120000&&S.reportPopulation('2028-02').status==='stated'&&S.reportPopulation('2028-02').sourceCell===null,'legacy locally stored population values without source-cell provenance remain readable');
   const unidentified=tab('Sheet1',{population:null}),identity=reader.monthIdentity('Sheet1',unidentified.rows);
   const manualItem=reader.resolvePopulationRecords([{name:'Sheet1',guess:identity.month,key:'2028-03',manualMonthOverride:true,identity,match:reader.matchSheet(unidentified.rows)}])[0];

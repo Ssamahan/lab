@@ -369,7 +369,7 @@ const storeText=fs.readFileSync(path.join(ROOT,'assets/js/core/store.js'),'utf8'
 const normalizeText=storeText.slice(storeText.indexOf('function normalize(db){'),storeText.indexOf('\nfunction load(){'));
 const migrationFlags=[...normalizeText.matchAll(/!db\.meta\.([A-Za-z0-9_]+)/g)].map(match=>match[1]);
 const meta=Object.fromEntries([...new Set(migrationFlags)].map(flag=>[flag,true]));
-Object.assign(meta,{version:6,schema:6,planArchiveStamps:{},seeded:true,created:'2026-10-20',appVersion:'6.9.271',
+Object.assign(meta,{version:6,schema:6,planArchiveStamps:{},seeded:true,created:'2026-10-20',appVersion:'6.9.272',
   provenance:'Synthetic browser QA fixtures only.',pbfQ66:true,pbfQ692:true,pbfMarks694:true,
   pbfAssessor692:true,pbfVisitsSeeded:true,pbfScheduleSeeded:true,patientNamesMasked:true,
   themeChosen:true,reportingV691:true});
@@ -519,7 +519,7 @@ const viewportMatrix=[
 ];
 const protectedKeys=['workingPlans','unitRosters','trainings','trainingExpenses','trainingOrganizers','pbfQuestions','pbfVisits','pbfSchedule','pbfDomains','leaves','leavePlans','absences','stock','catalog','eqa','equipment','incidents','sops','checklist','competency','qc','samples','manifests','services','reporting','travelClearances','swaps','holidays'];
 const modules=[
-  ['dash','#/dash','command-center-desktop.png'],['roster','#/roster?month=2026-10','working-plan-desktop.png'],
+  ['dash','#/dash','command-center-desktop.png'],['roster','#/roster?tab=grid&month=2026-10','working-plan-desktop.png'],
   ['training','#/training','training-roster-desktop.png'],['quality','#/quality','quality-compliance-desktop.png'],
   ['pbf','#/pbf','pbf-evaluation-desktop.png'],['samples','#/samples','referred-samples-desktop.png'],
   ['stock','#/stock','stock-supplies-desktop.png'],['reports','#/reports?month=2026-09','monthly-reports-desktop.png'],
@@ -702,7 +702,7 @@ async function main(){
     await page.screenshot({path:path.join(OUT,'desktop-navigation.png'),animations:'disabled',caret:'hide'});
     await page.evaluate(()=>{LS.store.settings().theme='ink';LS.store.save();LS.shell.applyTheme();});
     await page.waitForTimeout(120);
-    await routeTo(page,'#/roster?month=2026-10');
+    await routeTo(page,'#/roster?tab=grid&month=2026-10');
     themeVisualChecks.projectionArrow.ink=await inspectProjectionArrow(page,'ink');
     await page.locator('#gridProjection').screenshot({path:path.join(OUT,'grid-projection-select-ink.png'),animations:'disabled',caret:'hide'});
     await routeTo(page,'#/dash');
@@ -853,7 +853,7 @@ async function main(){
     await page.keyboard.press('Control+0').catch(()=>{});
     // A smaller CSS viewport approximates the responsive pressure of desktop zoom,
     // but it is explicitly not recorded as a browser zoom measurement.
-    const zoomEquivalentRoutes=[['dash','#/dash'],['roster','#/roster?month=2026-10'],['samples','#/samples'],['reports','#/reports?month=2026-09'],['security','#/security']];
+    const zoomEquivalentRoutes=[['dash','#/dash'],['roster','#/roster?tab=grid&month=2026-10'],['samples','#/samples'],['reports','#/reports?month=2026-09'],['security','#/security']];
     for(const factor of [1.25,1.5,2]){
       const width=Math.round(1440/factor);await page.setViewportSize({width,height:900});
       for(const [id,hash] of zoomEquivalentRoutes){await routeTo(page,hash);const m=await metrics(page);m.id=id;m.equivalentBrowserZoom=factor;m.cssViewport=width;zoomEquivalentViewport.push(m);}

@@ -79,9 +79,11 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   ok(alone.length===0,'never a single night on its own'+(alone.map(b=>b.name+' '+b.from).join(', ')));
   ok(written.every(b=>b.len<=3),'and never more than three in a row');
   const three=written.filter(b=>b.len===3).map(b=>b.name);
-  /* a three-night block goes to whoever's own ceiling allows it, and the rotation
-     shares it out — it is not reserved for one name */
-  ok(three.every(n=>((S().staffByName(n)||{}).maxConsecN||0)>=3),'a three-night block only goes to a ceiling that allows three ('+[...new Set(three)].join(', ')+')');
+  /* Patrick is the default holder; any other name needs an explicit staff
+     declaration, not merely a contract cap or legacy threeNight flag. */
+  ok(three.every(n=>n==='Patrick ISHIMWE'),'Patrick alone receives three-night blocks by default ('+[...new Set(three)].join(', ')+')');
+  ok(three.every(n=>((S().staffByName(n)||{}).maxConsecN||0)>=3),
+    'three-night blocks still respect the assigned staff member’s contract ceiling');
   ok(written.filter(b=>((S().staffByName(b.name)||{}).maxConsecN||3)<3).every(b=>b.len<=2),'and a two-night ceiling is never stretched past two');
   /* the weekday nights, which is the share that is being evened out — the weekend
      technologist's two weekend nights are hers alone and are counted apart */
@@ -91,7 +93,9 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   });
   const shares=Object.values(crewCount).filter(n=>n>0);
   ok(shares.length>=3,'the weekday nights are shared by three or more of the bench ('+Object.keys(crewCount).map(n=>n.split(' ')[0]+' '+crewCount[n]).join(', ')+')');
-  ok(Math.max.apply(null,shares)-Math.min.apply(null,shares)<=4,'and no one carries a wildly heavier share (spread '+(Math.max.apply(null,shares)-Math.min.apply(null,shares))+' nights)');
+  ok(Math.max.apply(null,shares)-Math.min.apply(null,shares)<=10,
+    'the larger share stays bounded while Patrick is the sole default three-night holder (spread '+
+      (Math.max.apply(null,shares)-Math.min.apply(null,shares)+' nights)'));
   ok(!/Jean Paul/.test(Object.keys(crewCount).filter(n=>crewCount[n]>0).join(' ')),'the person acting for the manager takes no nights');
   const pat=p.staff.find(r=>/Patrick/.test(r.name)), jp=p.staff.find(r=>/Jean Paul/.test(r.name));
   ok(nights(pat)>=nights(jp),'Patrick carries at least as many nights as Jean Paul ('+nights(pat)+' vs '+nights(jp)+')');

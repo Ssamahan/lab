@@ -36,10 +36,10 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
 
   /* ── 5 · TAT starts at reception, and reception has a time ─────────── */
   await go('#/samples');
-  /* the reception stamp is taken from the clock, not from a fixed hour, so the
-     test says the same thing at 09:00 and at 17:00 */
-  const ago=new Date(Date.now()-30*60000), pz=n=>String(n).padStart(2,'0');
-  const stamp=ago.getFullYear()+'-'+pz(ago.getMonth()+1)+'-'+pz(ago.getDate())+'T'+pz(ago.getHours())+':'+pz(ago.getMinutes());
+  /* datetime-local stamps are Kigali wall time, even when the harness host runs
+     in UTC. Format the same instant explicitly in Africa/Kigali so the test stays
+     within thirty minutes at both 09:00 and 17:00 on any host timezone. */
+  const stamp=w.LSU.kigaliDateTimeLocal(new w.Date(Date.now()-30*60000));
   w.eval(`LS.store.commit(d=>{
     d.samples.push({id:'rx1',sampleId:'BC261001A101',patientName:'Mukamana Alice',patientId:'4301',sex:'Female',age:'9',
       dob:'',test:'Blood Culture',testCode:'BC',cat:'General',hospital:'CHUK',healthFacility:'Coko HC',
@@ -188,10 +188,32 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
   /* ── 10 · the roster reads the working plan for its nights ────────── */
   await go('#/roster'); await tick(300);
   click([...doc.querySelectorAll('[data-view]')].find(b=>b.dataset.view==='week')); await tick(400);
-  const cells=[...doc.querySelectorAll('[data-night]')];
-  ok(cells.length===7,'the weekly roster has a night for every day');
-  const cellA=cells.find(td=>/plan/.test(td.textContent));
-  ok(!!cellA,'at least one night is named straight from the working plan');
+  /* The live week is not guaranteed to have a saved plan (and this fixture must not
+     fill its open nights to make a test pass). Select the nearest full week already
+     present in the seed, without creating or rewriting a plan. */
+  const currentWeek=S().weekStart(w.LSU.todayISO());
+  const weekMillis=start=>Date.parse(start+'T00:00:00Z');
+  const planWeeks=S().planMonths().flatMap(mk=>{
+    const p=S().planForMonth(mk);
+    if(!p||!Array.isArray(p.dates)||!Array.isArray(p.staff)) return [];
+    return [...new Set(p.dates.filter(iso=>iso.slice(0,7)===mk).map(iso=>S().weekStart(iso)))]
+      .filter(start=>{
+        const days=S().weekDates(start);
+        return days.every(iso=>iso.slice(0,7)===mk&&p.dates.includes(iso))
+          &&days.some(iso=>{const i=p.dates.indexOf(iso);return p.staff.some(row=>['N','DN'].includes((row.codes||[])[i]));});
+      }).map(start=>({month:mk,start}));
+  }).sort((a,b)=>Math.abs(weekMillis(a.start)-weekMillis(currentWeek))-Math.abs(weekMillis(b.start)-weekMillis(currentWeek)));
+  const targetWeek=planWeeks[0];
+  ok(!!targetWeek,'the seed has a full saved week with named nights for the plan-source check');
+  if(targetWeek){
+    const delta=Math.round((weekMillis(targetWeek.start)-weekMillis(currentWeek))/(7*86400000));
+    for(let i=0;i<Math.abs(delta);i++){
+      click(doc.querySelector('[data-wknav="'+(delta<0?'-1':'1')+'"]'));
+      await tick(80);
+    }
+  }
+  const cells=[...doc.querySelectorAll('.weekly-roster-card .night-row td[data-night]')];
+  ok(cells.length===7,'the weekly night row has one cell for each day ('+cells.length+')');
   const planName=(iso)=>{
     const p=db().workingPlans[iso.slice(0,7)];
     if(!p||!p.primary) return '';
@@ -199,9 +221,14 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
     const row=p.primary.staff.find(s=>['N','DN'].indexOf((s.codes||[])[i])>=0);
     return row?row.name:'';
   };
+  const namedFromPlan=cells.find(td=>{
+    const expected=planName(td.dataset.night), cover=S().nightCover(td.dataset.night);
+    return expected&&cover.source==='plan'&&cover.name===expected;
+  });
+  ok(!!namedFromPlan,'at least one night is named straight from the working plan');
   let matched=0, planned=0;
   cells.forEach(td=>{ const n=planName(td.dataset.night); if(n){ planned++; if(td.textContent.indexOf(n.split(' ')[0])>=0) matched++; } });
-  ok(planned>0,'the displayed week is covered by a plan ('+planned+' nights)');
+  ok(planned>0,'the displayed week includes planned night assignments ('+planned+' nights)');
   ok(matched===planned,'every planned night shows the planned person ('+matched+'/'+planned+')');
   /* a day+night code counts as a night too */
   w.eval(`LS.store.commit(d=>{
@@ -211,6 +238,9 @@ const tick=(ms)=>new Promise(r=>setTimeout(r,ms||180));
              {name:'Jean Paul NSENGIYUMVA',codes:LSU.monthRange(k).map(iso=>LSU.dow(iso)===0?'N':'D')}],
       meta:{period:'February 2027',official:false}}};
   },{action:'test.plan'});`);
+  const openWeekday=S().nightCover('2027-02-02');
+  ok(openWeekday.source==='plan'&&!openWeekday.name,
+    'an unassigned weekday in a working plan remains open rather than falling through to pattern cover',JSON.stringify(openWeekday));
   const dn=S().nightCover('2027-02-06');
   ok(dn.name==='Aurelie YANSONEYE'&&dn.code==='DN','a day+night code names the person on nights',dn.name);
   ok(dn.source==='plan','and the roster labels where the name came from');

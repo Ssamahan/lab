@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),{boot}=require('./env');
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
- const {w,dom}=await boot('#/roster');
+ const {w,dom}=await boot('#/roster',{now:'2026-12-20T12:00:00Z'});
  try{
   const S=w.LS.store,UI=w.LS.ui,doc=w.document,db=S.db();w.LS.sync.stopLive();w.LS.auth.guard=()=>true;
   db.leaves=[];db.trainings=[];db.workingPlans={};
