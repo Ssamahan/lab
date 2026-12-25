@@ -369,7 +369,7 @@ const storeText=fs.readFileSync(path.join(ROOT,'assets/js/core/store.js'),'utf8'
 const normalizeText=storeText.slice(storeText.indexOf('function normalize(db){'),storeText.indexOf('\nfunction load(){'));
 const migrationFlags=[...normalizeText.matchAll(/!db\.meta\.([A-Za-z0-9_]+)/g)].map(match=>match[1]);
 const meta=Object.fromEntries([...new Set(migrationFlags)].map(flag=>[flag,true]));
-Object.assign(meta,{version:6,schema:6,planArchiveStamps:{},seeded:true,created:'2026-10-20',appVersion:'6.9.275',
+Object.assign(meta,{version:6,schema:6,planArchiveStamps:{},seeded:true,created:'2026-10-20',appVersion:'6.9.276',
   provenance:'Synthetic browser QA fixtures only.',pbfQ66:true,pbfQ692:true,pbfMarks694:true,
   pbfAssessor692:true,pbfVisitsSeeded:true,pbfScheduleSeeded:true,patientNamesMasked:true,
   themeChosen:true,reportingV691:true});
