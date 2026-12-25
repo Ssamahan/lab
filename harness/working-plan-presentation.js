@@ -3,8 +3,8 @@
 const assert=require('node:assert/strict');
 const {boot}=require('./env');
 (async()=>{
-  // Stable 2026-12 cross-year presentation fixture; dynamic today is exercised separately.
-  const {w,dom,go}=await boot('#/roster?month=2026-12',{now:'2026-12-20T12:00:00Z'});
+  // Keep the explicit December route selected while the fixture clock is already in January.
+  const {w,dom,go}=await boot('#/roster?month=2026-12',{now:'2027-01-03T12:00:00Z'});
   try{
     const d=w.document,S=w.LS.store,A=w.LS.auth;
     S.sync&&S.sync.stopLive&&S.sync.stopLive();
@@ -25,6 +25,14 @@ const {boot}=require('./env');
     assert.equal(d.querySelectorAll('.cal-month-heading').length,2,'cross-year schedule groups its two calendar months');
     assert.match(d.querySelector('.cal-month-heading').textContent,/December 2026/);
     assert.match(d.querySelectorAll('.cal-month-heading')[1].textContent,/January 2027/);
+    assert.equal(d.querySelector('[title="Selected planning period"]').textContent.trim(),'December 2026',
+      'an explicit December route remains selected even when today is already in January');
+    const planCard=d.querySelector('.plan-fit'),planTable=planCard.querySelector('table.cal');
+    assert.equal(planTable.tHead.rows[0].cells.length,3,'the cross-month fixture has grouped month-band headers');
+    assert.equal(planTable.querySelectorAll('col.cal-day-col').length,38,'the plan colgroup holds the actual day-column count');
+    w.LSU.fitTables(d);
+    assert.equal(planCard.dataset.fit,'wide','the table fitter classifies the cross-month grid by its real date columns');
+    assert.equal(planCard.style.maxWidth,'','the grouped header must not impose a narrow card cap');
     assert(d.querySelector('.cal-date-heading.today'),'today is identified without changing the selected planning period');
     assert(d.querySelector('.plan-projection-note').textContent.includes('Presentation only. Cell edits remain subject to existing permissions and validation'));
 
@@ -131,6 +139,22 @@ const {boot}=require('./env');
     assert.match(w.location.hash,/month=2027-01/,'the tab remembers January even if a refresh re-enters without its month query');
     assert.match(d.querySelector('.cal-month-heading').textContent,/January 2027/,
       'the session route fallback keeps January visible when the month query is missing');
+    d.querySelector('[data-nav="-1"]').click();
+    assert.match(w.location.hash,/month=2026-12/,'Previous selects December even though today is in January');
+    assert.equal(d.querySelector('[title="Selected planning period"]').textContent.trim(),'December 2026',
+      'the navigation label stays on December 2026 rather than resetting to today');
+    const decemberGrid=d.querySelector('.cal');
+    S.commit(db=>{ db.workingPlans['2026-12'].primary.meta.routeRefreshProbe='saved'; },
+      {action:'roster.route-regression',entity:'workingPlans',entityId:'2026-12',detail:'Synthetic December save refresh probe'});
+    await new Promise(resolve=>setTimeout(resolve,350));
+    assert.notEqual(d.querySelector('.cal'),decemberGrid,'a December register save triggers the ordinary shell refresh');
+    assert.match(w.location.hash,/month=2026-12/,'the December route survives its save-triggered refresh');
+    assert.equal(d.querySelector('[title="Selected planning period"]').textContent.trim(),'December 2026',
+      'December remains selected after saving while the current month is January');
+    delete S.db().workingPlans['2026-12'].primary.meta.routeRefreshProbe;
+    S.save(true);saved=0;
+    d.querySelector('[data-nav="1"]').click();
+    assert.match(w.location.hash,/month=2027-01/,'Next returns to the January plan after the December check');
     const januaryRows=[...d.querySelectorAll('.cal tbody tr[data-plan-row]')];
     const rowFor=name=>januaryRows.find(row=>row.querySelector('.staff-cell .nm').textContent.includes(name));
     const managerRow=rowFor('Kelvin SAMAHANI'),patrickRow=rowFor('Patrick ISHIMWE');

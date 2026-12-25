@@ -46,10 +46,10 @@
 .land-brand svg{width:32px;height:32px;flex:none}
 .land-brand b{font-family:var(--font-display);font-weight:500;font-size:1.02rem;letter-spacing:var(--tracking-tight);display:block;line-height:1.1}
 .land-brand b i{font-style:normal;color:var(--gold-bright)}
-.land-brand small{display:block;font-size:.66rem;letter-spacing:.06em;color:var(--text-faint);text-transform:uppercase;margin-top:2px}
+.land-brand small{display:block;font-size:.75rem;letter-spacing:.06em;color:var(--text-faint);text-transform:uppercase;margin-top:2px}
 .land-nav{display:flex;gap:4px;margin-left:auto}
 .land-nav button{
-  background:none;border:0;color:var(--text-muted);font-size:.8rem;padding:8px 12px;border-radius:var(--r-pill);
+  background:none;border:0;color:var(--text-muted);font-size:.875rem;padding:8px 12px;border-radius:var(--r-pill);
   cursor:pointer;transition:color var(--dur-2) var(--ease),background var(--dur-2) var(--ease);
 }
 .land-nav button:hover{color:var(--text-strong);background:var(--surface-hover)}
@@ -65,7 +65,7 @@
 .land-main{position:relative;z-index:1;flex:1}
 .land-hero{padding:clamp(46px,7vw,92px) clamp(18px,4vw,54px) clamp(30px,4vw,52px);max-width:1180px;margin:0 auto}
 .land-eyebrow{
-  display:inline-flex;align-items:center;gap:8px;font-size:.66rem;letter-spacing:var(--tracking-eyebrow);
+  display:inline-flex;align-items:center;gap:8px;font-size:.75rem;letter-spacing:var(--tracking-eyebrow);
   text-transform:uppercase;color:var(--gold);border-left:2px solid var(--gold);
   padding:2px 0 2px 10px;
 }
@@ -75,25 +75,25 @@
   margin:20px 0 0;max-width:19ch;
 }
 .land-hero h1 em{font-style:italic;color:var(--gold-bright)}
-.land-hero p{color:var(--text-muted);font-size:clamp(.92rem,1.2vw,1.02rem);line-height:1.75;max-width:62ch;margin:18px 0 0}
+.land-hero p{color:var(--text-muted);font-size:clamp(1rem,1.2vw,1.125rem);line-height:1.75;max-width:62ch;margin:18px 0 0}
 .land-cta{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin:26px 0 0}
 .land-cta .btn{min-height:48px;padding:0 24px}
 .land-signin{background:#0759a4!important;border-color:#0759a4!important;color:#fff!important}
 .land-signin:hover{background:#06477f!important}
-.land-explore,.land-visitor{min-height:44px;display:inline-flex;align-items:center;gap:5px;color:#0759a4;font-weight:600;font-size:.88rem}
+.land-explore,.land-visitor{min-height:44px;display:inline-flex;align-items:center;gap:5px;color:#0759a4;font-weight:600;font-size:.94rem}
 .land-explore{text-decoration:none}
 .land-visitor{background:none;border:0;padding:0;cursor:pointer;text-align:left}
 .land-visitor span{font-weight:400;color:var(--text-muted)}
 .land-explore:focus-visible,.land-visitor:focus-visible,.land-signin:focus-visible{outline:3px solid #0759a4;outline-offset:3px}
 .land-visitor{flex-basis:100%}
-.land-cta-note{font-size:.76rem;color:var(--text-faint);max-width:44ch;line-height:1.6}
+.land-cta-note{font-size:.875rem;color:var(--text-faint);max-width:44ch;line-height:1.6}
 .land-rule{height:1px;background:var(--gold-thread);margin:32px 0 0;max-width:420px;opacity:.75}
 .land-facts{display:flex;flex-wrap:wrap;gap:clamp(20px,4vw,54px);margin:30px 0 0}
 .land-facts div b{
   display:block;font-family:var(--font-display);font-size:clamp(1.5rem,2.6vw,2rem);font-weight:400;
   color:var(--text-strong);letter-spacing:var(--tracking-tight);line-height:1;
 }
-.land-facts div small{display:block;margin-top:6px;font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint)}
+.land-facts div small{display:block;margin-top:6px;font-size:.8125rem;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint)}
 
 /* ——— The glassware, in the free half of the hero ———————
    The right of the hero was empty: the headline is set at 19 characters, so on a wide
@@ -121,7 +121,7 @@
   font-family:var(--font-display);font-weight:400;font-size:clamp(1.3rem,2.2vw,1.7rem);
   color:var(--text-strong);letter-spacing:var(--tracking-tight);margin:0 0 6px;
 }
-.land-section > .sub{color:var(--text-faint);font-size:.84rem;margin:0 0 24px;max-width:70ch;line-height:1.7}
+.land-section > .sub{color:var(--text-faint);font-size:.875rem;margin:0 0 24px;max-width:70ch;line-height:1.7}
 .land-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
 .land-card{
   border:0;border-top:1px solid var(--border-strong);border-radius:0;padding:18px 0;
@@ -129,15 +129,15 @@
 }
 
 .land-card .ic{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:rgba(201,168,76,.1);color:var(--gold-bright);margin-bottom:12px}
-.land-card h3{font-size:.9rem;font-weight:600;color:var(--text-strong);margin:0 0 6px;letter-spacing:var(--tracking-tight)}
-.land-card p{margin:0;font-size:.8rem;line-height:1.65;color:var(--text-muted)}
-.land-card ul{margin:10px 0 0;padding-left:16px;font-size:.78rem;line-height:1.7;color:var(--text-muted)}
+.land-card h3{font-size:1rem;font-weight:600;color:var(--text-strong);margin:0 0 6px;letter-spacing:var(--tracking-tight)}
+.land-card p{margin:0;font-size:.94rem;line-height:1.65;color:var(--text-muted)}
+.land-card ul{margin:10px 0 0;padding-left:16px;font-size:.9rem;line-height:1.7;color:var(--text-muted)}
 .land-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
-.land-chip{border:1px solid var(--border);border-radius:var(--r-pill);padding:6px 12px;font-size:.76rem;color:var(--text-muted);background:var(--surface-2)}
+.land-chip{border:1px solid var(--border);border-radius:var(--r-pill);padding:6px 12px;font-size:.875rem;color:var(--text-muted);background:var(--surface-2)}
 .land-chip.gold{border-color:var(--border-gold);color:var(--gold-bright);background:rgba(201,168,76,.07)}
 .land-skeleton{display:block;width:clamp(76px,12vw,132px);height:30px;border-radius:var(--r-pill);background:linear-gradient(100deg,#eeeae0 20%,#f8f6f0 38%,#eeeae0 56%);background-size:220% 100%;animation:land-shimmer 1.35s ease-in-out infinite}
-.land-load-empty,.land-load-error{color:var(--text-muted);font-size:.84rem;line-height:1.5}
-.land-load-retry{min-height:44px;padding:0 14px;border:1px solid #0759a4;border-radius:var(--r-pill);background:transparent;color:#0759a4;font:inherit;font-size:.82rem;font-weight:600;cursor:pointer}
+.land-load-empty,.land-load-error{color:var(--text-muted);font-size:.875rem;line-height:1.5}
+.land-load-retry{min-height:44px;padding:0 14px;border:1px solid #0759a4;border-radius:var(--r-pill);background:transparent;color:#0759a4;font:inherit;font-size:.875rem;font-weight:600;cursor:pointer}
 .land-load-retry:focus-visible{outline:3px solid #0759a4;outline-offset:2px}
 @keyframes land-shimmer{to{background-position-x:-220%}}
 @media(prefers-reduced-motion:reduce){.land-skeleton{animation:none;background:#eeeae0}}
@@ -149,18 +149,18 @@
   display:flex;flex-wrap:wrap;gap:26px;align-items:center;justify-content:space-between;
 }
 .land-contact h2{font-family:var(--font-display);font-weight:400;font-size:1.35rem;color:var(--text-strong);margin:0 0 6px}
-.land-contact p{margin:0;color:var(--text-muted);font-size:.83rem;line-height:1.7;max-width:48ch}
-.land-contact .lines{display:grid;gap:6px;font-size:.83rem;color:var(--text)}
-.land-contact .lines span{color:var(--text-faint);font-size:.72rem;display:block;letter-spacing:.06em;text-transform:uppercase}
+.land-contact p{margin:0;color:var(--text-muted);font-size:.94rem;line-height:1.7;max-width:48ch}
+.land-contact .lines{display:grid;gap:6px;font-size:.875rem;color:var(--text)}
+.land-contact .lines span{color:var(--text-faint);font-size:.8125rem;display:block;letter-spacing:.06em;text-transform:uppercase}
 .land-foot{
   position:relative;z-index:1;border-top:1px solid var(--border);padding:18px clamp(18px,4vw,54px);
   display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;
-  color:var(--text-faint);font-size:.72rem;
+  color:var(--text-faint);font-size:.8125rem;
 }
 .land-foot .mono{font-family:var(--font-mono)}
 .land-back{
   background:none;border:1px solid var(--border);border-radius:var(--r-pill);color:var(--text-muted);
-  font-size:.72rem;padding:5px 11px;cursor:pointer;
+  font-size:.8125rem;padding:5px 11px;cursor:pointer;
 }
 .land-back:hover{color:var(--text);border-color:var(--border-strong)}
 

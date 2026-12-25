@@ -61,6 +61,23 @@ function datesBetween(startYear,startMonth,days){
       location.hash='#/roster?month=2026-12';LS.shell.route();
     });
     await page.locator('.plan-fit .dt-scroll').waitFor({state:'visible'});
+    const typography=await page.evaluate(()=>{
+      const size=selector=>{const el=document.querySelector(selector);return el?getComputedStyle(el).fontSize:null;};
+      const root=document.documentElement,density=root.getAttribute('data-density')||'comfortable';
+      const comfortable={body:getComputedStyle(document.body).fontSize,heading:size('.page-head h1'),control:size('.plan-projection-toolbar .select'),cardFoot:size('.plan-fit .card-foot'),scrollHint:size('.plan-scroll-hint'),planName:size('.plan-fit .cal .staff-cell .nm'),shiftCode:size('.plan-fit .shift-code')};
+      root.setAttribute('data-density','compact');
+      const compact=getComputedStyle(document.body).fontSize;
+      root.setAttribute('data-density',density);
+      return {comfortable,compact};
+    });
+    assert.equal(typography.comfortable.body,'16px','comfortable reading uses a 16px body baseline');
+    assert.equal(typography.comfortable.heading,'28px','page headings keep a clear size hierarchy');
+    assert.equal(typography.comfortable.control,'14px','Working Plan controls stay readable beside the 16px body text');
+    assert.equal(typography.comfortable.cardFoot,'13px','secondary Working Plan copy stays legible at 13px');
+    assert.equal(typography.comfortable.scrollHint,'12px','the table navigation hint is raised from its tiny 10px label');
+    assert.equal(typography.comfortable.planName,'12.2px','staff names in the dense plan grid are more legible');
+    assert.equal(typography.comfortable.shiftCode,'10.5px','shift codes are slightly larger without changing their fixed-width cells');
+    assert.equal(typography.compact,'15px','compact density tightens rows without shrinking text below 15px');
     const savedBefore=await page.evaluate(()=>JSON.stringify(LS.store.db().workingPlans));
     const december=await page.locator('.plan-fit .dt-scroll').evaluate(el=>{
       const table=el.querySelector('table.cal'),day=table.querySelector('tbody td.day'),staff=table.querySelector('tbody .staff-cell');
@@ -102,9 +119,21 @@ function datesBetween(startYear,startMonth,days){
     assert(Math.abs(pinned.staffLeft-pinned.scrollportLeft)<=2,'staff names remain pinned to the active horizontal scroller: '+JSON.stringify(pinned));
     assert.equal(await page.evaluate(()=>JSON.stringify(LS.store.db().workingPlans)),savedBefore,'viewing either plan never mutates saved schedules');
     await page.setViewportSize({width:1440,height:900});
+    const legacy=await page.locator('.plan-fit .dt-scroll').evaluate(el=>{
+      const card=el.closest('.plan-fit'),table=el.querySelector('table.cal'),headerCells=table.tHead.rows[0].cells.length;
+      card.style.maxWidth=Math.min(headerCells*132+96,1200)+'px';
+      return {headerCells,maxWidth:card.style.maxWidth,card:card.getBoundingClientRect().width};
+    });
+    assert.equal(legacy.headerCells,3,'the former heuristic sees only the staff header and two month bands');
+    assert.equal(legacy.maxWidth,'492px','the former grouped-header heuristic caps this 38-day table at 492px');
+    assert(legacy.card<700,'the former heuristic reproduces the narrow desktop card: '+JSON.stringify(legacy));
+    await page.evaluate(()=>LSU.fitTables(document));
     const desktop=await page.locator('.plan-fit .dt-scroll').evaluate(el=>({viewport:innerWidth,pageWidth:document.documentElement.scrollWidth,
+      card:el.closest('.plan-fit').getBoundingClientRect().width,fit:el.closest('.plan-fit').dataset.fit,
       client:el.clientWidth,scroll:el.scrollWidth,day:el.querySelector('tbody td.day').getBoundingClientRect().width}));
     assert(desktop.pageWidth<=desktop.viewport+1,'desktop plan must not overflow the page: '+JSON.stringify(desktop));
-    console.log('working-plan mobile browser: December/January horizontal readability, pinned staff, training overlays and saved-plan immutability passed.');
+    assert(desktop.card>900&&desktop.fit==='wide',
+      'the cross-month desktop grid must use the available card width instead of being capped by month-group headers: '+JSON.stringify(desktop));
+    console.log('working-plan browser: old grouped-header heuristic reproduced a '+legacy.maxWidth+' cap; fixed table uses '+Math.round(desktop.card)+'px at '+desktop.viewport+'px. Typography is 16px comfortable / 15px compact; mobile scrolling, pinned staff, training overlays and saved-plan immutability passed.');
   }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

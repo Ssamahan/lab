@@ -1,3 +1,8 @@
+# v6.9.273
+
+- Increase the comfortable reading scale to 16px body text, improve secondary copy and controls across the landing page, sign-in, console and connection check, and keep compact density at a readable 15px body size.
+- Fix cross-month Working Plan fitting by counting actual date columns instead of month-group headers; verify the desktop card fills its available width while mobile scrolling and the selected month remain intact.
+
 # v6.9.272
 
 - Keep the Working Plan month in both the route and the current tab so save-triggered refreshes and reloads stay on the selected month.
