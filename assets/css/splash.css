@@ -6,6 +6,15 @@
 #boot{position:fixed; inset:0; z-index:200; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:0; background:radial-gradient(120% 90% at 50% 0%,#0A101C 0%,#05070D 60%,#03050A 100%); overflow:hidden; transition:opacity .15s var(--ease), visibility .15s}
 #boot.done{opacity:0; visibility:hidden}
 #boot::before{content:""; position:absolute; inset:0; background-image:var(--grain); opacity:.06; mix-blend-mode:overlay; pointer-events:none}
+[data-theme="porcelain"] #boot{background:radial-gradient(120% 90% at 50% 0%,#FFFFFF 0%,#F5F2EA 58%,#ECE8DE 100%)}
+[data-theme="porcelain"] #boot::before{opacity:.025;mix-blend-mode:multiply}
+[data-theme="porcelain"] #boot .halo{background:radial-gradient(circle,rgba(177,143,56,.13),transparent 62%)}
+[data-theme="porcelain"] #boot .boot-word{color:#131A28}
+[data-theme="porcelain"] #boot .boot-sub{color:rgba(19,26,40,.58)}
+[data-theme="porcelain"] #boot .boot-thread{background:rgba(19,26,40,.10)}
+[data-theme="porcelain"] #boot .boot-status{color:rgba(19,26,40,.60)}
+[data-theme="porcelain"] #boot .boot-skeleton i{background:rgba(19,26,40,.10)}
+[data-theme="porcelain"] #boot .boot-foot{color:rgba(19,26,40,.48)}
 #boot .halo{position:absolute; width:620px; height:620px; border-radius:50%; background:radial-gradient(circle,rgba(201,168,76,.10),transparent 62%); filter:blur(6px); animation:halo 5s ease-in-out infinite}
 @keyframes halo{0%,100%{transform:scale(1); opacity:.8}50%{transform:scale(1.06); opacity:1}}
 .boot-crest{width:96px; height:96px; margin-bottom:26px; position:relative}

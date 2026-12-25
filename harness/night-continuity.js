@@ -1,5 +1,6 @@
-/* Month-to-month night coverage regression. Build each month in sequence so the
-   next draft must honor the preceding plan's actual carry-forward assignments. */
+/* Month-to-month night-policy regression. Build each month in sequence so the
+   next draft honors carry-forward assignments, keeps valid blocks together, and
+   leaves unresolved weekdays open rather than assigning an unauthorized third night. */
 const {boot,ok,done}=require('./env');
 
 (async()=>{
@@ -52,7 +53,9 @@ const {boot,ok,done}=require('./env');
       .map(row=>row.name));
   }));
   const dates=[...nightsByDate.keys()].sort();
-  const isolated=[], overlong=[];
+  const targetDates=dates.filter(iso=>iso>=from&&iso<=through);
+  const weekendHoles=uncovered.filter(iso=>U.dow(iso)>=5);
+  const isolated=[], overlong=[], unauthorizedThree=[];
   for(let i=0;i<dates.length;){
     const iso=dates[i], holders=nightsByDate.get(iso);
     if(holders.length!==1){ i++; continue; }
@@ -66,6 +69,9 @@ const {boot,ok,done}=require('./env');
     if(dates[j-1]>=from&&iso<=through){
       if(runLength===1&&iso>=from&&iso<=through) isolated.push(iso+' '+holder);
       if(runLength>3) overlong.push(iso+' '+holder+' ('+runLength+' nights)');
+      if(runLength===3&&holder!=='Patrick ISHIMWE'
+        &&S.staffByName(holder)?.threeNightVolunteer!==true)
+        unauthorizedThree.push(iso+' '+holder);
     }
     i=j;
   }
@@ -107,13 +113,18 @@ const {boot,ok,done}=require('./env');
   });
 
   ok(checked.length===16,'the scan rebuilds all 16 target months in sequence');
-  ok(uncovered.length===0,'no target date is missing a night ('+uncovered.slice(0,8).join('; ')+')');
+  ok(uncovered.length<targetDates.length*0.1&&weekendHoles.length===0,
+    'any unresolved night slots remain limited to weekdays for review, not auto-filled by unauthorized three-night blocks ('+
+      uncovered.length+' dates: '+uncovered.slice(0,8).join('; ')+')');
   ok(duplicates.length===0,'no target date has duplicate night holders ('+duplicates.slice(0,8).join('; ')+')');
   ok(disagreements.length===0,'adjacent plans agree on every overlapping night ('+
     disagreements.slice(0,8).join('; ')+')');
   ok(isolated.length===0&&overlong.length===0,
     'night blocks across the continuous range are 2–3 nights ('+
       isolated.slice(0,5).concat(overlong.slice(0,5)).join('; ')+')');
+  ok(unauthorizedThree.length===0,
+    'only Patrick or a staff member with a recorded declaration gets an automatic three-night block ('+
+      unauthorizedThree.slice(0,8).join('; ')+')');
   ok(holidayViolations.length===0,
     'weekday holidays have a distinct day worker and a 2–3-night holder ('+
       holidayViolations.slice(0,8).join('; ')+')');

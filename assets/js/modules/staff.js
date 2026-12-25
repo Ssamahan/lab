@@ -195,6 +195,7 @@ function editStaff(id){
      +'<div class="field"><label>Orientation begins</label><input class="input" type="date" id="sfOrient" value="'+(s.orientationStart||s.joinDate||U.todayISO())+'"><div class="xs faint" style="margin-top:4px">Thirty days on the four-week rotation, then the assessment</div></div>'
      +'<div class="field"><label>Exit date</label><input class="input" type="date" id="sfExit" value="'+(s.exitDate||'')+'"><div class="xs faint" style="margin-top:4px">Drives tenure and the exit forecast</div></div>'
      +'<div class="field"><label>Max nights / month</label><input class="input" type="number" id="sfNights" min="0" max="20" value="'+(s.maxNights==null?8:s.maxNights)+'"></div>'
+     +'<div class="field span2"><label class="row gap-sm" style="align-items:center;cursor:pointer"><input type="checkbox" id="sfThreeNightVolunteer"'+(s.threeNightVolunteer===true?' checked':'')+'> Declared willing to take three consecutive nights</label><div class="xs faint" style="margin-top:4px">Patrick is auto-eligible by default. Other staff are considered for three-night blocks only after this declaration is recorded and their consecutive-night limit permits it.</div></div>'
      +'<div class="field"><label>Status</label><select class="select" id="sfStatus"><option value="active">Active</option><option value="exited"'+(s.status==='exited'?' selected':'')+'>Exited</option></select></div></div>'
      +'<div class="hint" style="margin-top:8px">Annual leave follows the contract: <b>under statute 30 calendar days</b>, <b>contractual 21 working days</b> (Mon–Fri). The sponsor records who funds the post — Global Fund, own revenue, MoH/RBC or a partner.</div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-save>Save record</button>',
@@ -205,7 +206,8 @@ function editStaff(id){
           pattern:el.querySelector('#sfPattern').value, contract:el.querySelector('#sfContract').value, sponsor:el.querySelector('#sfSponsor').value,
           joinDate:el.querySelector('#sfJoin').value, dob:el.querySelector('#sfDob').value,
           orientationStart:el.querySelector('#sfOrient').value||el.querySelector('#sfJoin').value,
-          exitDate:el.querySelector('#sfExit').value||'', maxNights:+el.querySelector('#sfNights').value, status:el.querySelector('#sfStatus').value};
+          exitDate:el.querySelector('#sfExit').value||'', maxNights:+el.querySelector('#sfNights').value,
+          threeNightVolunteer:el.querySelector('#sfThreeNightVolunteer').checked, status:el.querySelector('#sfStatus').value};
         S.commit(d=>{ if(id){ Object.assign(d.staff.find(x=>x.id===id),rec); } else { d.staff.push(Object.assign({id:U.uid('s'), maxConsecN:2, nightPref:'neutral'},rec)); } },
           {action:id?'staff.update':'staff.create',entity:'staff',entityId:id||name,detail:(id?'Updated ':'Created ')+name});
         close(); LS.shell.refresh(); UI.toast(id?'Staff record updated':'Staff member added',{type:'ok'});

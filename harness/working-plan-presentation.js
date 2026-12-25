@@ -111,6 +111,26 @@ const {boot}=require('./env');
     assert(openJanuary,'the adjacent scheduled session links to the saved January plan');
     openJanuary.click();
     assert.match(d.querySelector('.cal-month-heading').textContent,/January 2027/,'the training callout opens the existing January plan');
+    assert.match(w.location.hash,/month=2027-01/,'the selected working-plan month is kept in the route');
+    const gridBeforeSave=d.querySelector('.cal');
+    S.commit(db=>{ db.workingPlans['2027-01'].primary.meta.routeRefreshProbe='saved'; },
+      {action:'roster.route-regression',entity:'workingPlans',entityId:'2027-01',detail:'Synthetic save refresh probe'});
+    await new Promise(resolve=>setTimeout(resolve,350));
+    assert.notEqual(d.querySelector('.cal'),gridBeforeSave,
+      'the real register change event triggers a complete Working Plan shell rerender');
+    assert(saved>0,'the January edit is persisted through the normal debounced register save');
+    assert.match(w.location.hash,/month=2027-01/,'the save-triggered shell refresh keeps January in the route');
+    assert.match(d.querySelector('.cal-month-heading').textContent,/January 2027/,
+      'saving while editing keeps the selected January plan instead of returning to December');
+    delete S.db().workingPlans['2027-01'].primary.meta.routeRefreshProbe;
+    S.save(true);
+    saved=0; // The intentional synthetic save above is not a training-overlay side effect.
+    w.history.replaceState(w.history.state,'',w.location.pathname+w.location.search+'#/roster?tab=grid');
+    w.LS.shell.refresh();
+    await new Promise(resolve=>setTimeout(resolve,350));
+    assert.match(w.location.hash,/month=2027-01/,'the tab remembers January even if a refresh re-enters without its month query');
+    assert.match(d.querySelector('.cal-month-heading').textContent,/January 2027/,
+      'the session route fallback keeps January visible when the month query is missing');
     const januaryRows=[...d.querySelectorAll('.cal tbody tr[data-plan-row]')];
     const rowFor=name=>januaryRows.find(row=>row.querySelector('.staff-cell .nm').textContent.includes(name));
     const managerRow=rowFor('Kelvin SAMAHANI'),patrickRow=rowFor('Patrick ISHIMWE');

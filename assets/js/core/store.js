@@ -380,8 +380,9 @@ function generateSamples(seedDB,opts){
 
      · ONE name on the night — never two;
      · a night is held in a block of two or three consecutive nights. A single
-       night is never handed out: two is the floor, three the ceiling, and the
-       ceiling is only reached by the two who are contracted for it;
+       night is never handed out: two is the floor, three the ceiling, and automatic
+       three-night blocks go to Patrick or to someone who explicitly opts in and whose
+       consecutive-night limit allows it;
      · the weekend carries one person on the day and one on the night. Every
        other weekend cell is left blank — nobody is rostered at the weekend to
        fill the grid;
@@ -518,6 +519,10 @@ function generatePlan(monthKey, seedDB){
   };
   const crew=staff.filter(nightEligible);
   const patrick=crew.find(s=>/\bpatrick\s+ishimwe\b/i.test(String(s.name||'')))||null;
+  /* Patrick is the only default three-night holder. Another person joins the
+     automatic rotation only after a recorded declaration on their staff record;
+     an existing/manual plan remains untouched by this generation rule. */
+  const mayAutoTakeThreeNights=s=>s===patrick||s.threeNightVolunteer===true;
   const weekendTechnologist=staff.filter(s=>s.weekendOnly);
   /* A night counts against the ceiling of the month it falls in: the plan runs a
      week into the next month, and that week belongs to that month's count. */
@@ -612,9 +617,10 @@ function generatePlan(monthKey, seedDB){
        real block, and its day worker must be somebody else. */
     if(block.some(iso=>isNewcomerAt(s,iso)||holidayDay[iso]===s.name)) return false;
     const before=runBefore(s.name,block[0]), after=runAfter(s.name,block[block.length-1]);
-    if(block.length===1&&before+block.length+after<2
-      &&(block[0]!==dates[dates.length-1]||isHol(block[0]))) return false;
-    if(before+block.length+after>cap) return false;
+    if(block.length===1&&before+block.length+after<2) return false;
+    const resultingRun=before+block.length+after;
+    if(resultingRun>cap) return false;
+    if(resultingRun>=3&&!mayAutoTakeThreeNights(s)) return false;
     const per={}; block.forEach(iso=>{ const m=iso.slice(0,7); per[m]=(per[m]||0)+1; });
     return Object.keys(per).every(m=>nightOf(s.name,m)+per[m]<=(s.maxNights||12));
   };
@@ -1234,10 +1240,10 @@ function normalize(db){
     if(!db.samples.some(x=>x&&x.patientName&&x.patientName!==U.CONFIDENTIAL))
       db.meta.patientNamesMasked=true;
   }
-  /* v6.9.40 — a three-night block is earned, not rotated. Only the two technologists
-     whose contract allows three consecutive nights may hold it, and Patrick carries
-     it most often. The flag lives on the staff record so it can be changed in the
-     staff editor without a code change. */
+  /* v6.9.40 — legacy three-night eligibility markers. Kept for older register data,
+     but the old `threeNight` flag is not a declaration and no longer authorizes an
+     automatic three-night block. New declarations are recorded as
+     `threeNightVolunteer`; Patrick remains the sole default holder. */
   if(!db.meta.nightRuleV6940){
     db.meta.nightRuleV6940=1;
     (db.staff||[]).forEach(st=>{
@@ -1365,11 +1371,11 @@ function normalize(db){
     }
   }
   /* v6.9.41 — November 2026 is built once, as a draft, from the department's own
-     rules and the record of the previous months: three-night blocks for the two who
-     take them (Patrick first), two for everybody else, the weekend technologist on
-     Saturday and Sunday, and the manager's carried-over annual leave exactly where
-     the leave register already puts it. It is a draft: nothing is published until
-     the department reviews the grid. An existing November plan is never touched. */
+     rules and the record of the previous months: three-night blocks for Patrick or
+     a staff member with a recorded declaration, two for everybody else, and the
+     weekend technologist on Saturday and Sunday. The manager's carried-over annual
+     leave stays exactly where the leave register puts it. It is a draft: nothing is
+     published until the department reviews the grid. An existing November plan is never touched. */
   if(!db.meta.novPlanV6941){
     db.meta.novPlanV6941=1;
     const key='2026-11';
@@ -4216,20 +4222,29 @@ S.unitNight=function(start,date){
   const w=S.db().unitRosters&&S.db().unitRosters[start];
   return (w&&w.night&&w.night[date])||'';
 };
+S.unitNightIsAuto=function(start,date){
+  const w=S.db().unitRosters&&S.db().unitRosters[start];
+  return !!(w&&w.nightAuto&&w.nightAuto[date]);
+};
 S.unitSetNight=function(start,date,name){
   const w=S.unitWeek(start); w.night=w.night||{};
   if(name) w.night[date]=name; else delete w.night[date];
+  if(w.nightAuto) delete w.nightAuto[date];
   return w;
 };
 /* Who is on nights on a date. The working plan is the source of truth: a night code
    (N) or a day+night code (DN) names the person, and that name is what the roster
-   shows. A night entered by hand in the unit roster still wins — the override is
-   always available — and where no plan covers the day the contract pattern is used,
-   labelled as such so nobody mistakes it for the plan. */
+   shows. A hand-entered unit-roster override wins. Auto-generated weekly cover may
+   fill a blank plan cell, but never hide an assignment already written in the plan;
+   without a plan, the contract pattern is labelled so it is not mistaken for one. */
 S.nightCover=function(iso){
-  const start=S.weekStart(iso);
-  const manual=S.unitNight(start,iso);
-  if(manual){if(S.codeFor(S.staffByName(manual),iso)==='UO') return {name:'',source:'uo-conflict',conflictName:manual,code:''};if(S.trainingFor(manual,iso)) return {name:'',source:'training-conflict',conflictName:manual,code:''};return {name:manual, source:'manual', code:'N'};}
+  const start=S.weekStart(iso), manual=S.unitNight(start,iso), auto=S.unitNightIsAuto(start,iso);
+  const validateOverride=name=>{
+    if(S.codeFor(S.staffByName(name),iso)==='UO') return {name:'',source:'uo-conflict',conflictName:name,code:''};
+    if(S.trainingFor(name,iso)) return {name:'',source:'training-conflict',conflictName:name,code:''};
+    return {name,source:auto?'auto':'manual',code:'N'};
+  };
+  if(manual&&!auto) return validateOverride(manual);
   const p=S.planForMonth(String(iso).slice(0,7));
   if(p&&(p.dates||[]).indexOf(iso)>=0){
     const di=p.dates.indexOf(iso);
@@ -4237,8 +4252,10 @@ S.nightCover=function(iso){
     const row=nightRows.find(st=>!S.trainingFor(st.name,iso));
     if(!row&&nightRows.length) return {name:'',source:'training-conflict',conflictName:nightRows[0].name,code:''};
     if(row) return {name:row.name, source:'plan', code:(row.codes||[])[di], staff:row.id?S.staffById(row.id):S.staffByName(row.name)||null};
+    if(manual&&auto) return validateOverride(manual);
     return {name:'', source:'plan', code:''};
   }
+  if(manual&&auto) return validateOverride(manual);
   const pat=S.activeStaff().find(st=>{ const k=S.shiftState(st,iso).kind; return k==='night'||k==='daynight'; });
   return pat?{name:pat.name, source:'pattern', code:'N', staff:pat}:{name:'', source:'none', code:''};
 };

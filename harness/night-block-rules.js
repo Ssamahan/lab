@@ -73,16 +73,21 @@ function codeAt(plan,name,iso){
   ok(!(march.meta.holidayCompOffs||[]).some(x=>x.name===names.weekend),
     'the weekend-only technologist is not given a holiday compensatory weekday');
 
-  const mar1to5=['2027-03-01','2027-03-02','2027-03-03','2027-03-04','2027-03-05'];
-  const firstBlock=new Set(mar1to5.slice(0,3).map(iso=>march.staff.find(r=>codeAt(march,r.name,iso)==='N')?.name).filter(Boolean));
-  const secondBlock=new Set(mar1to5.slice(3).map(iso=>march.staff.find(r=>codeAt(march,r.name,iso)==='N')?.name).filter(Boolean));
-  ok(firstBlock.size===1&&secondBlock.size===1&&!![...firstBlock][0]
-    &&!![...secondBlock][0]&&[...firstBlock][0]!==[...secondBlock][0],
+  ok(['2027-03-01','2027-03-02','2027-03-03'].every(iso=>
+    !march.staff.some(row=>['N','DN'].includes(codeAt(march,row.name,iso)))),
+    'when Patrick is on leave and nobody else has opted in, the three-night block stays open');
+  const aprilDefault=S.buildPlan('2027-04');
+  const aprilMonWed=aprilDefault.staff.filter(row=>
+    ['2027-04-12','2027-04-13','2027-04-14'].every(iso=>codeAt(aprilDefault,row.name,iso)==='N'));
+  const aprilThuFri=aprilDefault.staff.filter(row=>
+    ['2027-04-15','2027-04-16'].every(iso=>codeAt(aprilDefault,row.name,iso)==='N'));
+  ok(aprilMonWed.length===1&&aprilThuFri.length===1
+    &&aprilMonWed[0].name!==aprilThuFri[0].name,
     'the regular Monday–Wednesday block and Thursday–Friday block go to different staff');
-  const monWedHolder=[...firstBlock][0];
-  ok(!!monWedHolder&&['2027-03-04','2027-03-05'].every(iso=>codeAt(march,monWedHolder,iso)==='OFF')
-    &&codeAt(march,monWedHolder,'2027-03-08')==='D'
-    &&['2027-03-06','2027-03-07'].every(iso=>codeAt(march,names.weekend,iso)==='DN'),
+  const monWedHolder=aprilMonWed[0]?.name;
+  ok(!!monWedHolder&&['2027-04-15','2027-04-16'].every(iso=>codeAt(aprilDefault,monWedHolder,iso)==='OFF')
+    &&['2027-04-17','2027-04-18'].every(iso=>codeAt(aprilDefault,names.weekend,iso)==='DN')
+    &&['D','N','DN'].includes(codeAt(aprilDefault,monWedHolder,'2027-04-19')),
     'after Monday–Wednesday nights, the worker rests Thursday–Friday, the weekend rota covers, and they return Monday');
   const patRuns=nightRuns(march,march.staff.find(r=>r.name===names.patrick));
   const wedFri=patRuns.filter(r=>r.len===3&&U.dow(r.from)===2&&r.from.slice(0,7)==='2027-03');
@@ -94,8 +99,9 @@ function codeAt(plan,name,iso){
   const weekdayThreeBlocks=march.staff.flatMap(row=>nightRuns(march,row)
     .filter(run=>run.len===3&&U.dow(run.from)<5&&run.from.slice(0,7)==='2027-03')
     .map(()=>row.name));
-  ok(new Set(weekdayThreeBlocks).size>=3,
-    'three-night weekday blocks rotate among several eligible staff ('+[...new Set(weekdayThreeBlocks)].map(n=>n.split(' ')[0]).join(', ')+')');
+  ok(weekdayThreeBlocks.length>0&&weekdayThreeBlocks.every(name=>name===names.patrick),
+    'Patrick alone receives automatic three-night weekday blocks unless another person opts in ('+
+      [...new Set(weekdayThreeBlocks)].map(n=>n.split(' ')[0]).join(', ')+')');
   const marchLast=march.dates[march.dates.length-1];
   const singleRuns=march.staff.flatMap(row=>nightRuns(march,row)
     .filter(run=>run.len===1&&run.from!==marchLast)
@@ -115,6 +121,28 @@ function codeAt(plan,name,iso){
     &&codeAt(june,monTueHolder.name,'2027-06-17')==='OFF'
     &&codeAt(june,monTueHolder.name,'2027-06-18')==='D',
     'after Monday–Tuesday nights, the worker rests Wednesday–Thursday and returns Friday');
+
+  const dieudonne=db.staff.find(s=>s.name==='Dieudonne NIYIDUHABYOSE');
+  const actualPatrick=db.staff.find(s=>s.name===names.patrick);
+  const savedPatrickMax=actualPatrick&&actualPatrick.maxNights;
+  const savedVolunteer=dieudonne&&dieudonne.threeNightVolunteer;
+  const savedMarchPlan=db.workingPlans['2027-03'];
+  if(actualPatrick) actualPatrick.maxNights=0;
+  if(dieudonne) dieudonne.threeNightVolunteer=true;
+  delete db.workingPlans['2027-03'];
+  const optedInApril=S.buildPlan('2027-04');
+  const optedInThreeBlocks=optedInApril.staff.flatMap(row=>nightRuns(optedInApril,row)
+    .filter(run=>run.len===3&&U.dow(run.from)<5&&run.from.slice(0,7)==='2027-04')
+    .map(()=>row.name));
+  ok(!!dieudonne&&optedInThreeBlocks.length>0
+    &&optedInThreeBlocks.every(name=>name===dieudonne.name),
+    'a staff declaration allows that person to receive three-night blocks when Patrick is unavailable ('+
+      [...new Set(optedInThreeBlocks)].map(n=>n.split(' ')[0]).join(', ')+')');
+  if(actualPatrick) actualPatrick.maxNights=savedPatrickMax;
+  if(dieudonne){ if(savedVolunteer===undefined) delete dieudonne.threeNightVolunteer;
+    else dieudonne.threeNightVolunteer=savedVolunteer; }
+  if(savedMarchPlan) db.workingPlans['2027-03']=savedMarchPlan;
+  else delete db.workingPlans['2027-03'];
 
   const trainees=['Kelvin SAMAHANI','Patrick ISHIMWE'].map(name=>S.staffByName(name));
   S.db().trainings.push({id:'test-training-jan2027',title:'Test scheduled training',

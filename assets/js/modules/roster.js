@@ -40,6 +40,40 @@ function planState(p){
   return {label:'Edited plan · '+U.monthLabel(mk),tone:'teal',official:false};
 }
 function monthKeyOf(){ return mk||U.monthKey(); }
+const ROSTER_ROUTE_STATE_KEY='labSystems.workingPlanRoute.v1';
+const ROSTER_VIEWS=['grid','sheet','week','services','fairness','swaps'];
+function validMonthKey(value){ return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(value||'')); }
+/* The selected plan month used to live only in this module's memory. Keep this
+   non-sensitive view state in both the route and this tab's session storage: the
+   URL survives reloads, while the session copy is a fallback if another screen or
+   an older WebView strips the query before a save-triggered shell refresh. */
+function rememberedRouteState(){
+  try{
+    const saved=JSON.parse(window.sessionStorage.getItem(ROSTER_ROUTE_STATE_KEY)||'null');
+    if(saved&&typeof saved==='object') return {
+      month:validMonthKey(saved.month)?saved.month:'',
+      tab:ROSTER_VIEWS.includes(saved.tab)?saved.tab:''
+    };
+  }catch(e){}
+  return {month:'',tab:''};
+}
+function rememberRouteState(){
+  if(!rootEl||!window.location) return;
+  const month=monthKeyOf(), tab=ROSTER_VIEWS.includes(view)?view:'grid';
+  try{ window.sessionStorage.setItem(ROSTER_ROUTE_STATE_KEY,JSON.stringify({month,tab})); }catch(e){}
+  const target='#/roster?month='+encodeURIComponent(month)+'&tab='+encodeURIComponent(tab);
+  if(window.location.hash===target) return;
+  let updated=false;
+  try{
+    if(window.history&&window.history.replaceState){
+      window.history.replaceState(window.history.state,'',window.location.pathname+window.location.search+target);
+      updated=window.location.hash===target;
+    }
+  }catch(e){}
+  /* A hash fallback still preserves the selected month on older embedded browsers.
+     It can trigger one extra route, but the canonical query above prevents a loop. */
+  if(!updated){ try{ window.location.hash=target; }catch(e){} }
+}
 const codeOf=(p,si,di)=> (p&&p.staff[si]&&p.staff[si].codes[di])||'';
 /* Rows are read in the department's roster order — the manager, the two who hold a
    post, the bench, and the weekend technologist last — while the index carried
@@ -765,7 +799,7 @@ function weekView(){
     const nightText=night.name?U.esc(night.name):night.source==='training-conflict'?'Training conflict · review night':night.source==='uo-conflict'?'UO conflict · review night':'—';
     return '<section class="week-day-card'+(holiday?' holiday':'')+'"><h3>'+U.esc(U.DOWL[U.dow(iso)]+' · '+U.fmtDate(iso))+(isUnit?' <small>'+U.esc(holiday?holiday.name:weekendLabel(iso)+' · unit duty')+'</small>':'')+'</h3>'
       +'<table><tbody>'+rows+'<tr><th scope="row">Temperature monitoring <small>Additional task</small></th><td>'+U.esc(temperature[iso]||'—')+'</td></tr>'
-      +'<tr><th scope="row">Night <small>17:00–08:00</small></th><td data-night="'+iso+'">'+nightText+(night.source==='manual'?' · by hand':night.source==='plan'?' · plan':night.source==='pattern'?' · pattern':'')+'</td></tr></tbody></table></section>';
+      +'<tr><th scope="row">Night <small>17:00–08:00</small></th><td data-night="'+iso+'">'+nightText+(night.source==='manual'?' · by hand':night.source==='auto'?' · auto':night.source==='plan'?' · plan':night.source==='pattern'?' · pattern':'')+'</td></tr></tbody></table></section>';
   }).join('');
   const load={};
   dates.forEach(iso=>svcs.forEach(sv=>{ const n=cellStaff(iso,sv.name); if(n&&!S.trainingFor(n,iso)&&!uo(iso,n)) load[n]=(load[n]||0)+1; }));
@@ -791,6 +825,7 @@ function weekView(){
     +'<tr class="night-row"><td class="staff-cell"><div class="nm">Night</div><div class="rl">17:00–08:00</div></td>'
     +dates.map(iso=>{ const n=S.nightCover(iso); const nm=n.name||'';
         const tag=n.source==='manual'?'<span class="pill amber" style="font-size:8.5px;padding:1px 5px;margin-top:2px">by hand</span>'
+          :n.source==='auto'?'<span class="pill blue" style="font-size:8.5px;padding:1px 5px;margin-top:2px">auto</span>'
           :n.source==='plan'?'<span class="pill teal" style="font-size:8.5px;padding:1px 5px;margin-top:2px">plan</span>'
           :n.source==='pattern'?'<span class="pill slate" style="font-size:8.5px;padding:1px 5px;margin-top:2px">pattern</span>':'';
         return '<td class="day '+(U.dow(iso)>=5?'wkend':'')+'" data-night="'+iso+'" style="cursor:pointer"'+(nm?' data-tip="'+U.esc(nm+' · '+(n.source==='plan'?'from the working plan':'set '+n.source))+'"':'')+'>'
@@ -1486,13 +1521,18 @@ function nightModal(iso){
   if(!LS.auth.guard('edit')) return;
   const start=weekStart();
   const cover=S.nightCover(iso);
-  const cur=S.unitNight(start,iso)||cover.name||'';
+  const savedNight=S.unitNight(start,iso);
+  const cur=savedNight&&(!S.unitNightIsAuto(start,iso)||cover.source!=='plan')?savedNight:cover.name||'';
   const people=S.activeStaff().filter(x=>x.nightPref!=='no'&&(x.maxNights||0)>0);
   UI.modal({title:'Night duty · '+U.fmtDate(iso),sub:'17:00 – 08:00 the next day.',width:'min(460px,100%)',
-    body:'<div class="hint" style="margin-bottom:10px">'+(cover.source==='plan'?'The working plan puts <b>'+U.esc(cover.name||'nobody')+'</b> on this night. Changing it here records a by-hand override and leaves the plan alone.':'No working plan covers this night — the name comes from '+(cover.source==='pattern'?'the contract pattern':'nothing yet')+'.')+'</div>'
+    body:'<div class="hint" style="margin-bottom:10px">'+(cover.source==='plan'?'The working plan puts <b>'+U.esc(cover.name||'nobody')+'</b> on this night. Changing it here records a by-hand override and leaves the plan alone.'
+      :cover.source==='auto'?'Auto nights proposed <b>'+U.esc(cover.name)+'</b>. Changing it here records a by-hand override.'
+      :cover.source==='manual'?'A by-hand override puts <b>'+U.esc(cover.name)+'</b> on this night.'
+      :'No working plan covers this night — the name comes from '+(cover.source==='pattern'?'the contract pattern':'nothing yet')+'.')+'</div>'
       +'<div class="field"><label>Who is on nights</label><select class="select" id="ntPick"><option value="">— nobody assigned —</option>'
       +people.map(p=>'<option value="'+U.esc(p.name)+'"'+(p.name===cur?' selected':'')+'>'+U.esc(p.name)+' · '+U.esc(p.role)+'</option>').join('')+'</select></div>',
-    foot:(['manual','training-conflict','uo-conflict'].includes(cover.source)&&S.unitNight(start,iso)?'<button class="btn" data-nt-clear>'+UI.ic('rotate-ccw',15)+'Back to the plan</button>':'')
+    foot:((['manual','auto','training-conflict','uo-conflict'].includes(cover.source)
+      ||S.unitNightIsAuto(start,iso))&&S.unitNight(start,iso)?'<button class="btn" data-nt-clear>'+UI.ic('rotate-ccw',15)+'Back to the plan</button>':'')
       +'<button class="btn" data-close>Cancel</button><button class="btn primary" data-nt-save>'+UI.ic('check',15)+'Save night cover</button>',
     onMount:(el,close)=>{
       el.querySelector('[data-nt-save]').onclick=()=>{
@@ -1500,13 +1540,14 @@ function nightModal(iso){
         if(name&&S.codeFor(S.staffByName(name),iso)==='UO') return UI.toast('UO is unattended off. Choose different night cover.',{type:'warn'});
         if(name&&S.trainingFor(name,iso)) return UI.toast('This person is scheduled for training on this date. Choose different night cover.',{type:'warn'});
         S.commit(d=>{ d.unitRosters=d.unitRosters||{}; if(!d.unitRosters[start]) d.unitRosters[start]={weekStart:start,assignments:{}};
-          const w=d.unitRosters[start]; w.night=w.night||{}; if(name) w.night[iso]=name; else delete w.night[iso]; },
+          const w=d.unitRosters[start]; w.night=w.night||{}; w.nightAuto=w.nightAuto||{};
+          if(name) w.night[iso]=name; else delete w.night[iso]; delete w.nightAuto[iso]; },
           {action:'roster.night',entity:'unitRosters',entityId:start,detail:'Night '+U.fmtDate(iso)+' → '+(name||'unassigned')});
         close(); paint(); UI.toast(name?'Night cover set to '+name:'Night cover cleared',{type:'ok'});
       };
       const back=el.querySelector('[data-nt-clear]');
       if(back) back.onclick=()=>{
-        S.commit(d=>{ const w=d.unitRosters&&d.unitRosters[start]; if(w&&w.night) delete w.night[iso]; },
+        S.commit(d=>{ const w=d.unitRosters&&d.unitRosters[start]; if(w&&w.night) delete w.night[iso]; if(w&&w.nightAuto) delete w.nightAuto[iso]; },
           {action:'roster.night.clear',entity:'unitRosters',entityId:start,detail:'Night '+U.fmtDate(iso)+' returned to the working plan'});
         close(); paint(); UI.toast('Back to the working plan — '+cover.name,{type:'ok'});
       };
@@ -1697,11 +1738,12 @@ function autoAllocate(){
 }
 /* ——— Nights ——————————————————————————————————————————————
    The night week has three owners, not seven:
-     Mon–Wed  one person does three nights
+     Mon–Wed  Patrick, or another declared three-night volunteer, when available
      Thu–Fri  a second person does two
      Sat–Sun  the weekend-only technologist, day + night, when she is not on leave
-   Nobody is given a night they cannot take: contract (nightPref / maxConsecN /
-   maxNights), leave, and the month's night count are all checked first. */
+   If no authorized three-night holder is available, Mon–Wed stays open for review;
+   Auto nights never falls back to someone who has not opted in. Contract limits,
+   leave, and the month's night count are checked first. */
 function nightEligible(dates){
   return S.activeStaff().filter(st=>{
     if(st.reserveOnly||st.pattern==='manager') return false;
@@ -1721,55 +1763,99 @@ function weekendOwner(dates){
   const free=dates.every(iso=>{ const st=S.shiftState(wk,iso); return st.kind!=='leave'&&st.kind!=='exited'&&st.kind!=='training'; });
   return free?wk:null;
 }
-function nightsThisMonth(name, mkOf){
+function nightsThisMonth(name,mkOf,ignoreAutoWeek){
   const db=S.db(); let n=0;
   Object.keys(db.unitRosters||{}).forEach(w=>{
     if(String(w).slice(0,7)!==mkOf) return;
-    const map=(db.unitRosters[w].night)||{};
-    Object.keys(map).forEach(iso=>{ if(map[iso]===name) n++; });
+    const week=db.unitRosters[w],map=week.night||{};
+    Object.keys(map).forEach(iso=>{
+      if(map[iso]===name&&!(w===ignoreAutoWeek&&week.nightAuto&&week.nightAuto[iso])) n++;
+    });
   });
   return n;
 }
 function nightPlanFor(start){
   const dates=S.weekDates(start), mkOf=String(start).slice(0,7);
   const out={}, notes=[];
-  /* ——— the working plan speaks first ———
-     The plan is the authority on who is on nights. Auto nights therefore proposes
-     names only for the days the plan leaves without one; a day the plan has already
-     named is left exactly as the plan wrote it, and nobody is moved off a night by a
-     click. */
-  const fromPlan={};
+  /* ——— the working plan and hand overrides speak first ———
+     Auto nights proposes names only for dates the plan and the by-hand override map
+     leave without one. Existing assignments remain exactly as recorded; the button
+     fills open dates and never replaces a manual choice. */
+  const fromPlan={}, byHand={};
   dates.forEach(iso=>{ const n=S.nightCover(iso);
-    if(n.source==='plan'&&n.name) fromPlan[iso]=n.name; });
-  const open=dates.filter(iso=>!fromPlan[iso]);
-  if(!open.length) return {map:{}, fromPlan, notes:['The working plan already names every night this week']};
-  const planNote=Object.keys(fromPlan).length?'the plan already took '+Object.keys(fromPlan).length+': '+U.uniq(Object.values(fromPlan)).join(', '):'';
+    if(n.source==='plan'&&n.name) fromPlan[iso]=n.name;
+    else if(n.source==='manual'&&n.name&&!S.unitNightIsAuto(start,iso)) byHand[iso]=n.name;
+  });
+  /* A hand-entered night is an explicit override, so auto nights must never
+     replace it while filling the remaining dates. */
+  const fixed=Object.assign({},fromPlan,byHand);
+  const open=dates.filter(iso=>!fixed[iso]);
+  if(!open.length) return {map:{}, fromPlan, byHand, notes:['The working plan and by-hand overrides already name every night this week']};
+  const planNote=Object.keys(fixed).length?'the plan or a by-hand override already took '+Object.keys(fixed).length+': '+U.uniq(Object.values(fixed)).join(', '):'';
   const week=Math.floor(U.parseISO(start)/86400000/7);
   const monWed=dates.slice(0,3).filter(iso=>open.indexOf(iso)>=0);
   const thuFri=dates.slice(3,5).filter(iso=>open.indexOf(iso)>=0);
   const weekend=dates.slice(5,7).filter(iso=>open.indexOf(iso)>=0);
   const pool=nightEligible(dates).filter(st=>(st.maxConsecN||0)>=2)
     .sort((a,b)=>String(a.name).localeCompare(String(b.name)));
-  /* A three-night block is earned: only staff flagged for it, Patrick ahead of
-     Jean Paul, and Patrick carries two weeks out of every three. Nobody else is
-     given a third consecutive night. */
-  const three=pool.filter(st=>(st.maxConsecN||0)>=3 && st.threeNight)
+  /* Patrick is included by rule. Every other three-night candidate must have a
+     recorded staff declaration; a contract cap or legacy threeNight flag alone is
+     not consent. */
+  const three=pool.filter(st=>(st.maxConsecN||0)>=3
+      &&(/\bpatrick\s+ishimwe\b/i.test(String(st.name||''))||st.threeNightVolunteer===true))
     .sort((a,b)=>(a.nightRank||9)-(b.nightRank||9));
-  const capOk=(st,days)=>nightsThisMonth(st.name,mkOf)+days<=st.maxNights;
-  const threePick=three.length?(three.length>1&&week%3===2?three[1]:three[0]):null;
-  if(monWed.length&&threePick&&capOk(threePick,3)){ monWed.forEach(iso=>{ out[iso]=threePick.name; }); notes.push('Mon–Wed · '+threePick.name); }
-  else if(monWed.length&&pool.length){ const alt=pool.find(st=>st!==threePick&&capOk(st,3))||pool[0]; monWed.forEach(iso=>{ out[iso]=alt.name; }); notes.push('Mon–Wed · '+alt.name+' (three-night cover unavailable)'); }
+  const capOk=(st,days)=>nightsThisMonth(st.name,mkOf,start)+days<=st.maxNights;
+  /* Check the complete run after this proposal, including a hand-entered or plan
+     night on the edge of the block. A manual single night is not permission for
+     Auto nights to extend a non-volunteer into a three-night run. */
+  const projectedOwner=(iso,proposed)=>{
+    if(Object.prototype.hasOwnProperty.call(proposed,iso)) return proposed[iso];
+    if(Object.prototype.hasOwnProperty.call(fixed,iso)) return fixed[iso];
+    const cover=S.nightCover(iso);
+    if(S.weekStart(iso)===start&&cover.source==='auto'){
+      const plan=S.planForMonth(String(iso).slice(0,7));
+      if(plan&&(plan.dates||[]).indexOf(iso)>=0) return '';
+      const pattern=S.activeStaff().find(person=>{
+        const kind=S.shiftState(person,iso).kind; return kind==='night'||kind==='daynight';
+      });
+      return pattern?pattern.name:'';
+    }
+    return cover.name||'';
+  };
+  const canAutoTakeBlock=(st,block)=>{
+    const limit=Math.min(3,Number(st&&st.maxConsecN)||0);
+    if(!st||!block.length||limit<2) return false;
+    const proposed=Object.assign({},out);
+    block.forEach(iso=>{ proposed[iso]=st.name; });
+    const owns=iso=>projectedOwner(iso,proposed)===st.name;
+    return block.every(iso=>{
+      let run=1,cursor=iso;
+      while(run<=limit&&owns(U.addDays(cursor,-1))){ run++; cursor=U.addDays(cursor,-1); }
+      cursor=iso;
+      while(run<=limit&&owns(U.addDays(cursor,1))){ run++; cursor=U.addDays(cursor,1); }
+      const mayTakeThree=/\bpatrick\s+ishimwe\b/i.test(String(st.name||''))||st.threeNightVolunteer===true;
+      return run>=2&&run<=limit&&(run<3||mayTakeThree);
+    });
+  };
+  const threeOrder=three.length>1&&week%3===2
+    ?[three[1],three[0],...three.slice(2)]:three;
+  const threePick=threeOrder.find(st=>capOk(st,monWed.length)&&canAutoTakeBlock(st,monWed))||null;
+  if(monWed.length&&threePick){ monWed.forEach(iso=>{ out[iso]=threePick.name; }); notes.push('Mon–Wed · '+threePick.name); }
+  else if(monWed.length) notes.push('Mon–Wed · no available three-night volunteer; review or assign by hand');
   /* two nights, Thu–Fri — a different person */
-  const twoPick=pool.find(st=>st!==threePick && st.name!==out[monWed[0]] && capOk(st,2));
+  const twoPick=pool.find(st=>st!==threePick&&st.name!==out[monWed[0]]
+    &&capOk(st,thuFri.length)&&canAutoTakeBlock(st,thuFri));
   if(twoPick&&thuFri.length){ thuFri.forEach(iso=>{ out[iso]=twoPick.name; }); notes.push('Thu–Fri · '+twoPick.name); }
   else if(thuFri.length) notes.push('Thu–Fri · nobody free');
   /* the weekend, day + night */
   const wk=weekend.length?weekendOwner(weekend):null;
-  if(wk){ weekend.forEach(iso=>{ out[iso]=wk.name; }); notes.push('Sat–Sun (day + night) · '+wk.name); }
+  if(wk&&canAutoTakeBlock(wk,weekend)){ weekend.forEach(iso=>{ out[iso]=wk.name; }); notes.push('Sat–Sun (day + night) · '+wk.name); }
+  else if(wk) notes.push('Sat–Sun · weekend-only rota blocked by consecutive-night rest; review or assign by hand');
   else {
-    /* she is away: the two-night person takes the weekend nights rather than leaving them open */
-    const spare=pool.filter(st=>capOk(st,2));
-    if(spare.length&&weekend.length){ weekend.forEach(iso=>{ out[iso]=spare[0].name; }); notes.push('Sat–Sun · '+spare[0].name+' (weekend technologist away)'); }
+    /* she is away: a two-night bench block takes the weekend only when its full
+       run remains within the holder’s limit and three-night declaration. */
+    const spare=pool.find(st=>capOk(st,weekend.length)&&canAutoTakeBlock(st,weekend));
+    if(spare&&weekend.length){ weekend.forEach(iso=>{ out[iso]=spare.name; }); notes.push('Sat–Sun · '+spare.name+' (weekend technologist away)'); }
     else if(weekend.length) notes.push('Sat–Sun · nobody free');
   }
   if(planNote) notes.unshift(planNote);
@@ -1787,12 +1873,19 @@ function autoNights(){
   }
   S.commit(d=>{
     d.unitRosters=d.unitRosters||{}; if(!d.unitRosters[start]) d.unitRosters[start]={weekStart:start,assignments:{}};
-    const w=d.unitRosters[start]; w.night=w.night||{};
-    S.weekDates(start).forEach(iso=>{ if(map[iso]) w.night[iso]=map[iso]; });
+    const w=d.unitRosters[start]; w.night=w.night||{}; w.nightAuto=w.nightAuto||{};
+    S.weekDates(start).forEach(iso=>{
+      if(w.nightAuto[iso]){ delete w.night[iso]; delete w.nightAuto[iso]; }
+    });
+    S.weekDates(start).forEach(iso=>{
+      if(map[iso]){ w.night[iso]=map[iso]; w.nightAuto[iso]=true; }
+    });
   },{action:'roster.night.auto',entity:'unitRosters',entityId:start,
      detail:'Night cover planned for the days the plan leaves open: '+notes.join(' · ')});
   paint();
-  UI.toast('Nights planned for the days the plan leaves open · '+notes.join(' · '),{type:'ok',duration:6200});
+  const incomplete=notes.some(note=>/no available three-night volunteer|nobody free|blocked by consecutive-night rest/.test(note));
+  UI.toast('Nights planned for the days the plan leaves open · '+notes.join(' · '),
+    {type:incomplete?'warn':'ok',duration:6200});
 }
 function printWeek(){
   if(!sheetsReady()) return ensureSheets().then(sh=>{ if(sh) printWeek(); });
@@ -2013,7 +2106,7 @@ function swapModal(){
       const from=el.querySelector('#swFrom').value,to=el.querySelector('#swTo').value,date=el.querySelector('#swDate').value;
       S.commit(d=>{ d.swaps=d.swaps||[]; d.swaps.unshift({id:U.uid('sw'),from,to,date,by:LS.auth.user.name,at:U.nowISO(),status:'Pending',reason:el.querySelector('#swReason').value}); },
         {action:'roster.swap.request',entity:'workingPlans',detail:from+' ↔ '+to+' · '+date});
-      close(); view='swaps'; paint(); UI.toast('Swap request submitted for approval',{type:'ok'});
+      close(); view='swaps'; rememberRouteState(); paint(); UI.toast('Swap request submitted for approval',{type:'ok'});
     }; }});
 }
 
@@ -2228,11 +2321,11 @@ function wireBody(){
   const weekSelect=r.querySelector('#gridProjectionWeek'); if(weekSelect) weekSelect.onchange=()=>{projectionWeek=weekSelect.value;paint();};
   const dateSelect=r.querySelector('#gridProjectionDate'); if(dateSelect) dateSelect.onchange=()=>{projectionDate=dateSelect.value;paint();};
   const staffSelect=r.querySelector('#gridProjectionStaff'); if(staffSelect) staffSelect.onchange=()=>{projectionStaff=staffSelect.value;paint();};
-  r.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{ view=b.dataset.view; paint(); });
+  r.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{ view=b.dataset.view; rememberRouteState(); paint(); });
   r.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>{
     const d=+b.dataset.nav;
     if(d===0){ mk=U.monthKey(); } else { const [y,m]=mk.split('-').map(Number); const dt=new Date(y,m-1+d,1); mk=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0'); }
-    paint();
+    rememberRouteState(); paint();
   });
   r.querySelectorAll('[data-generate]').forEach(b=>b.onclick=generateMonth);
   r.querySelectorAll('[data-compare]').forEach(b=>b.onclick=()=>compareVersion(+b.dataset.compare));
@@ -2241,7 +2334,7 @@ function wireBody(){
   r.querySelectorAll('[data-revision]').forEach(b=>b.onclick=revisionModal);
   r.querySelectorAll('[data-publish]').forEach(b=>b.onclick=publishMonth);
   r.querySelectorAll('[data-empty-generate]').forEach(b=>b.onclick=generateMonth);
-  r.querySelectorAll('[data-open-month]').forEach(b=>b.onclick=()=>{ mk=b.dataset.openMonth; paint(); });
+  r.querySelectorAll('[data-open-month]').forEach(b=>b.onclick=()=>{ mk=b.dataset.openMonth; rememberRouteState(); paint(); });
   r.querySelectorAll('[data-empty-blank]').forEach(b=>b.onclick=()=>{
     S.commit(d=>{ const key=mk; const days=U.monthRange(key);
       d.workingPlans[key]=d.workingPlans[key]||{versions:[]};
@@ -2295,8 +2388,8 @@ function wireBody(){
   }
   r.querySelectorAll('[data-bench-rules]').forEach(el=>el.onclick=()=>benchRulesModal(el.dataset.benchRules));
   r.querySelectorAll('[data-post-model]').forEach(b=>b.onclick=postModelModal);
-  r.querySelectorAll('[data-manage-services]').forEach(b=>b.onclick=()=>{ view='services'; paint(); });
-  r.querySelectorAll('[data-view-jump]').forEach(b=>b.onclick=()=>{ view=b.dataset.viewJump; paint(); });
+  r.querySelectorAll('[data-manage-services]').forEach(b=>b.onclick=()=>{ view='services'; rememberRouteState(); paint(); });
+  r.querySelectorAll('[data-view-jump]').forEach(b=>b.onclick=()=>{ view=b.dataset.viewJump; rememberRouteState(); paint(); });
   r.querySelectorAll('[data-add-svc]').forEach(b=>b.onclick=()=>serviceModal(null));
   r.querySelectorAll('[data-edit-svc]').forEach(b=>b.onclick=()=>serviceModal(b.dataset.editSvc));
   r.querySelectorAll('[data-patterns]').forEach(b=>b.onclick=patternsModal);
@@ -2334,7 +2427,11 @@ function wireBody(){
   }
 }
 M.render=function(root,params){
-  rootEl=root; view=params.tab||'grid'; mk=params.month||U.monthKey();
+  rootEl=root;
+  const saved=rememberedRouteState(), route=params||{};
+  view=ROSTER_VIEWS.includes(route.tab)?route.tab:(saved.tab||'grid');
+  mk=validMonthKey(route.month)?route.month:(saved.month||U.monthKey());
+  rememberRouteState();
   root.innerHTML='<div id="roHead">'+header()+'</div><div id="roBody"></div>';
   paint();
 };

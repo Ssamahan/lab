@@ -1,3 +1,10 @@
+# v6.9.272
+
+- Keep the Working Plan month in both the route and the current tab so save-triggered refreshes and reloads stay on the selected month.
+- Apply the saved or device-selected theme before styles paint; new and untouched installations open light unless the device requests dark, and the opening screen follows the same theme.
+- Raise the application’s readable text scale, including the Working Plan and data tables, while retaining compact layout where the full roster must fit.
+- Preserve the three-night Auto nights consent policy: Patrick is eligible by default; other staff require an explicit declaration.
+
 # v6.9.271
 
 - Add a “Laboratory Manager & other lab staff” training audience. Mixed-group records count as FIFO turns for recorded attendees when they meet the existing lab, external-venue and three-day criteria; post-only training remains excluded.
