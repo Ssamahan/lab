@@ -19,6 +19,36 @@ const autoRound=(id,program)=>({
       assert.equal(db.meta.eqaAwaitingV63,undefined,'no fabricated-dispatch migration marker is written');
       assert(!db.eqa.some(round=>round.kpiBasis==='dispatch'),'no EQA round is invented at startup');
       assert.equal(errors.length,0,'the EQA screen boots without errors: '+errors.join(' | '));
+      w.document.querySelector('[data-new-eqa]').click();
+      await new Promise(resolve=>setTimeout(resolve,80));
+      assert.equal(w.document.querySelector('#eqDelivered').value,'','new round has no device-date delivery default');
+      assert.equal(w.document.querySelector('#eqTested').value,'','new round has no device-date testing default');
+      const eqProgram=w.document.querySelector('#eqProgram');
+      assert.equal(eqProgram.value,'','new round does not assume a programme');
+      const beforeCount=db.eqa.length;
+      w.document.querySelector('[data-save]').click();
+      assert.equal(w.LS.store.db().eqa.length,beforeCount,'a missing supplied programme does not create a round');
+      const suppliedProgram=Array.from(eqProgram.options).find(option=>option.value&&option.value!=='__other');
+      assert(suppliedProgram,'test fixture offers a known programme to select');
+      eqProgram.value=suppliedProgram.value;
+      eqProgram.dispatchEvent(new w.Event('change',{bubbles:true}));
+      w.document.querySelector('[data-save]').click();
+      assert.equal(w.LS.store.db().eqa.length,beforeCount,'a missing supplied round code does not create a generic Round record');
+      w.document.querySelector('#eqCode').value='SUPPLIED-PT-CODE';
+      w.document.querySelector('[data-save]').click();
+      await new Promise(resolve=>setTimeout(resolve,100));
+      const entered=w.LS.store.db().eqa.find(round=>round.code==='SUPPLIED-PT-CODE');
+      assert(entered,'a round with a supplied code can be explicitly recorded');
+      assert.equal(entered.delivered,'','delivery date remains blank unless supplied');
+      assert.equal(entered.tested,'','test date remains blank unless supplied');
+      assert(w.document.body.textContent.toLowerCase().includes('date not recorded'),
+        'waiting-time copy does not infer a dispatch age for a round without a date');
+      const row=w.document.querySelector('tr[data-eqa="'+entered.id+'"]');
+      assert(row,'the explicitly recorded round is visible');
+      row.click();
+      await new Promise(resolve=>setTimeout(resolve,80));
+      assert(w.document.querySelector('.drawer[role="dialog"]')?.textContent.includes('Dispatch date not recorded'),
+        'round details do not display the device date as dispatch evidence');
     }finally{dom.window.close();}
   }
   {
