@@ -1,3 +1,7 @@
+# v6.9.276
+
+- Require the old v6.3 EQA migration marker and exact original field set before cleanup; preserve edited, extended, or unmarked records and never rerun the one-time cleanup.
+
 # v6.9.275
 
 - Remove only untouched EQA placeholders from the old auto-dispatch migration; retain any round with a changed field, results, or a different provenance.
