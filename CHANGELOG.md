@@ -1,3 +1,8 @@
+# v6.9.279
+
+- Apply the training exception to Working Plan day coverage: on an ordinary weekday with exactly two unique active trainees, three staff remaining meets the adjusted threshold and two or fewer is under-covered. Preserve the one-person weekend/public-holiday minimum and do not mutate saved shifts.
+- Add all-recorded EQA averages for percentage-scored rounds, signed SD results and absolute SD results; exclude awaiting rounds and blank values, keep these separate from the latest-per-scheme composite, and preserve existing analyte exclusions.
+
 # v6.9.278
 
 - Mark every date with no N/DN assignment in blood red across the Working Plan and coverage summary. When a night is entered, fill only eligible blank ordinary post-night rest cells with OFF; preserve existing duty, leave, training, weekends and public holidays.

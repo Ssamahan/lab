@@ -24,6 +24,46 @@ function pctOf(e){
   const z=Math.max.apply(null,zs);
   return z>=3?0:z>=2?50:100;
 }
+/* All-recorded averages deliberately keep percentage-scored rounds separate
+   from raw SD-index results. A round counts once, regardless of how many
+   analytes its panel contains; pending rounds and missing values are not zero. */
+function numericResult(value){return value!=null&&String(value).trim()!==''&&Number.isFinite(Number(value));}
+function recordedPercentOf(e){
+  if(!e||e.scoring==='SD') return null;
+  if(numericResult(e.scorePercent)) return Math.round(Number(e.scorePercent)*10)/10;
+  if(e.scoring!=='%') return null;
+  const values=Object.keys(e.analytes||{}).filter(name=>ptAnalyteIncluded(e.program,name))
+    .map(name=>e.analytes[name]).filter(numericResult).map(Number);
+  return values.length?Math.round(U.avg(values)*10)/10:null;
+}
+function allRecordedAverages(){
+  const percentages=[], signedSd=[], absoluteSd=[];
+  let absoluteSummaryRounds=0;
+  (S.db().eqa||[]).forEach(e=>{
+    if(!e||String(e.stage||'').toLowerCase()==='awaiting') return;
+    const pct=recordedPercentOf(e);
+    if(pct!=null) percentages.push(pct);
+    if(e.scoring!=='SD') return;
+    const values=Object.entries(e.analytes||{}).filter(([name,value])=>ptAnalyteIncluded(e.program,name)&&numericResult(value))
+      .map(([,value])=>Number(value));
+    if(values.length){
+      signedSd.push(U.avg(values));
+      absoluteSd.push(U.avg(values.map(Math.abs)));
+    }else if(!Object.keys(e.analytes||{}).length&&numericResult(e.score)){
+      /* Legacy score-only rounds retain an absolute summary; their signed mean
+         cannot be recovered because the original analyte signs were not saved. */
+      absoluteSd.push(Math.abs(Number(e.score)));
+      absoluteSummaryRounds++;
+    }
+  });
+  const roundTenth=value=>Math.sign(value)*Math.round(Math.abs(value)*10)/10;
+  const mean=values=>values.length?roundTenth(U.avg(values)):null;
+  return {
+    percentage:{value:mean(percentages),rounds:percentages.length},
+    signedSd:{value:mean(signedSd),rounds:signedSd.length},
+    absoluteSd:{value:mean(absoluteSd),rounds:absoluteSd.length,summaryRounds:absoluteSummaryRounds}
+  };
+}
 /* The rounds grouped by the quarter they belong to, ordered by when the
    material actually went out. Nothing is extrapolated: a quarter with no
    recorded score simply does not appear. */
@@ -93,6 +133,22 @@ function turnaround(e){
   };
 }
 function awaitingRounds(){ return S.db().eqa.filter(e=>stageOf(e)==='awaiting'); }
+function averageKpi(key,label,result,unit,icon,note,noData){
+  const known=result.value!=null;
+  let html=UI.stat({label,value:known?result.value:0,dec:1,unit:known?unit:'',icon,
+    formatted:known?result.value.toFixed(1):'—',note:known?note(result):noData});
+  if(!known) html=html.replace('data-count="0"','data-count-missing="1"');
+  return '<div class="c4" data-eqa-average="'+key+'">'+html+'</div>';
+}
+function allRecordedAverageBlock(){
+  const a=allRecordedAverages();
+  return UI.card({title:'All-recorded EQA averages',sub:'Round-level means · percentage scores and SD indices kept separate · pending or blank results excluded · distinct from the latest-per-scheme composite',icon:'calculator',
+    body:'<div class="grid-12 stagger">'
+      +averageKpi('percentage','Average percentage',a.percentage,'%','chart-line',r=>r.rounds+' scored percentage round'+(r.rounds===1?'':'s')+' · one result per round','No scored percentage results recorded')
+      +averageKpi('signed-sd','Mean signed SD',a.signedSd,'SD','activity',r=>r.rounds+' SD round'+(r.rounds===1?'':'s')+' with signed analyte results · one mean per round','No signed analyte-level SD results recorded')
+      +averageKpi('absolute-sd','Mean absolute SD',a.absoluteSd,'SD','activity',r=>r.rounds+' SD round'+(r.rounds===1?'':'s')+' with results · mean distance from zero'+(r.summaryRounds?' · includes '+r.summaryRounds+' score-only round'+(r.summaryRounds===1?'':'s'):'') ,'No SD results recorded')
+      +'</div>'});
+}
 function kpis(){
   const latest=S.eqaLatest();
   const schemes=Object.keys(latest);
@@ -112,7 +168,8 @@ function kpis(){
    +'<div class="c3">'+UI.stat({label:'Composite score',value:composite(),dec:1,unit:'%',icon:'target',formatted:'0.0',delta:movement(),note:'Mean of the latest score in '+schemes.length+' schemes',spark:C.spark(trend().values.length?trend().values:[composite()],{color:'var(--gold)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Awaiting results',value:waiting.length,icon:'hourglass',formatted:'0',note:waitingNote,spark:C.spark([0,1,1,2,1,2,2,3,waiting.length],{color:'var(--amber)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Report turnaround',value:avgTat==null?0:avgTat,dec:1,unit:'days',icon:'timer',formatted:'0.0',note:closed.length?closed.length+' rounds from dispatch to report':'No completed rounds yet',spark:C.spark([9,8,9,7,7,6,6,5,avgTat||0],{color:'var(--info)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Max |z| score',value:Math.round(Math.max.apply(null,zs.concat([0]))*10)/10,dec:1,icon:'activity',formatted:'0.0',note:'Acceptable ≤ 2.0 · alert ≥ 3.0',spark:C.spark(zs.slice(-12),{color:'var(--teal, #3fb3a6)'})})+'</div></div>';
+   +'<div class="c3">'+UI.stat({label:'Max |z| score',value:Math.round(Math.max.apply(null,zs.concat([0]))*10)/10,dec:1,icon:'activity',formatted:'0.0',note:'Acceptable ≤ 2.0 · alert ≥ 3.0',spark:C.spark(zs.slice(-12),{color:'var(--teal, #3fb3a6)'})})+'</div></div>'
+   +allRecordedAverageBlock();
 }
 /* Analytes are remembered per scheme, so recording a round never asks for the
    list again — it arrives pre-filled and can still be extended. */
