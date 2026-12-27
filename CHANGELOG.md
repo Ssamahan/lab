@@ -1,3 +1,9 @@
+# v6.9.280
+
+- Seed seven explicitly synthetic EQA/PT percentage rounds and seven SD rounds that reproduce the screenshot’s 99.7%, 0.4 signed SD and 0.5 absolute SD averages; label them in the dashboard, round details and CSV. Live records are unchanged.
+- Save Blob exports from the Android WebView to `Downloads/Lab Systems` through scoped storage; preserve binary bytes and expose failures. Keep browser Blob URLs alive for four seconds.
+- Bind the EQA scorecard export on direct SD/CQI entry routes and preserve zero-percent results in its CSV.
+
 # v6.9.279
 
 - Apply the training exception to Working Plan day coverage: on an ordinary weekday with exactly two unique active trainees, three staff remaining meets the adjusted threshold and two or fewer is under-covered. Preserve the one-person weekend/public-holiday minimum and do not mutate saved shifts.

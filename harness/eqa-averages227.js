@@ -32,6 +32,7 @@ const {boot,ok,done}=require('./env');
    'existing latest-per-scheme composite remains distinct from the all-recorded percentage average');
  ok(Array.from(d.querySelectorAll('.card-title')).some(el=>el.textContent.includes('All-recorded EQA averages')),
    'the new averages are labelled as an all-recorded block');
+ ok(!d.querySelector('[data-eqa-synthetic]'),'ordinary recorded rows do not show the synthetic-seed warning');
  ok(JSON.stringify(S.db().eqa)===saved,'calculating and viewing averages does not change saved EQA records');
  S.commit(db=>{db.eqa=[];},{action:'test'});
  await go('#/dash');await go('#/eqa');

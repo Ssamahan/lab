@@ -142,8 +142,10 @@ function averageKpi(key,label,result,unit,icon,note,noData){
 }
 function allRecordedAverageBlock(){
   const a=allRecordedAverages();
+  const hasSynthetic=(S.db().eqa||[]).some(e=>e&&e.syntheticDemo===true&&stageOf(e)!=='awaiting');
+  const syntheticNotice=hasSynthetic?'<div class="hint" role="note" data-eqa-synthetic>These averages include synthetic demonstration rounds, not provider-reported results. Replace or remove them before operational reporting.</div>':'';
   return UI.card({title:'All-recorded EQA averages',sub:'Round-level means · percentage scores and SD indices kept separate · pending or blank results excluded · distinct from the latest-per-scheme composite',icon:'calculator',
-    body:'<div class="grid-12 stagger">'
+    body:syntheticNotice+'<div class="grid-12 stagger">'
       +averageKpi('percentage','Average percentage',a.percentage,'%','chart-line',r=>r.rounds+' scored percentage round'+(r.rounds===1?'':'s')+' · one result per round','No scored percentage results recorded')
       +averageKpi('signed-sd','Mean signed SD',a.signedSd,'SD','activity',r=>r.rounds+' SD round'+(r.rounds===1?'':'s')+' with signed analyte results · one mean per round','No signed analyte-level SD results recorded')
       +averageKpi('absolute-sd','Mean absolute SD',a.absoluteSd,'SD','activity',r=>r.rounds+' SD round'+(r.rounds===1?'':'s')+' with results · mean distance from zero'+(r.summaryRounds?' · includes '+r.summaryRounds+' score-only round'+(r.summaryRounds===1?'':'s'):'') ,'No SD results recorded')
@@ -528,9 +530,19 @@ function paint(){
   U.$$('[data-eqa-tab]',rootEl).forEach(b=>b.classList.toggle('on',b.dataset.eqaTab===tab));
   wireBody();
 }
+function exportScores(){
+  U.exportCSV('eqa-pt-scores-'+U.todayISO()+'.csv',[['Program','Round','Stage','Dispatched','Tested','Reported','Days to report','Score published','Days to score','Score','Percent','Verdict','Analytes','Data provenance','Note']]
+    .concat(S.db().eqa.map(e=>{ const tu=turnaround(e);
+      return [e.program,e.code,stageOf(e),e.delivered,e.tested,e.reported||'',tu.toResult==null?'':tu.toResult,e.scorePublished||'',tu.toScore==null?'':tu.toScore,e.score!=null?e.score:'',e.scorePercent!=null?e.scorePercent:'',e.overall||'',JSON.stringify(e.analytes||{}),e.syntheticDemo?'Synthetic demo — not provider-reported':'Recorded EQA/PT entry',e.note||'']; })),
+    {title:'EQA / PT scorecard',actor:LS.auth.user.name});
+  UI.toast('EQA scorecard exported',{type:'ok'});
+}
 function wireBody(){
   const r=rootEl;
   r.querySelectorAll('[data-eqa-tab]').forEach(b=>b.onclick=()=>{ tab=b.dataset.eqaTab; paint(); });
+  /* This button lives in the persistent page header, not in the tab body. Bind it
+     for every entry route, including links that open directly on SD trends or CQI. */
+  r.querySelectorAll('[data-export]').forEach(b=>b.onclick=exportScores);
   if(tab==='cqi'){
     drawCqiCharts();
     r.querySelectorAll('[data-cq-rec-add]').forEach(b=>b.onclick=()=>cqiRecModal());
@@ -571,13 +583,6 @@ function wireBody(){
     r.querySelectorAll('[data-new-capa]').forEach(b=>b.onclick=newCapa);
     r.querySelectorAll('[data-new-eqa]').forEach(b=>b.onclick=()=>eqaModal());
     r.querySelectorAll('[data-new-eqa-program]').forEach(b=>b.onclick=()=>eqaModal(null,b.dataset.newEqaProgram));
-    r.querySelectorAll('[data-export]').forEach(b=>b.onclick=()=>{
-      U.exportCSV('eqa-pt-scores-'+U.todayISO()+'.csv',[['Program','Round','Stage','Dispatched','Tested','Reported','Days to report','Score published','Days to score','Score','Percent','Verdict','Analytes']]
-        .concat(S.db().eqa.map(e=>{ const tu=turnaround(e);
-          return [e.program,e.code,stageOf(e),e.delivered,e.tested,e.reported||'',tu.toResult==null?'':tu.toResult,e.scorePublished||'',tu.toScore==null?'':tu.toScore,e.score!=null?e.score:'',e.scorePercent||'',e.overall||'',JSON.stringify(e.analytes||{})]; })),
-        {title:'EQA / PT scorecard',actor:LS.auth.user.name});
-      UI.toast('EQA scorecard exported',{type:'ok'});
-    });
     if(!celebrated && Math.max.apply(null,Object.values(S.eqaLatest()).map(e=>e.scorePercent||0))>=100){ celebrated=true; setTimeout(()=>{ UI.confetti({count:110}); UI.toast('100% PT round — outstanding quality performance',{type:'ok'}); },600); }
   } else {
     capaList(); r.querySelectorAll('[data-new-capa]').forEach(b=>b.onclick=newCapa);
