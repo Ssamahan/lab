@@ -165,8 +165,27 @@ U.odo = (elm,value)=>{ if(elm) elm.textContent=U.fmtNum(value); };
 /* ——— Files ————————————————————————————————— */
 U.download = (name,content,mime)=>{
   const blob = content instanceof Blob ? content : new Blob([content],{type:mime||'text/plain;charset=utf-8'});
-  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click();
-  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },400);
+  const native=window.LabSystemsDownloads;
+  if(native&&typeof native.saveBase64==='function'){
+    const fail=()=>{ if(window.LS&&window.LS.ui&&window.LS.ui.toast) window.LS.ui.toast('Could not save the file to Downloads. Check storage and try again.',{type:'err',duration:7000}); };
+    const reader=new FileReader();
+    reader.onerror=fail;
+    reader.onload=()=>{
+      const data=String(reader.result||''),comma=data.indexOf(',');
+      if(comma<0){fail();return;}
+      try{
+        if(native.saveBase64(String(name||'lab-export'),blob.type||mime||'application/octet-stream',data.slice(comma+1))!==true) fail();
+      }catch(e){fail();}
+    };
+    try{ reader.readAsDataURL(blob); }catch(e){ fail(); }
+    return true;
+  }
+  const a=document.createElement('a'), url=URL.createObjectURL(blob);
+  a.href=url; a.download=name; document.body.appendChild(a); a.click();
+  /* A mobile browser may not start consuming the Blob immediately after the click.
+     Keep the object URL alive for the same 4-second grace period as the standalone
+     recovery export before revoking it and removing the temporary anchor. */
+  setTimeout(()=>{ URL.revokeObjectURL(url); a.remove(); },4000);
 };
 /* CSV quoting alone does not stop a spreadsheet from evaluating a user-entered
    formula. Prefix dangerous text with an apostrophe before CSV escaping; non-string

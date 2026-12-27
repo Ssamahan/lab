@@ -71,7 +71,7 @@ const DEFAULT_SETTINGS = {
      Technologist opens it with one press, for fifteen minutes, and every opening is
      written to the audit trail either way. */
   security:{ askNamesPassword:false },
-  provenance:'Register data carried forward from v5.3.1. Throughput, QC and TAT telemetry are generated locally for the console.'
+  provenance:'Register data carried forward from v5.3.1. Factory-seed EQA/PT rounds are synthetic demonstrations, not provider reports. Throughput, QC and TAT telemetry are generated locally for the console.'
 };
 
 /* The referral register carries the reference-laboratory menu only — the tests

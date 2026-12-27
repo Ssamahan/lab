@@ -45,7 +45,9 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash android-app/tests/emulator-smoke.sh
+          script: |
+            bash android-app/tests/emulator-smoke.sh
+            gradle --no-daemon -p android-app :app:connectedDebugAndroidTest
   publish-test:
     if: github.event_name == 'workflow_dispatch'
     needs: apk
@@ -69,4 +71,4 @@ jobs:
           gh release create "android-test-${RUN_ID}" apk/Lab-Systems-Android-12-TEST.apk \
             --target "$COMMIT" --prerelease \
             --title "Lab Systems Android 12+ (test only)" \
-            --notes 'This is a debug-signed test APK, not a production release. Each build uses a different signing key; it cannot upgrade an earlier test build. Do not uninstall an existing app to replace it: uninstalling can erase app-only offline work. Browser data is separate. Android 12+ emulator installation and launch passed, but real-device login, offline work, downloads and syncing have not been verified. No background sync is provided.'
+            --notes 'This is a debug-signed test APK, not a production release. Each build uses a different signing key; it cannot upgrade an earlier test build. Do not uninstall an existing app to replace it: uninstalling can erase app-only offline work. Browser data is separate. Android 12+ emulator installation, launch and synthetic MediaStore download test passed, but real-device login, physical-device download behaviour, offline work and syncing have not been verified. No background sync is provided.'

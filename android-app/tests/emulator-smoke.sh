@@ -12,4 +12,4 @@ adb shell dumpsys activity activities | grep -F "$pkg/.MainActivity" >/dev/null
 adb shell am force-stop "$pkg"
 adb shell am start -W -n "$pkg/.MainActivity"
 adb shell pidof "$pkg"
-printf 'Android emulator installed, launched and relaunched the app. This does not verify login, sync, downloads or real-device offline behaviour.\n'
+printf 'Android emulator installed, launched and relaunched the app. This smoke step does not verify login, sync, downloads or real-device offline behaviour.\n'

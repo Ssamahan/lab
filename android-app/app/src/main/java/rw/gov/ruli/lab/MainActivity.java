@@ -47,6 +47,9 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        /* U.download routes Blob exports through this scoped-storage bridge. The
+           normal browser path still uses an <a download> object URL. */
+        web.addJavascriptInterface(new DownloadBridge(this), "LabSystemsDownloads");
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
