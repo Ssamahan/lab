@@ -22,7 +22,10 @@ function validPopulation(p,key){
   if(p.status==='missing')return p.value===null&&p.sourceMonth===undefined;
   if(!number(p.value)||!safeTabName(p.tab)||!excelCell(p.sourceCell))return false;
   if(p.status==='stated')return p.sourceMonth===undefined;
-  return p.status==='carried'&&monthKey.test(p.sourceMonth)&&p.sourceMonth<key;
+  const keyValid=monthKey.test(key),earlierSource=keyValid&&monthKey.test(p.sourceMonth)&&p.sourceMonth<key;
+  const januaryLookAhead=keyValid&&monthKey.test(p.sourceMonth)&&key.slice(5,7)==='01'
+    &&p.sourceMonth.slice(0,4)===key.slice(0,4)&&p.sourceMonth.slice(5,7)>='02';
+  return p.status==='carried'&&(earlierSource||januaryLookAhead);
 }
 const issueKinds=new Set(['unreadable-tab','empty-tab','unrecognized-tab','missing-schema','duplicate-tab','duplicate-month','mapping-failed','no-mapped-values','month-disagreement','population-change','population-ambiguous']);
 const {ISSUE_MESSAGES}=require('./report-source-build.cjs');

@@ -49,6 +49,7 @@ jobs:
           node harness/browser-device-backup.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-device-backup: $(head -1 /tmp/browser-error)"; exit 1; }
           node harness/browser-revenue-analysis221.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-revenue-analysis221: $(head -1 /tmp/browser-error)"; exit 1; }
           node harness/browser-late-css.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-late-css: $(head -1 /tmp/browser-error)"; exit 1; }
+          node harness/browser-working-plan-mobile.js 2> >(tee /tmp/browser-error >&2) || { echo "::error::browser-working-plan-mobile: $(head -1 /tmp/browser-error)"; exit 1; }
   staged-security:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -50,6 +50,7 @@ function pickMonth(){
 function summary(){ return S.reportSummary(pickMonth()); }
 // Protected source is read-only until edits have a conflict-safe private sync path.
 function canEdit(){ return !!(LS.auth.can && LS.auth.can('edit')) && !(S.hasReportSourceMonth&&S.hasReportSourceMonth(pickMonth())); }
+function canSetPopulation(){ return !!(LS.auth.can&&LS.auth.can('edit'))&&typeof S.reportPopulationSet==='function'; }
 
 /* ——— the report itself ————————————————————————————————— */
 function numCell(line,row,field){
@@ -243,8 +244,9 @@ function populationField(key){
   const population=populationForMonth(key),missing=population.value==null;
   const source=S.reportMonthSource?S.reportMonthSource(key):'local';
   const state=population.status||'missing';
-  const stateLabel=state==='stated'?'Stated':state==='carried'?'Carried':'Missing';
   const sourceCell=population.sourceCell||'';
+  const manualEntry=population.tab==='Manual entry';
+  const stateLabel=manualEntry?'Manual entry':state==='stated'?'Stated':state==='carried'?'Carried':'Missing';
   const sourceTitle=population.tab?populationTabLabel(population.tab):'';
   const missingNote=source==='cloud'
     ?'Population metadata is not included in this official aggregate; no denominator is used.'
@@ -254,12 +256,18 @@ function populationField(key){
   const provenance=missing
     ?missingNote+(sourceTitle?' Source tab: '+sourceTitle+'.':'')+(sourceCell?' Cell '+sourceCell+' is blank.':'')
     :populationProvenance(population);
-  const sourceValue=sourceCell?U.esc(sourceCell):source==='cloud'?'Not included':'Not recorded';
-  const sourceNote=sourceCell
+  const sourceValue=sourceCell?U.esc(sourceCell):manualEntry?'Manual entry':source==='cloud'?'Not included':'Not recorded';
+  const sourceNote=manualEntry?'Supplied manually; no workbook cell is claimed.':sourceCell
     ?(sourceTitle?'Workbook tab · '+U.esc(sourceTitle):'Workbook source cell')
     :source==='cloud'?'The official aggregate has no source-cell metadata.'
       :source==='protected'?'The protected workbook copy has no saved source-cell reference.'
-      :'No source-cell reference was saved.';
+        :'No source-cell reference was saved.';
+  const manualControls=canSetPopulation()&&(missing||manualEntry)
+    ?'<div class="rep-pop-manual" data-population-manual><label for="repPopulationManual">'+(manualEntry?'Edit manually recorded figure':'Enter a verified catchment population')+'</label>'
+      +'<div class="rep-pop-manual-row"><input class="input mono" type="number" min="0" max="1000000000" step="1" id="repPopulationManual" data-population-input value="'+(manualEntry?U.esc(population.value):'')+'" aria-label="Catchment population, people">'
+      +'<button class="btn xs primary" type="button" data-save-population>Save figure</button>'
+      +(manualEntry?'<button class="btn xs" type="button" data-clear-population>Clear manual entry</button>':'')+'</div>'
+      +'<small>Only enter a verified figure from a trusted source. The system does not estimate or invent population values.</small></div>':'';
   return '<section class="rep-pop-card" data-population-status="'+U.esc(state)+'" data-source-cell="'+U.esc(sourceCell)+'"'
     +' aria-label="Catchment population and source provenance">'
     +'<div class="rep-pop-main"><div class="rep-pop-heading"><span class="rep-pop-label">Catchment population</span>'
@@ -267,7 +275,7 @@ function populationField(key){
       +'<b class="rep-pop-number">'+(missing?'Not recorded':U.fmtNum(population.value)+' <small>people</small>')+'</b>'
       +'<small class="rep-pop-provenance">'+U.esc(provenance)+'</small></div>'
     +'<div class="rep-pop-source"><span>Source cell</span><code'+(sourceCell?' data-population-source-cell="'+U.esc(sourceCell)+'"':'')+'>'+sourceValue+'</code>'
-      +'<small>'+sourceNote+'</small></div></section>';
+      +'<small>'+sourceNote+'</small></div>'+manualControls+'</section>';
 }
 function identCard(sm){
   const m=sm.meta||{};
@@ -545,6 +553,25 @@ function wire(root){
     UI.toast('Carried '+count+' opening balance'+(count===1?'':'s')+' from '+monthLabel(result.previousKey)+'; existing openings were left unchanged and unavailable balances stayed blank',{type:'ok',duration:6500});
     renderInner(root);
   };
+  const savePopulation=(value,clear)=>{
+    if(!canSetPopulation())return UI.toast('Sign in to record catchment population',{type:'warn'});
+    const input=root.querySelector('[data-population-input]'),raw=clear?'':String(value==null?'':value).trim();
+    if(!clear){
+      if(!raw)return UI.toast('Enter a verified population figure; use Clear manual entry to remove one already saved.',{type:'warn'});
+      const number=Number(raw);
+      if(!Number.isSafeInteger(number)||number<0||number>1000000000)return UI.toast('Enter a whole population figure from 0 to 1,000,000,000.',{type:'warn'});
+      value=number;
+    }
+    const ok=S.reportPopulationSet&&S.reportPopulationSet(pickMonth(),clear?'':value);
+    if(!ok)return UI.toast('A readable workbook population cannot be overwritten. Review the source instead.',{type:'warn'});
+    UI.toast(clear?'Manual population entry cleared':'Catchment population saved manually · no figure was estimated',{type:'ok'});
+    renderInner(root);
+    if(input)input.blur();
+  };
+  const savePopulationButton=root.querySelector('[data-save-population]');
+  if(savePopulationButton)savePopulationButton.onclick=()=>savePopulation(root.querySelector('[data-population-input]')?.value,false);
+  const clearPopulationButton=root.querySelector('[data-clear-population]');
+  if(clearPopulationButton)clearPopulationButton.onclick=()=>savePopulation('',true);
   root.querySelectorAll('[data-meta]').forEach(inp=>{
     inp.addEventListener('change',()=>{ if(canEdit()) S.reportMeta(pickMonth(),inp.dataset.meta,inp.value); });
   });
@@ -1029,7 +1056,7 @@ function populationDataHealthCard(){
   const entries=[];
   missing.forEach(key=>{
     const population=populationForMonth(key),month=S.reportMonth(key),tab=population.tab||(month.meta||{}).workbookTab||(S.reportMonthSource(key)==='local'?'device record':'workbook tab');
-    entries.push('<li><b>'+U.esc(monthLabel(key))+'</b> · tab <code>'+U.esc(populationTabLabel(tab))+'</code>'+(population.sourceCell?' · <code>'+U.esc(population.sourceCell)+'</code>':'')+' — No population on file. Follow up in Excel.</li>');
+    entries.push('<li><b>'+U.esc(monthLabel(key))+'</b> · tab <code>'+U.esc(populationTabLabel(tab))+'</code>'+(population.sourceCell?' · <code>'+U.esc(population.sourceCell)+'</code>':'')+' — No population on file. Enter a verified figure in Identification or follow up in the workbook.</li>');
   });
   mismatches.forEach(item=>{
     const description=item.meta.monthIdentitySource==='manual'
@@ -1785,7 +1812,7 @@ const num=x=>{
 };
 /* Population is report identification metadata, not a test line. Keep only a single
    unambiguous, non-negative integer from the labelled catchment row; never infer it
-   from a neighbouring field or carry a monthly value into a different year. */
+   from any cell other than the adjacent workbook cell. */
 function populationInteger(value){
   if(typeof value==='number') return Number.isSafeInteger(value)&&value>=0&&value<=1000000000?value:null;
   const raw=String(value==null?'':value).trim().replace(/\u00a0/g,' ');
@@ -1817,13 +1844,35 @@ function populationFromRows(rows){
 }
 function catchmentPopulation(rows){ return populationFromRows(rows).value; }
 function resolvePopulationRecords(items){
+  const ordered=(items||[]).filter(item=>item&&item.key).slice().sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
+  const parsedPopulation=item=>item.match&&item.match.population||{value:item.match&&item.match.catchment,sourceCell:null};
   let earlier=null;
-  (items||[]).filter(item=>item&&item.key).slice().sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0).forEach(item=>{
-    const parsed=item.match&&item.match.population||{value:item.match&&item.match.catchment,sourceCell:null};
+  ordered.forEach((item,index)=>{
+    const year=item.key.slice(0,4),parsed=parsedPopulation(item);
+    if(earlier&&earlier.month.slice(0,4)!==year)earlier=null;
     if(parsed.value!==null&&parsed.value!==undefined){
       item.population={value:parsed.value,sourceCell:parsed.sourceCell||null,tab:item.name,status:'stated'};
       earlier={value:parsed.value,sourceCell:parsed.sourceCell||null,tab:item.name,month:item.key};
-    }else if(earlier&&!parsed.ambiguous){
+      return;
+    }
+    /* January is the annual denominator anchor. If its own adjacent cell is blank,
+       invalid or conflicting, use the first readable same-year figure from February
+       onward, retaining the actual sheet and month as provenance. Never look into
+       December of the prior year. */
+    let januarySource=null;
+    if(item.key.slice(5,7)==='01'){
+      januarySource=ordered.slice(index+1).find(candidate=>{
+        if(candidate.key.slice(0,4)!==year)return false;
+        const month=candidate.key.slice(5,7);
+        if(month<'02'||month>'12')return false;
+        const value=parsedPopulation(candidate);
+        return value.value!==null&&value.value!==undefined&&!value.ambiguous;
+      })||null;
+    }
+    if(januarySource){
+      const source=parsedPopulation(januarySource);
+      item.population={value:source.value,sourceCell:source.sourceCell||null,tab:januarySource.name,status:'carried',sourceMonth:januarySource.key};
+    }else if(earlier&&earlier.month.slice(0,4)===year&&!parsed.ambiguous){
       item.population={value:earlier.value,sourceCell:earlier.sourceCell,tab:earlier.tab,status:'carried',sourceMonth:earlier.month};
     }else item.population={value:null,sourceCell:parsed.sourceCell||null,tab:item.name||null,status:'missing'};
   });

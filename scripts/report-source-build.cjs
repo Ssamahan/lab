@@ -205,15 +205,33 @@ function buildSnapshot(sheets,reader,options){
     };
   }
   const ordered={};Object.keys(months).sort().forEach(key=>{ordered[key]=months[key];});
-  /* Carry only a stated figure from an earlier workbook month. Sorting by the resolved
-     report month (not tab order) keeps reverse-chronological and shuffled workbooks safe. */
+  /* Carry within a calendar year. January is special: if its own adjacent cell is
+     missing or unreadable, look ahead to the first unambiguous February–December
+     figure for that year. Keep the actual source sheet/month, and never borrow the
+     prior December's denominator. */
+  const monthKeys=Object.keys(ordered);
   let lastStated=null;
-  Object.keys(ordered).forEach(key=>{
-    const month=ordered[key],population=month.population;
+  monthKeys.forEach((key,index)=>{
+    const month=ordered[key],population=month.population,year=key.slice(0,4);
+    if(lastStated&&lastStated.month.slice(0,4)!==year)lastStated=null;
     if(population.value!==null){
       population.status='stated';
       lastStated={value:population.value,sourceCell:population.sourceCell,tab:population.tab,month:key};
-    }else if(lastStated&&!month.meta.populationAmbiguous){
+      return;
+    }
+    let januarySource=null;
+    if(key.slice(5,7)==='01'){
+      januarySource=monthKeys.slice(index+1).find(candidateKey=>{
+        const candidate=ordered[candidateKey],candidateMonth=candidateKey.slice(5,7);
+        return candidateKey.slice(0,4)===year&&candidateMonth>='02'&&candidateMonth<='12'
+          &&candidate.population.value!==null&&!candidate.meta.populationAmbiguous;
+      })||null;
+    }
+    if(januarySource){
+      const source=ordered[januarySource].population;
+      month.population={value:source.value,sourceCell:source.sourceCell,tab:source.tab,status:'carried',sourceMonth:januarySource};
+      month.meta.catchment=source.value;
+    }else if(lastStated&&lastStated.month.slice(0,4)===year&&!month.meta.populationAmbiguous){
       month.population={value:lastStated.value,sourceCell:lastStated.sourceCell,tab:lastStated.tab,
         status:'carried',sourceMonth:lastStated.month};
       month.meta.catchment=lastStated.value;
