@@ -123,6 +123,7 @@ function coverage(p){
    Night coverage remains a separate existing requirement. */
 function req(){ const s=S.settings(); return {day:4,night:s.coverWeekdayNight||1,wkDay:1,wkNight:s.coverWeekendNight||1}; }
 function isRest(iso){ return U.dow(iso)>=5 || !!displayHoliday(iso); }
+/* One day-duty staff member is sufficient on a weekend or public holiday. */
 function required(iso){ const r=req(); return isRest(iso)?{day:r.wkDay,night:r.wkNight}:{day:r.day,night:r.night}; }
 
 /* ——— rest owed after nights ————————————————————————————————
@@ -159,6 +160,41 @@ function compOffs(p){
     if(nights) out.push({name:row.name, nights, owed:nights, written, withheld, pending, days, weekendDays});
   });
   return out.sort((a,b)=>b.owed-a.owed||a.name.localeCompare(b.name));
+}
+/* A newly assigned night creates a rest debt. Fill only an ordinary date whose
+   saved cell is blank and is not covered by the leave or training registers. An
+   existing OFF can satisfy a debt; any other assignment is a hard stop. Rest dates
+   consume the owed day without writing OFF, keeping weekends and public holidays clean. */
+function autoFillPostNightOffs(p,triggers){
+  const changed=[];
+  if(!p||!Array.isArray(p.dates)||!Array.isArray(p.staff))return changed;
+  const seen=new Set(),isNight=code=>code==='N'||code==='DN';
+  (triggers||[]).forEach(trigger=>{
+    const si=trigger&&Number(trigger.si),di=trigger&&Number(trigger.di),row=p.staff[si];
+    if(!row||!Array.isArray(row.codes)||!isNight(row.codes[di]))return;
+    let first=di,last=di;
+    while(first>0&&isNight(row.codes[first-1]))first--;
+    while(last+1<p.dates.length&&isNight(row.codes[last+1]))last++;
+    const block=si+':'+first+':'+last;
+    if(seen.has(block))return;
+    seen.add(block);
+    let owed=last-first+1;
+    for(let cursor=last+1;owed>0&&cursor<p.dates.length;cursor++){
+      const iso=p.dates[cursor],code=row.codes[cursor]||'';
+      if(isRest(iso)){owed--;continue;}
+      if(S.leaveCodeFor(row.name,iso)||S.trainingFor(row.name,iso))break;
+      if(code==='OFF'){owed--;continue;}
+      if(code)break;
+      row.codes[cursor]='OFF';
+      changed.push({si,di:cursor,name:row.name,date:iso});
+      owed--;
+    }
+  });
+  return changed;
+}
+function postNightOffNote(changes){
+  const count=(changes||[]).length;
+  return count?' · '+count+' post-night OFF day'+(count===1?'':'s')+' filled':'';
 }
 function compOffCard(p){
   const rows=compOffs(p);
@@ -423,7 +459,7 @@ async function reviewSecondCall(si,date){
  paint();UI.toast('Second call saved · review any existing service assignments',{type:'ok'});
 }
 function legend(){
-  return '<div class="row wrap gap-sm" style="margin-bottom:10px"><span class="shift-code D">D</span><span class="xs faint">Day 08:00–17:00</span><span class="shift-code N">N</span><span class="xs faint">Night 17:00–08:00 next day</span><span class="shift-code DN">DN</span><span class="xs faint">Day + night</span><span class="shift-code AL">AL</span><span class="xs faint">Annual leave</span><span class="shift-code TR">TR</span><span class="xs faint">Training</span><span class="shift-code OFF">OFF</span><span class="xs faint">At home</span><span class="shift-code 2C">2C</span><span class="xs faint">Second call · at home nearby</span><span style="margin-left:auto" class="xs faint">Holiday columns are rose · weekend columns are neutral · drag a shift or click to edit</span></div>';
+  return '<div class="row wrap gap-sm" style="margin-bottom:10px"><span class="shift-code D">D</span><span class="xs faint">Day 08:00–17:00</span><span class="shift-code N">N</span><span class="xs faint">Night 17:00–08:00 next day</span><span class="shift-code DN">DN</span><span class="xs faint">Day + night</span><span class="shift-code AL">AL</span><span class="xs faint">Annual leave</span><span class="shift-code TR">TR</span><span class="xs faint">Training</span><span class="shift-code OFF">OFF</span><span class="xs faint">At home</span><span class="shift-code 2C">2C</span><span class="xs faint">Second call · at home nearby</span><span class="missing-night-key"><i aria-hidden="true"></i>No night cover · blood red</span><span style="margin-left:auto" class="xs faint">Holiday columns are rose · weekend columns are neutral · drag a shift or click to edit</span></div>';
 }
 function gridWeeks(dates){
   return Array.from(new Set((dates||[]).map(iso=>S.weekStart(iso)))).sort();
@@ -515,10 +551,10 @@ function gridView(){
   dates.forEach(x=>{const key=x.iso.slice(0,7),last=monthBands[monthBands.length-1];if(last&&last.key===key)last.count++;else monthBands.push({key,count:1});});
   const monthHead='<tr class="cal-month-row"><th class="staff-cell">Planning period</th>'+monthBands.map(g=>'<th colspan="'+g.count+'" class="cal-month-heading '+(gridProjection==='month'&&g.key===projectionMonth?'selected-month':'')+'">'+U.esc(U.monthLabel(g.key))+'</th>').join('')+'</tr>';
   const dateHead=dates.map((item,i)=>{
-    const iso=item.iso,dow=U.dow(iso),today=iso===U.todayISO(),hol=displayHoliday(iso),boundary=i===0||iso.slice(0,7)!==dates[i-1].iso.slice(0,7),selected=gridProjection==='day'&&iso===projectionDate;
-    const cls=['cal-date-heading',dow>=5||hol?'wkend':'',hol?'holiday':'',today?'today':'',boundary?'month-boundary':'',selected?'selected-day':''].filter(Boolean).join(' ');
-    const label=[U.DOWL[dow],U.fmtDate(iso),dow>=5?'weekend':'',hol?('public holiday · '+hol.name):'',today?'today':'',selected?'selected date':''].filter(Boolean).join(', ');
-    return '<th scope="col" data-plan-day="'+item.di+'" data-date="'+U.esc(iso)+'" class="'+cls+'" '+(hol?'data-tip="'+U.esc(hol.name)+'"':'')+(today?' aria-current="date"':'')+' aria-label="'+U.esc(label)+'" title="'+U.esc(label)+'"><span class="cal-day-name">'+U.DOW1[dow]+'</span><span class="cal-day-number">'+U.parseISO(iso).getDate()+'</span></th>';
+    const iso=item.iso,dow=U.dow(iso),today=iso===U.todayISO(),hol=displayHoliday(iso),boundary=i===0||iso.slice(0,7)!==dates[i-1].iso.slice(0,7),selected=gridProjection==='day'&&iso===projectionDate,missingNight=cov[iso].night===0;
+    const cls=['cal-date-heading',dow>=5||hol?'wkend':'',hol?'holiday':'',today?'today':'',boundary?'month-boundary':'',selected?'selected-day':'',missingNight?'missing-night':''].filter(Boolean).join(' ');
+    const label=[U.DOWL[dow],U.fmtDate(iso),dow>=5?'weekend':'',hol?('public holiday · '+hol.name):'',missingNight?'NO NIGHT COVER · no night-duty staff assigned':'',today?'today':'',selected?'selected date':''].filter(Boolean).join(', ');
+    return '<th scope="col" data-plan-day="'+item.di+'" data-date="'+U.esc(iso)+'" class="'+cls+'" '+(missingNight?'data-missing-night="true" ':'')+(hol?'data-tip="'+U.esc(hol.name)+'"':'')+(today?' aria-current="date"':'')+' aria-label="'+U.esc(label)+'" title="'+U.esc(label)+'"><span class="cal-day-name">'+U.DOW1[dow]+'</span><span class="cal-day-number">'+U.parseISO(iso).getDate()+'</span>'+(missingNight?'<span class="missing-night-flag" aria-hidden="true">NO NIGHT</span>':'')+'</th>';
   }).join('');
   const columns='<colgroup><col class="cal-staff-col">'+dates.map(()=>'<col class="cal-day-col">').join('')+'</colgroup>';
   const head='<thead>'+monthHead+'<tr class="cal-date-row"><th class="staff-cell">Staff / day</th>'+dateHead+'</tr></thead>';
@@ -529,16 +565,16 @@ function gridView(){
     const st=S.staffByName(s.name)||{},selectedRow=(gridProjection==='staff'||gridProjection==='mine')?' selected-staff':'';
     return '<tr data-plan-row="'+ri+'" class="'+selectedRow.trim()+'"><td class="staff-cell"><div class="nm pn-wrap" title="'+U.esc(s.name)+'">'+U.nameHTML(s.name)+'</div><div class="rl">'+U.esc(st.role||'')+'</div>'+reqBadge(s.name)+'</td>'
      +dates.map(({iso,di})=>{
-        const c=s.codes[di]||'',dow=U.dow(iso),today=iso===U.todayISO(),hol=displayHoliday(iso),boundary=iso.slice(0,7)!==p.dates[Math.max(0,di-1)].slice(0,7),selected=gridProjection==='day'&&iso===projectionDate;
+        const c=s.codes[di]||'',dow=U.dow(iso),today=iso===U.todayISO(),hol=displayHoliday(iso),boundary=iso.slice(0,7)!==p.dates[Math.max(0,di-1)].slice(0,7),selected=gridProjection==='day'&&iso===projectionDate,missingNight=cov[iso].night===0;
         const lv=S.leaveCodeFor(s.name,iso),show=lv&&!(S.isLeaveCode(c)||c==='TR')?lv:c;
         const training=!lv?S.trainingFor(s.name,iso):null,trainingMarker=!!training&&show!=='TR';
         const shift=CODES.find(x=>x[0]===show),meaning=shift?shift[1]:(show?'Shift '+show:'No shift assigned');
         const trainingText=training?'Scheduled training'+(training.title?' · '+training.title:'')+'; saved plan code '+(c||'blank')+' remains unchanged':'';
-        const context=[s.name,U.fmtDate(iso),show||'Blank',meaning,lv?'Leave register overlay; stored plan code is unchanged':'',trainingText,hol?'Public holiday · '+hol.name:'',dow>=5?'Weekend':'',today?'Today':'',selected?'Selected date':''].filter(Boolean).join(' · ');
-        const tip=training?trainingText:lv?'Leave register overlay — stored plan unchanged':c==='BE'?'Before employment — joined later this month':'';
-        const cls=['day',dow>=5?'wkend':'',today?'today':'',hol?'holiday':'',boundary?'month-boundary':'',selected?'selected-day':'',c==='OFF'?'off':'',c==='UO'?'uo':'',c==='BE'?'be':'',training?'training-overlay':''].filter(Boolean).join(' ');
+        const context=[s.name,U.fmtDate(iso),show||'Blank',meaning,lv?'Leave register overlay; stored plan code is unchanged':'',trainingText,hol?'Public holiday · '+hol.name:'',dow>=5?'Weekend':'',missingNight?'NO NIGHT COVER · no night-duty staff assigned':'',today?'Today':'',selected?'Selected date':''].filter(Boolean).join(' · ');
+        const tip=training?trainingText:lv?'Leave register overlay — stored plan unchanged':c==='BE'?'Before employment — joined later this month':missingNight?'NO NIGHT COVER · assign N or DN to provide night duty':'';
+        const cls=['day',dow>=5?'wkend':'',today?'today':'',hol?'holiday':'',boundary?'month-boundary':'',selected?'selected-day':'',missingNight?'missing-night':'',c==='OFF'?'off':'',c==='UO'?'uo':'',c==='BE'?'be':'',training?'training-overlay':''].filter(Boolean).join(' ');
         const tabIndex=ri===0&&dates.length&&di===dates[0].di?0:-1;
-        return '<td class="'+cls+'" tabindex="'+tabIndex+'" aria-label="'+U.esc(context)+'" title="'+U.esc(context)+'" data-cell="'+si+'-'+di+'" data-si="'+si+'" data-di="'+di+'" data-date="'+U.esc(iso)+'" '+(training?'data-training-overlay="true" ':'')+(c?'draggable="true"':'')+(tip?' data-tip="'+U.esc(tip)+'"':'')+'><span class="shift-code '+U.esc(show)+'" style="pointer-events:none'+(lv?'':';')+'">'+U.esc(show||'·')+'</span>'
+        return '<td class="'+cls+'" tabindex="'+tabIndex+'" aria-label="'+U.esc(context)+'" title="'+U.esc(context)+'" data-cell="'+si+'-'+di+'" data-si="'+si+'" data-di="'+di+'" data-date="'+U.esc(iso)+'" '+(missingNight?'data-missing-night="true" ':'')+(training?'data-training-overlay="true" ':'')+(c?'draggable="true"':'')+(tip?' data-tip="'+U.esc(tip)+'"':'')+'><span class="shift-code '+U.esc(show)+'" style="pointer-events:none'+(lv?'':';')+'">'+U.esc(show||'·')+'</span>'
           +(trainingMarker?'<span class="plan-training-marker" aria-hidden="true">TR</span>':'')
           +(lv?'<i style="position:absolute;inset:2px;border:1px dashed var(--gold);border-radius:4px;pointer-events:none"></i>':'')+'</td>';
      }).join('')+'</tr>';
@@ -546,15 +582,15 @@ function gridView(){
   const footer='<tfoot><tr class="cov-footer"><td class="staff-cell" style="background:var(--surface-inset);font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint)">Day cover</td>'
    +dates.map(({iso})=>{ const c=cov[iso], r=required(iso); return '<td class="'+(c.day<r.day?'low':'')+'" data-date="'+U.esc(iso)+'" data-tip="'+c.day+' of '+r.day+' required">'+c.day+'</td>'; }).join('')+'</tr>'
    +'<tr class="cov-footer"><td class="staff-cell" style="background:var(--surface-inset);font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint)">Night cover</td>'
-   +dates.map(({iso})=>{ const c=cov[iso], r=required(iso); return '<td class="'+(c.night<r.night?'low':'')+'" data-date="'+U.esc(iso)+'" data-tip="'+c.night+' of '+r.night+' required">'+c.night+'</td>'; }).join('')+'</tr></tfoot>';
+   +dates.map(({iso})=>{ const c=cov[iso], r=required(iso),missingNight=c.night===0; return '<td class="'+(c.night<r.night?'low ':'')+(missingNight?'missing-night':'')+'" '+(missingNight?'data-missing-night="true" ':'')+'data-date="'+U.esc(iso)+'" data-tip="'+(missingNight?'NO NIGHT COVER · ':'')+c.night+' of '+r.night+' required">'+c.night+'</td>'; }).join('')+'</tr></tfoot>';
   const under=p.dates.filter(iso=>cov[iso].day<required(iso).day);
   /* Keep every saved date in the grid. Wide screens share the available width;
      narrow screens use fixed-width day columns inside the labeled horizontal
      scroller so the cells stay readable and the staff column can remain pinned. */
   const covCell=(iso)=>{
     const c=cov[iso], r=required(iso), dow=U.dow(iso), we=isRest(iso);
-    const shortD=c.day<r.day, shortN=c.night<r.night;
-    return '<div class="cov-cell'+(we?' wkend':'')+(displayHoliday(iso)?' holiday':'')+(shortD?' low':'')+'" data-tip="'+U.esc(iso)+' · day '+c.day+' of '+r.day+' · night '+c.night+' of '+r.night+'">'
+    const shortD=c.day<r.day, shortN=c.night<r.night,missingNight=c.night===0;
+    return '<div class="cov-cell'+(we?' wkend':'')+(displayHoliday(iso)?' holiday':'')+(shortD?' low':'')+(missingNight?' missing-night':'')+'" '+(missingNight?'data-missing-night="true" ':'')+'data-tip="'+U.esc(iso)+' · day '+c.day+' of '+r.day+' · night '+c.night+' of '+r.night+(missingNight?' · NO NIGHT COVER':'')+'">'
       +'<span class="cd">'+U.parseISO(iso).getDate()+'<em>'+U.DOW1[dow]+'</em></span>'
       +'<span class="cn"><b class="'+(shortD?'crit':'ok')+'">'+c.day+'</b><i>/</i><b class="'+(shortN?'crit':'ok')+'">'+c.night+'</b></span>'
       +'</div>';
@@ -1948,12 +1984,15 @@ function collision(p,si,fromDi,toDi){
   return null;
 }
 function assign(si,di,code){
-  if(!LS.auth.guard('edit')) return;
-  const p=plan(); if(!p) return; const s=p.staff[si];
-  S.commit(d=>{ const pl=d.workingPlans[mk].primary; pl.staff[si].codes[di]=code; pl.meta.draft=true; pl.meta.edited=U.nowISO(); },
+  if(!LS.auth.guard('edit')) return [];
+  const p=plan(); if(!p) return []; const s=p.staff[si];let autoOffs=[];
+  S.commit(d=>{ const pl=d.workingPlans[mk].primary; pl.staff[si].codes[di]=code;
+    if(code==='N'||code==='DN')autoOffs=autoFillPostNightOffs(pl,[{si,di}]);
+    pl.meta.draft=true; pl.meta.edited=U.nowISO(); },
     {action:'roster.assign',entity:'workingPlans',entityId:mk,
-     detail:s.name+' · '+U.fmtDate(p.dates[di])+' → '+(code||'blank')});
+     detail:s.name+' · '+U.fmtDate(p.dates[di])+' → '+(code||'blank')+(code==='N'||code==='DN'?' · eligible post-night rest checked':'')});
   paint();
+  return autoOffs;
 }
 /* One click, a run of days: the same code written from the cell you touched
    forward, never over a day the leave register already holds for somebody else's
@@ -1969,13 +2008,15 @@ function fillRun(si,di,code,n){
     cells.push(k);
   }
   if(!cells.length) return UI.toast('No day here can take '+code+' — the leave register fills them',{type:'warn'});
+  let autoOffs=[];
   S.commit(d=>{ const pl=d.workingPlans[mk].primary;
     cells.forEach(k=>{ pl.staff[si].codes[k]=code; });
+    if(code==='N'||code==='DN')autoOffs=autoFillPostNightOffs(pl,cells.map(k=>({si,di:k})));
     pl.meta.draft=true; pl.meta.edited=U.nowISO(); },
     {action:'roster.assign.run',entity:'workingPlans',entityId:mk,
-     detail:s.name+' · '+cells.length+' × '+code+' from '+U.fmtDate(p.dates[di])});
+     detail:s.name+' · '+cells.length+' × '+code+' from '+U.fmtDate(p.dates[di])+(code==='N'||code==='DN'?' · eligible post-night rest checked':'')});
   paint();
-  UI.toast(code+' × '+cells.length+' · '+U.fmtDate(p.dates[di])+' onwards',{type:'ok'});
+  UI.toast(code+' × '+cells.length+' · '+U.fmtDate(p.dates[di])+' onwards'+postNightOffNote(autoOffs),{type:'ok'});
 }
 /* The annual-leave plan is the authority the working plan reads. This writes every
    block in the register onto the cells it covers, so a month can be brought up to
@@ -2001,7 +2042,7 @@ function fillLeaves(){
   UI.toast(written?('Leave register written onto the plan · '+written+' cells'):'The plan already shows every leave in the register',{type:written?'ok':'info'});
 }
 function shiftPicker(si,di){
-  const p=plan(); if(!p) return; const s=p.staff[si]; const cur=s.codes[di];
+  const p=plan(); if(!p) return; const s=p.staff[si]; const cur=s.codes[di],missingNight=coverage(p)[p.dates[di]].night===0;
   /* the one-click runs: a block of days, a block of nights, and the annual-leave
      blocks the plan book is written in — ten, fifteen, twenty, thirty */
   const quick=[
@@ -2009,7 +2050,8 @@ function shiftPicker(si,di){
     ['AL',10,'AL · 10'],['AL',15,'AL · 15'],['AL',20,'AL · 20'],['AL',30,'AL · 30']
   ];
   UI.modal({title:s.name,sub:U.fmtDateLong(U.parseISO(p.dates[di]))+' · current shift '+(cur||'—'),
-    body:'<div class="row wrap gap-sm" style="margin-bottom:10px">'
+    body:(missingNight?'<div class="missing-night-edit" role="alert" data-missing-night-edit><b>NO NIGHT COVER ON THIS DATE</b><span>No N or DN shift is assigned. This date is highlighted blood red until night duty is recorded.</span></div>':'')
+      +'<div class="row wrap gap-sm" style="margin-bottom:10px">'
       +quick.map(([c,n,l])=>'<button class="btn xs" data-run="'+c+'" data-n="'+n+'"><span class="shift-code '+c+'" style="margin-right:5px">'+c+'</span>'+l+'</button>').join('')
       +'<button class="btn xs" data-off-run="2">OFF · 2 consecutive days</button><button class="btn xs" data-off-run="3">OFF · 3 consecutive days</button>'
       +'</div><div data-off-review hidden style="margin-bottom:12px;padding:12px;border:1px solid var(--border);border-radius:8px"><p data-off-details></p><p class="hint">Review coverage before saving. Existing shifts shown above will be replaced; leave is protected.</p><button class="btn primary sm" data-off-confirm>Confirm offs</button> <button class="btn sm" data-off-cancel>Cancel offs</button></div><p role="alert" data-off-error></p>'
@@ -2063,7 +2105,7 @@ function shiftPicker(si,di){
         }
         if(code==='AL'){ fillRun(si,di,'AL',15); UI.closeTop(); UI.toast('Annual leave · 15 days filled from '+U.fmtDate(p.dates[di]),{type:'ok'}); return; }
         if(!code){ assign(si,di,''); UI.closeTop(); UI.toast('Cell cleared · at home, nothing written',{type:'ok'}); return; }
-        assign(si,di,code); UI.closeTop(); UI.toast('Shift updated · coverage recalculated',{type:'ok'});
+        const autoOffs=assign(si,di,code); UI.closeTop(); UI.toast('Shift updated · coverage recalculated'+postNightOffNote(autoOffs),{type:'ok'});
       });
     }});
 }
@@ -2081,16 +2123,18 @@ function patternsModal(){
         const seq=tpl.split('-').filter(x=>!/^\s*OFF OFF$/.test(x));
         const codes=seq.length?seq:['D'];
         if(!plan()){ close(); return UI.toast('Create or import this month before applying a pattern',{type:'warn'}); }
+        let autoOffs=[];
         S.commit(d=>{
           const pl=d.workingPlans[mk].primary; if(!pl) return;
-          pl.staff.forEach(s=>{ if(who!=='__all'&&s.name!==who) return;
+          pl.staff.forEach((s,si)=>{ if(who!=='__all'&&s.name!==who) return;
             /* a pattern never paints over a leave, a training, a second call or a day recorded as
                an unattended off — those are decisions somebody made */
             s.codes=s.codes.map((c,i)=>{ if(S.isLeaveCode(c)||c==='TR'||c==='UO'||c==='2C') return c; return codes[i%codes.length]; });
+            autoOffs=autoOffs.concat(autoFillPostNightOffs(pl,s.codes.map((c,di)=>({si,di}))));
           });
           pl.meta.generated=false; pl.meta.pattern=tpl;
-        },{action:'roster.pattern',entity:'workingPlans',entityId:mk,detail:'Applied pattern '+tpl+' to '+(who==='__all'?'entire unit':who)});
-        close(); UI.toast('Pattern applied · review coverage',{type:'ok'}); paint();
+        },{action:'roster.pattern',entity:'workingPlans',entityId:mk,detail:'Applied pattern '+tpl+' to '+(who==='__all'?'entire unit':who)+' · eligible post-night rest checked'});
+        close(); UI.toast('Pattern applied · review coverage'+postNightOffNote(autoOffs),{type:'ok'}); paint();
       };
     }});
 }
@@ -2414,9 +2458,11 @@ function wireBody(){
         if(di===drag.di){ drag=null; return; }
         const p=plan(); if(!p){ drag=null; return; } const err=collision(p,si,drag.di,di);
         if(err){ UI.toast(err,{type:'warn',duration:6200}); drag=null; return; }
-        const a=p.staff[si].codes[drag.di], b=p.staff[si].codes[di];
-        S.commit(d=>{ const pl=d.workingPlans[mk].primary; pl.staff[si].codes[drag.di]=b; pl.staff[si].codes[di]=a; pl.meta.draft=true; },{action:'roster.drag',entity:'workingPlans',entityId:mk,detail:p.staff[si].name+' · '+p.dates[di]+' ⇄ '+p.dates[drag.di]});
-        drag=null; suppressClick=true; paint(); UI.toast('Shift moved · coverage recalculated',{type:'ok'});
+        const a=p.staff[si].codes[drag.di], b=p.staff[si].codes[di];let autoOffs=[];
+        S.commit(d=>{ const pl=d.workingPlans[mk].primary; pl.staff[si].codes[drag.di]=b; pl.staff[si].codes[di]=a;
+          autoOffs=autoFillPostNightOffs(pl,[{si,di:drag.di},{si,di}]);pl.meta.draft=true; },
+          {action:'roster.drag',entity:'workingPlans',entityId:mk,detail:p.staff[si].name+' · '+p.dates[di]+' ⇄ '+p.dates[drag.di]+' · eligible post-night rest checked'});
+        drag=null; suppressClick=true; paint(); UI.toast('Shift moved · coverage recalculated'+postNightOffNote(autoOffs),{type:'ok'});
       });
     });
   }

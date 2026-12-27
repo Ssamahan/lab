@@ -26,9 +26,10 @@ function datesBetween(startYear,startMonth,days){
   const rows=[];for(let day=1;day<=days;day++)rows.push(startYear+'-'+String(startMonth).padStart(2,'0')+'-'+String(day).padStart(2,'0'));return rows;
 }
 (async()=>{
-  const server=localServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const browser=await chromium.launch({executablePath:await binary.executablePath(),args:binary.args,headless:true});
+  const server=localServer();let browser=null;
   try{
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    browser=await chromium.launch({executablePath:await binary.executablePath(),args:binary.args,headless:true});
     const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true});
     await page.route('**/*',route=>{
       try{return new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort();}
@@ -111,6 +112,14 @@ function datesBetween(startYear,startMonth,days){
     assert.equal(january.managerBlank,'TR','training appears even over a blank saved cell');
     assert.equal(january.managerDuty,'D','Kelvin’s saved duty remains visible beside the training marker');
     assert.equal(january.patrickDuty,'OFF','Patrick’s saved rest remains visible beside the training marker');
+    const noNightWarning=await page.locator('.plan-fit .cal thead [data-date="2027-01-10"]').evaluate(el=>({
+      marked:el.classList.contains('missing-night')&&el.dataset.missingNight==='true',
+      label:el.getAttribute('aria-label'),flag:el.querySelector('.missing-night-flag')?.textContent,
+      color:getComputedStyle(el).color,background:getComputedStyle(el).backgroundColor
+    }));
+    assert(noNightWarning.marked&&/NO NIGHT COVER/.test(noNightWarning.label)&&noNightWarning.flag==='NO NIGHT'&&
+      noNightWarning.color==='rgb(255, 255, 255)'&&noNightWarning.background!=='rgba(0, 0, 0, 0)',
+      'zero-night dates carry an accessible label and conspicuous red visual treatment: '+JSON.stringify(noNightWarning));
     await page.locator('.plan-fit .dt-scroll').evaluate(el=>{el.scrollLeft=300;});
     const pinned=await page.locator('.plan-fit .dt-scroll').evaluate(el=>{
       const scrollport=el.getBoundingClientRect(),staff=el.querySelector('tbody .staff-cell').getBoundingClientRect();
@@ -135,5 +144,8 @@ function datesBetween(startYear,startMonth,days){
     assert(desktop.card>900&&desktop.fit==='wide',
       'the cross-month desktop grid must use the available card width instead of being capped by month-group headers: '+JSON.stringify(desktop));
     console.log('working-plan browser: old grouped-header heuristic reproduced a '+legacy.maxWidth+' cap; fixed table uses '+Math.round(desktop.card)+'px at '+desktop.viewport+'px. Typography is 16px comfortable / 15px compact; mobile scrolling, pinned staff, training overlays and saved-plan immutability passed.');
-  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+  }finally{
+    try{if(browser)await browser.close();}
+    finally{if(server.listening)await new Promise(resolve=>server.close(resolve));}
+  }
 })().catch(error=>{console.error(error);process.exitCode=1;});

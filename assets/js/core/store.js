@@ -2581,7 +2581,11 @@ function sourcePopulation(p,key){
   if(p.status==='missing')return p.value===null&&p.sourceMonth===undefined;
   if(!sourceCount(p.value)||!sourceTabName(p.tab)||!sourceCell(p.sourceCell))return false;
   if(p.status==='stated')return p.sourceMonth===undefined;
-  return p.status==='carried'&&sourceMonthKey.test(p.sourceMonth)&&p.sourceMonth<key;
+  const keyValid=typeof key==='string'&&sourceMonthKey.test(key);
+  const earlierSource=keyValid&&sourceMonthKey.test(p.sourceMonth)&&p.sourceMonth<key;
+  const januaryLookAhead=keyValid&&sourceMonthKey.test(p.sourceMonth)&&key.slice(5,7)==='01'
+    &&p.sourceMonth.slice(0,4)===key.slice(0,4)&&p.sourceMonth.slice(5,7)>='02';
+  return p.status==='carried'&&(earlierSource||januaryLookAhead);
 }
 function sourceMetricMap(value,blood){
   if(!value||typeof value!=='object'||Array.isArray(value))return false;
@@ -2710,17 +2714,27 @@ function legacyPopulationValue(value){
   if(!digits)return null;
   const number=Number(digits);return sourceCount(number)?number:null;
 }
+function reportManualPopulationRecord(candidate){
+  if(!candidate||!candidate.meta||candidate.meta.populationManuallyEntered!==true)return null;
+  const value=legacyPopulationValue(candidate.meta.catchment);
+  return value===null?null:{value,sourceCell:null,tab:'Manual entry',status:'stated'};
+}
 function reportPopulationRecord(key,candidate){
   if(!candidate)return null;
+  const manual=reportManualPopulationRecord(candidate);
+  if(manual)return manual;
   if(candidate.population&&sourcePopulation(candidate.population,key))return JSON.parse(JSON.stringify(candidate.population));
   const legacy=legacyPopulationValue(candidate.meta&&candidate.meta.catchment);
   return legacy===null?null:{value:legacy,sourceCell:null,tab:null,status:'stated'};
 }
 function reportPopulationForMonth(key,source,local){
-  /* An explicit blank is authoritative. For older snapshots that predate the
-     population object, recover provenance/value from the alternate source copy
-     before falling back to the device's legacy month record. */
-  if(source&&source.population&&sourcePopulation(source.population,key))return JSON.parse(JSON.stringify(source.population));
+  /* An explicit workbook blank stays authoritative over stale cloud/device values,
+     but a deliberate device entry may fill that blank. Older snapshots without a
+     population object can still recover provenance from the alternate source copy. */
+  if(source&&source.population&&sourcePopulation(source.population,key)){
+    if(source.population.value===null)return reportManualPopulationRecord(local)||JSON.parse(JSON.stringify(source.population));
+    return JSON.parse(JSON.stringify(source.population));
+  }
   if(source){
     const value=legacyPopulationValue(source.meta&&source.meta.catchment);
     if(value!==null)return {value,sourceCell:null,tab:null,status:'stated'};
@@ -2728,6 +2742,8 @@ function reportPopulationForMonth(key,source,local){
   const alternate=source===reportSource[key]?reportVaultSource[key]:reportSource[key];
   const alternatePopulation=reportPopulationRecord(key,alternate);
   if(alternatePopulation)return alternatePopulation;
+  const manual=reportManualPopulationRecord(local);
+  if(manual)return manual;
   const localPopulation=reportPopulationRecord(key,local);
   return localPopulation||{value:null,sourceCell:null,tab:null,status:'missing'};
 }
@@ -2747,7 +2763,7 @@ S.reportMonth=function(key){
   const out=JSON.parse(JSON.stringify(src));
   const own=local||reportBlank(key),localMeta=Object.assign({},own.meta||{});
   ['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs','catchment',
-    'workbookTab','monthIdentitySource','yearCell','monthCell','tabMonth','populationAmbiguous','populationChangeCount'].forEach(field=>delete localMeta[field]);
+    'workbookTab','monthIdentitySource','yearCell','monthCell','tabMonth','populationAmbiguous','populationChangeCount','populationManuallyEntered'].forEach(field=>delete localMeta[field]);
   out.meta=Object.assign({},out.meta||{},localMeta);
   out.population=reportPopulationForMonth(key,src,own);
   if(out.population.value===null)delete out.meta.catchment;
@@ -2807,10 +2823,38 @@ S.reportMonth=function(key){
 };
 S.reportPopulation=function(key){
   const month=S.reportMonth(key);
-  if(month.population&&sourcePopulation(month.population,key))return JSON.parse(JSON.stringify(month.population));
+  if(month.population&&sourcePopulation(month.population,key)){
+    if(month.population.value===null&&month.meta&&month.meta.populationManuallyEntered===true){
+      const manual=legacyPopulationValue(month.meta.catchment);
+      if(manual!==null)return {value:manual,sourceCell:null,tab:'Manual entry',status:'stated'};
+    }
+    return JSON.parse(JSON.stringify(month.population));
+  }
+  if(month.population&&month.population.status==='stated'&&month.population.tab==='Manual entry'
+      &&month.population.sourceCell===null&&sourceCount(month.population.value))return JSON.parse(JSON.stringify(month.population));
+  if(month.meta&&month.meta.populationManuallyEntered===true){
+    const manual=legacyPopulationValue(month.meta.catchment);
+    if(manual!==null)return {value:manual,sourceCell:null,tab:'Manual entry',status:'stated'};
+  }
   const legacy=legacyPopulationValue(month.meta&&month.meta.catchment);
   return legacy===null?{value:null,sourceCell:null,tab:null,status:'missing'}
     :{value:legacy,sourceCell:null,tab:null,status:'stated'};
+};
+S.reportPopulationSet=function(key,value){
+  if(!sourceMonthKey.test(String(key||'')))return false;
+  const clearing=value===''||value===null||value===undefined,number=clearing?null:Number(value);
+  if(!clearing&&!sourceCount(number))return false;
+  const local=((S.db().reporting||{}).months||{})[key],manualAlready=!!(local&&reportManualPopulationRecord(local));
+  if(S.hasReportSourceMonth(key)&&S.reportPopulation(key).value!==null&&!manualAlready)return false;
+  S.commit(db=>{
+    db.reporting=db.reporting||{lines:[],months:{}};
+    const record=db.reporting.months[key]||(db.reporting.months[key]=reportBlank(key));
+    record.meta=record.meta||{};
+    if(clearing){delete record.meta.catchment;delete record.meta.populationManuallyEntered;}
+    else{record.meta.catchment=number;record.meta.populationManuallyEntered=true;}
+    record.touchedAt=U.nowISO();
+  },{action:'report.population.manual',entity:'reporting',entityId:key,detail:'Manually recorded catchment population for '+key});
+  return true;
 };
 S.reportEnsure=function(key){
   const db=S.db();

@@ -78,6 +78,8 @@ const tick=ms=>new Promise(r=>setTimeout(r,ms));
      (dieu?dieu.owed+' owed':'-')+')');
 
   /* ── 4 · the rest-owed card shows it on the roster ─────────────────── */
+  S.db().workingPlans['2026-11']={primary:nov,versions:[]};
+  await go('#/roster?month=2026-11&tab=grid');
   doc.querySelector('[data-view="grid"]').click(); await tick(350);
   const card=[...doc.querySelectorAll('#app .card')].find(c=>/Rest owed after nights/.test(c.textContent));
   ok(!!card,'the working plan shows a rest-owed card');

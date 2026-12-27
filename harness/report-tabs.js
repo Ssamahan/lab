@@ -59,6 +59,32 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(carriedPopulation.months['2024-08'].population.status==='missing'&&carriedPopulation.months['2024-08'].population.sourceCell==='B14','an early blank cell remains explicitly missing with B14 provenance');
   ok(carriedPopulation.months['2024-11'].population.status==='stated'&&carriedPopulation.months['2024-11'].population.value===110745&&carriedPopulation.months['2024-11'].population.sourceCell==='B14'&&carriedPopulation.months['2024-11'].population.tab==='Nov 24','a stated population retains value, source cell and original tab');
   ok(carriedPopulation.months['2024-12'].population.status==='carried'&&carriedPopulation.months['2024-12'].population.sourceMonth==='2024-11'&&carriedPopulation.months['2024-12'].meta.catchment===110745,'a later blank carries the last stated figure with its source month');
+  const januaryFallback=buildSnapshot([
+    tab('Dec 24',{month:'December',year:'2024/2025',population:110745}),
+    tab('Jan 25',{month:'January',year:'2024/2025',population:'unreadable'}),
+    tab('Feb 25',{month:'February',year:'2024/2025',population:'110,745'}),
+    tab('Mar 25',{month:'March',year:'2024/2025',population:null})
+  ],R);
+  ok(januaryFallback.months['2025-01'].population.status==='carried'&&januaryFallback.months['2025-01'].population.value===110745&&
+    januaryFallback.months['2025-01'].population.sourceMonth==='2025-02'&&januaryFallback.months['2025-01'].population.tab==='Feb 25'&&
+    januaryFallback.months['2025-01'].population.sourceCell==='B14','an unreadable January population falls back to a readable February figure in the same year with exact provenance');
+  ok(januaryFallback.months['2025-03'].population.status==='carried'&&januaryFallback.months['2025-03'].population.sourceMonth==='2025-02',
+    'later same-year blanks continue to carry the last stated workbook figure');
+  const januaryWithoutYearFigure=buildSnapshot([tab('Dec 24',{population:110745}),tab('Jan 25',{population:null})],R);
+  ok(januaryWithoutYearFigure.months['2025-01'].population.status==='missing'&&januaryWithoutYearFigure.months['2025-01'].meta.catchment===undefined,
+    'a January with no same-year population stays missing instead of inheriting the prior December');
+  ok(validSnapshot(januaryFallback),'the aggregate publisher schema accepts January provenance carried forward from its own year');
+  const noCrossYearPopulation=R.resolvePopulationRecords([
+    {name:'Dec 24',key:'2024-12',match:{population:{value:110745,sourceCell:'B14'}}},
+    {name:'Jan 25',key:'2025-01',match:{population:{value:null,sourceCell:'B14'}}}
+  ]);
+  ok(noCrossYearPopulation[1].population.status==='missing','January does not borrow the previous December when February–December of its own year provide no figure');
+  const resolverLookAhead=R.resolvePopulationRecords([
+    {name:'Feb 25',key:'2025-02',match:{population:{value:110745,sourceCell:'B14'}}},
+    {name:'Jan 25',key:'2025-01',match:{population:{value:null,sourceCell:'B14'}}}
+  ]).find(item=>item.key==='2025-01');
+  ok(resolverLookAhead.population.status==='carried'&&resolverLookAhead.population.value===110745&&resolverLookAhead.population.sourceMonth==='2025-02',
+    'the in-app workbook import resolver also looks forward from missing January to same-year sheets');
   const warningItems=R.resolvePopulationRecords([
     {name:'Dec 24',key:'2024-12',match:{population:{value:110745,sourceCell:'B14'}}},
     {name:'Jan 25',key:'2025-01',match:{population:{value:113292,sourceCell:'B14'}}},
@@ -195,6 +221,11 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   const inconsistent=JSON.parse(JSON.stringify(snap.months));inconsistent['2026-11'].meta.unclearCount=2;
   ok(!S.setReportSource(inconsistent,{})&&!S.hasReportSource(),'the browser store rejects an unclear month marked complete');
   w.LS.privateNames.connected=()=>true;
+  const storedJanuaryFallback=S.setReportSource(januaryFallback.months,{}),savedJanuaryPopulation=S.reportPopulation('2025-01');
+  ok(storedJanuaryFallback&&savedJanuaryPopulation.value===110745&&savedJanuaryPopulation.sourceMonth==='2025-02',
+    'the protected workbook store accepts a valid forward carry only for January in its own year',JSON.stringify({storedJanuaryFallback,hasSource:S.hasReportSource(),sourceMonth:S.reportMonthSource('2025-01'),reportMonth:S.reportMonth('2025-01'),savedJanuaryPopulation,month:januaryFallback.months['2025-01']}));
+  S.clearReportSource();
+  w.LS.privateNames.connected=()=>true;
   const manualSource=JSON.parse(JSON.stringify(snap.months['2026-11']));
   manualSource.meta.monthIdentitySource='manual';manualSource.meta.sourceStatus='partial';
   ok(S.setReportSource({'2026-11':manualSource},{})&&S.reportMonth('2026-11').meta.monthIdentitySource==='manual',
@@ -210,6 +241,26 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   explicitBlank.population={value:null,sourceCell:'B14',tab:'Nov 26',status:'missing'};
   ok(S.setReportSource({'2026-11':explicitBlank},{})&&S.reportPopulation('2026-11').status==='missing'&&
     S.reportMonth('2026-11').meta.catchment===undefined,'an explicit missing population remains authoritative over a stale cloud value');
+  w.LS.privateNames.connected=()=>false;
+  const sourceReportRoot=w.document.querySelector('#page')||w.document;
+  await w.LS.modules.reports.render(sourceReportRoot,{month:'2026-11'});
+  let sourcePopulationInput=sourceReportRoot.querySelector('[data-population-input]');
+  ok(sourcePopulationInput&&sourceReportRoot.querySelector('.rep-in[data-line]')?.readOnly&&
+    S.reportMonthSource('2026-11')==='protected',
+    'a verified manual-population control remains available for a protected blank while workbook figures stay read-only');
+  if(sourcePopulationInput){
+    sourcePopulationInput.value='118000';sourceReportRoot.querySelector('[data-save-population]').click();
+    await new Promise(resolve=>setTimeout(resolve,60));
+  }
+  ok(S.reportPopulation('2026-11').value===118000&&S.reportPopulation('2026-11').tab==='Manual entry'&&
+    S.reportPopulation('2026-11').sourceCell===null&&S.reportMonth('2026-11').meta.catchment===118000&&
+    S.reportMonthSource('2026-11')==='protected',
+    'the report UI saves a local manual figure over an explicit workbook blank without claiming a workbook cell or changing the source');
+  sourceReportRoot.querySelector('[data-clear-population]')?.click();
+  await new Promise(resolve=>setTimeout(resolve,60));
+  ok(S.reportPopulation('2026-11').status==='missing'&&S.reportMonth('2026-11').meta.catchment===undefined&&
+    S.reportMonthSource('2026-11')==='protected',
+    'clearing the local manual override restores the protected workbook blank');
   S.clearReportSource();S.clearReportVaultSource();
   w.LS.sync.stopLive();
   w.LS.auth.user={id:'u1',name:'Kelvin SAMAHANI',role:'Admin'};
@@ -262,6 +313,15 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   const olderRecord={month:'2028-02',meta:{catchment:'120,000'},values:{},blood:{},notes:''};
   S.commit(db=>{db.reporting.months['2028-02']=olderRecord;},{action:'report.legacy.population',entity:'reporting'});
   ok(S.reportPopulation('2028-02').value===120000&&S.reportPopulation('2028-02').status==='stated'&&S.reportPopulation('2028-02').sourceCell===null,'legacy locally stored population values without source-cell provenance remain readable');
+  await w.LS.modules.reports.render(page,{month:'2028-02'});
+  const legacyPopulationCard=page.querySelector('.rep-pop-card');
+  ok(legacyPopulationCard?.querySelector('.rep-pop-provenance')?.textContent==='Recorded locally'&&
+    legacyPopulationCard.querySelector('.rep-pop-source code')?.textContent==='Not recorded'&&
+    !legacyPopulationCard.querySelector('[data-population-manual]'),
+    'legacy local population without source evidence is not falsely relabeled as a verified manual entry');
+  const restoreReportMonth=page.querySelector('#repMonth');restoreReportMonth.value='2026-11';
+  restoreReportMonth.dispatchEvent(new w.Event('change',{bubbles:true}));
+  chips=Array.from(page.querySelectorAll('[data-report-window] [data-month]'));
   const unidentified=tab('Sheet1',{population:null}),identity=reader.monthIdentity('Sheet1',unidentified.rows);
   const manualItem=reader.resolvePopulationRecords([{name:'Sheet1',guess:identity.month,key:'2028-03',manualMonthOverride:true,identity,match:reader.matchSheet(unidentified.rows)}])[0];
   const manualMonthSource=manualItem.manualMonthOverride||identity.source==='missing'?'manual':identity.source==='identification'?'identification':'tab-name';
@@ -321,6 +381,16 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   const addedLine=S.reportLines().find(line=>line.label==='Serum amylase check');
   ok(addedLine&&S.reportMonth('2028-04').values[addedLine.id].pos===0&&S.reportMonth('2028-04').values[addedLine.id].neg===31&&
     S.reportUnmatched('2028-04').length===0,'confirming Add new places the figures locally and removes only that unmapped row');
+  page.querySelector('#repMonth').value='2028-03';page.querySelector('#repMonth').dispatchEvent(new w.Event('change',{bubbles:true}));
+  page.querySelector('[data-tab="return"]').click();await new Promise(resolve=>setTimeout(resolve,60));
+  const manualPopulationInput=page.querySelector('[data-population-input]');
+  ok(manualPopulationInput&&page.querySelector('[data-population-manual]').textContent.includes('verified catchment population'),
+    'a missing workbook population exposes a verified manual-entry field in the monthly report');
+  manualPopulationInput.value='123456';page.querySelector('[data-save-population]').click();await new Promise(resolve=>setTimeout(resolve,80));
+  ok(S.reportPopulation('2028-03').value===123456&&S.reportPopulation('2028-03').tab==='Manual entry'&&
+    S.reportMonth('2028-03').meta.catchment===123456,'the report UI saves a manual population value and labels its provenance');
+  page.querySelector('[data-clear-population]').click();await new Promise(resolve=>setTimeout(resolve,80));
+  ok(S.reportPopulation('2028-03').status==='missing','clearing a manual entry restores the explicit missing state instead of inventing a replacement');
   w.LS.privateNames.connected=()=>false;
   S.clearReportSource();
   /* ——— stale copies: the service worker and the browser must not cache the sheet data ——— */

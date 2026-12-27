@@ -1,3 +1,8 @@
+# v6.9.278
+
+- Mark every date with no N/DN assignment in blood red across the Working Plan and coverage summary. When a night is entered, fill only eligible blank ordinary post-night rest cells with OFF; preserve existing duty, leave, training, weekends and public holidays.
+- Let authorized users enter a verified population locally when a workbook figure is missing, without changing the read-only source. Keep manual, workbook-cell and tab provenance distinct; allow January to use a stated February–December value from the same year, never the prior December.
+
 # v6.9.277
 
 - Require explicit programme and round-code selections, leave new delivery/test dates blank until supplied, and show no dispatch age without a recorded delivery date.
