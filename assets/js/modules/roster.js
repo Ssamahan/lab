@@ -123,8 +123,29 @@ function coverage(p){
    Night coverage remains a separate existing requirement. */
 function req(){ const s=S.settings(); return {day:4,night:s.coverWeekdayNight||1,wkDay:1,wkNight:s.coverWeekendNight||1}; }
 function isRest(iso){ return U.dow(iso)>=5 || !!displayHoliday(iso); }
-/* One day-duty staff member is sufficient on a weekend or public holiday. */
-function required(iso){ const r=req(); return isRest(iso)?{day:r.wkDay,night:r.wkNight}:{day:r.day,night:r.night}; }
+/* Count unique active staff attendees across non-deleted, non-cancelled training
+   records covering this date. The date range and cancellation rules match S.trainingFor,
+   which removes those attendees from the day-duty count above. */
+function trainingAttendeeCount(iso){
+  const activeIds=new Set(S.activeStaff().map(st=>String(st.id||'').trim()).filter(Boolean));
+  const attendees=new Set();
+  (S.db().trainings||[]).forEach(t=>{
+    if(!t||t.deleted||/^(cancelled|canceled|postponed)$/.test(S.trainingEffectiveStatus(t))
+      ||!t.start||iso<t.start||iso>String(t.end||t.start)) return;
+    (Array.isArray(t.attendees)?t.attendees:[]).forEach(id=>{
+      const key=String(id==null?'':id).trim(); if(key&&activeIds.has(key)) attendees.add(key);
+    });
+  });
+  return attendees.size;
+}
+/* One day-duty staff member is sufficient on a weekend or public holiday. On an
+   ordinary weekday with exactly two unique active training attendees, count the date
+   as under-covered only when two or fewer staff remain on day duty (three is enough). */
+function required(iso){
+  const r=req();
+  if(isRest(iso)) return {day:r.wkDay,night:r.wkNight};
+  return {day:trainingAttendeeCount(iso)===2?3:r.day,night:r.night};
+}
 
 /* ——— rest owed after nights ————————————————————————————————
    Every night worked is paid back with a day at home, counted from the morning
@@ -371,11 +392,11 @@ function coverageReview(){
  const cov=coverage(p), dates=(p.dates||[]), short=dates.filter(d=>cov[d].day<required(d).day), night=dates.filter(d=>cov[d].night<required(d).night);
  const previousMonths=S.planMonths().filter(m=>m<monthKeyOf()).slice(-6); const previous=previousMonths[previousMonths.length-1];
  const stats=(q,month)=>{const c=coverage(q), ds=(q.dates||[]).filter(d=>d.slice(0,7)===month), ordinary=ds.filter(d=>!isRest(d));
-   return {days:ds.length,ordinary:ordinary.length,short:ordinary.filter(d=>c[d].day<4).length,two:ordinary.filter(d=>c[d].day===2).length,avg:ordinary.length?ordinary.reduce((a,d)=>a+c[d].day,0)/ordinary.length:null};};
+   return {days:ds.length,ordinary:ordinary.length,short:ordinary.filter(d=>c[d].day<required(d).day).length,two:ordinary.filter(d=>c[d].day===2).length,avg:ordinary.length?ordinary.reduce((a,d)=>a+c[d].day,0)/ordinary.length:null};};
  const now=stats(p,monthKeyOf()), old=previous?stats(S.planForMonth(previous),previous):null;
- const summary=(x)=>x.ordinary?x.ordinary+' ordinary weekdays · average '+x.avg.toFixed(1)+' day staff · '+x.short+' below 4 · '+x.two+' with exactly 2': 'no ordinary weekdays recorded';
+ const summary=(x)=>x.ordinary?x.ordinary+' ordinary weekdays · average '+x.avg.toFixed(1)+' day staff · '+x.short+' below the day threshold · '+x.two+' with exactly 2': 'no ordinary weekdays recorded';
  const details=short.length?'<ul>'+short.map(d=>'<li>'+U.esc(U.fmtDate(d))+' — '+cov[d].day+' of '+required(d).day+' day staff'+(displayHoliday(d)?' · '+U.esc(displayHoliday(d).name):U.dow(d)>=5?' · weekend':'')+'</li>').join('')+'</ul>':'<p class="small">No day-duty shortages in the dates covered by this plan.</p>';
- return '<section class="card pad" data-coverage-review style="margin-bottom:14px"><h2>Day coverage and comparison</h2><p class="hint">Ordinary weekdays: at least 4 day staff, including the manager when rostered. Weekends and public holidays: at least 1. D and DN count; UO is unattended off and does not count; approved leave is excluded. Blank cells are not counted. Holiday reference dates, including tentative dates, should be verified.</p>'
+ return '<section class="card pad" data-coverage-review style="margin-bottom:14px"><h2>Day coverage and comparison</h2><p class="hint">Ordinary weekdays: normally at least 4 day staff, including the manager when rostered. If exactly two unique active staff are scheduled for training, a weekday counts as under-covered only with 2 or fewer staff remaining on day duty (3 meets the adjusted threshold). Weekends and public holidays: at least 1. D and DN count; UO is unattended off and does not count; approved leave and training attendees are excluded. Blank cells are not counted. Holiday reference dates, including tentative dates, should be verified.</p>'
  +'<details open><summary><b>'+short.length+' day'+(short.length===1?'':'s')+' under-covered — show dates</b></summary>'+details+'</details>'
  +'<p class="small">Night coverage is checked separately: '+night.length+' date'+(night.length===1?'':'s')+' below the existing night requirement'+(night.length?' ('+night.map(d=>U.esc(U.fmtDateShort(d))).join(', ')+')':'')+'.</p>'
  +'<div class="small" data-coverage-comparison><b>Evolution · calendar months only</b><br>'+U.esc(U.monthLabel(monthKeyOf()))+': '+summary(now)+' ('+now.days+' plan dates)'
