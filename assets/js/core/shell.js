@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.280';
+const APP_VERSION='6.9.281';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -814,7 +814,8 @@ function shortcutMeta(){
 }
 SH.releaseNotes=function(){
   const rows=[
-    [APP_VERSION,'Training audiences & FIFO attendance','Add Lab Manager plus staff as a training audience; keep queue positions until a session is completed, and count completed mixed-group attendance.','current'],
+    [APP_VERSION,'Audited leave deletions stay deleted','Sync now carries explicit leave-removal audit markers through pulls, merges and publishes, without dropping unrelated leave records.','current'],
+    ['6.9.280','Training audiences & FIFO attendance','Add Lab Manager plus staff as a training audience; keep queue positions until a session is completed, and count completed mixed-group attendance.','prev'],
     ['6.9.270','Clearer weekly roster exports','Keep Swap allocations visible; identify red holiday columns by holiday name and date.','prev'],
     ['6.9.269','Whole-set, multi-day swaps','Exchange every service allocation between two staff on selected weekdays; Auto-allocate rules are unchanged.','prev'],
     ['6.9.268','Staff allocation editing','Contextual staff swaps and a premium name-and-shift picker with concise Day and Night labels.','prev'],
