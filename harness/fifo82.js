@@ -1,5 +1,5 @@
-/* A qualifying booking is a note, not a FIFO turn. Staff move only after the
-   session is recorded completed; an earlier completed turn can reassign a later booking. */
+/* Qualifying days accumulate to a FIFO turn. Planned attendees keep their place
+   until the attendance day, then move back only when that session reaches the threshold. */
 const {boot,ok,done}=require('./env');
 const fs=require('fs'), path=require('path');
 const root=path.resolve(__dirname,'..');
@@ -35,11 +35,10 @@ const srcSt=fs.readFileSync(path.join(root,'assets/js/core/store.js'),'utf8');
   ok(/trry96hq/.test(srcSt),'and the leave-planner fragment of the same session is folded in once');
 
   /* ── 2 · what that does to their waiting time ────────────────────────── */
-  const a=(id)=>db().trainings.filter(t=>(t.attendees||[]).includes(id));
-  const lastCounted=id=>a(id).filter(t=>!/ruli/i.test(t.location||'')&&U.daysBetween(t.start,t.end||t.start)+1>=3)
-    .sort((x,y)=>String(y.end||y.start).localeCompare(String(x.end||x.start)))[0];
-  ok(String(lastCounted('s4').end)==='2026-07-24','Aurelie\u2019s last counting training is the July session');
+  const lastCounted=id=>w.LS.modules.training.fifoData().find(row=>row.s.id===id).last;
+  ok(String(lastCounted('s4').end)==='2026-07-24','Aurelie\u2019s latest cumulative FIFO turn is the July session');
   ok(String(lastCounted('s3').end)==='2026-07-24','and so is Beatrice\u2019s');
+  U.todayISO=()=> '2026-12-28';
   const today=U.todayISO();
   const expect=U.daysBetween('2026-07-24',today);
   ok(expect>=99,'at least 99 days have passed since it ('+expect+')');
@@ -52,53 +51,89 @@ const srcSt=fs.readFileSync(path.join(root,'assets/js/core/store.js'),'utf8');
   ok(order.length===8,'all eight active staff stand in one queue ('+order.length+')');
   ok(q.filter(x=>x.post).length===3,'the three post holders are marked, not held out above it');
   ok(!d.querySelector('.role-posts'),'nothing is parked above the queue any more');
-  ok(/Aurelie/.test(order[4])&&/Beatrice/.test(order[5]),
-     'Aurelie and Beatrice sit together, behind those who have waited longer ('+order.slice(3,6).join(', ')+')');
+  ok(/Bernadette/.test(order[4])&&/Jeanne Claudine/.test(order[5]),
+     'the two not yet served a qualifying turn this FY follow the longest-waiting FY-unserved staff ('+order.slice(3,6).join(', ')+')');
+  ok(/Aurelie/.test(order[6])&&/Beatrice/.test(order[7]),
+     'Aurelie and Beatrice, who already took a qualifying FY 2026/2027 turn, are behind Bernadette and Jeanne Claudine ('+order.slice(6).join(', ')+')');
   ok(byName('Aurelie').days===expect+'d'&&byName('Beatrice').days===expect+'d',
      'both count their wait from 24 July 2026 ('+byName('Aurelie').days+')');
-  ok(/Bernadette/.test(order[6])&&/Jeanne Claudine/.test(order[7]),
-     'and are followed by Bernadette and then Jeanne Claudine ('+order.slice(6).join(', ')+')');
-  ok(order.findIndex(x=>/Bernadette/.test(x))<order.findIndex(x=>/Jeanne/.test(x)),
+  ok(order.findIndex(x=>/Bernadette/.test(x))<order.findIndex(x=>/Jeanne Claudine/.test(x)),
      'the two who have never been trained are in the order they joined');
+  const fifoRows=w.LS.modules.training.fifoData(),rowFor=id=>fifoRows.find(x=>x.s.id===id);
+  ok(!rowFor('s10').servedThisFY&&!rowFor('s11').servedThisFY
+    &&rowFor('s4').servedThisFY&&rowFor('s3').servedThisFY,
+     'FY priority follows completed qualifying turns: Bernadette and Jeanne are unserved; Aurelie and Beatrice are served');
   ok(byName('Bernadette').days===U.daysBetween('2026-09-14',today)+'d','Bernadette waits from her joining date',byName('Bernadette').days);
   ok(q[0].next,'the top of the queue carries the “next” marker');
   ok(q.slice(1).every(x=>!x.next),'and only the top of it');
-  const waits=q.filter(x=>x.days!=='—').map(x=>parseInt(x.days,10));
-  ok(waits.every((v,i)=>i===0||waits[i-1]>=v),'the queue descends by days served waiting ('+waits.join(', ')+')');
+  ok(fifoRows.every((row,i)=>i===0||fifoRows[i-1].servedThisFY!==row.servedThisFY
+    ||fifoRows[i-1].days>=row.days),
+     'within each FY-served status group, the longest current wait remains first ('
+       +fifoRows.map(row=>row.days+(row.servedThisFY?' served':' unserved')).join(', ')+')');
+
+  /* ── 3b · the requested Dec 28 snapshot, with saved November history ─── */
+  const scenario=[
+    {id:'fifo82-prior-turn',title:'HIV Data Quality Check',location:'Rwamagana District',facilityType:'Sector office',
+      start:'2025-09-15',end:'2025-09-19',attendees:['s6','s4'],status:'completed',audience:'',labTraining:null},
+    {id:'fifo82-quarterly-cpd',title:'Quarterly multi-sectoral meeting for strengthening disease surveillance in northern province',
+      location:'Rubavu District',facilityType:'Hotel',start:'2026-11-02',end:'2026-11-06',attendees:['s1'],
+      status:'completed',audience:'manager',labTraining:null},
+    {id:'fifo82-nov23',title:'Training on Biosafety and Biosecurity measures related to VHFs',location:'Ngoma District',
+      start:'2026-11-23',end:'2026-11-27',attendees:['s6','s9'],status:'completed',audience:'',labTraining:null}
+  ];
+  const scenarioIds=new Set(scenario.map(t=>t.id));
+  S.commit(x=>{x.trainings.push(...scenario);},{action:'test.fifo82.dec28'});
+  await go('#/training'); await tick(320);
+  const scenarioQueue=queue().map(x=>x.name),scenarioRows=w.LS.modules.training.fifoData(),scenarioById=id=>scenarioRows.find(x=>x.s.id===id);
+  ok(scenarioQueue.join('|')===[
+    'Patrick ISHIMWE','Bernadette MUHAWENIMANA','Jeanne Claudine UWAYISABA',
+    'Aurelie YANSONEYE','Beatrice NGEZEKURE','Kelvin SAMAHANI',
+    'Jean Paul NSENGIYUMVA','Dieudonne NIYIDUHABYOSE'
+  ].join('|'),'the Dec 28 queue incorporates FY-unserved priority and both November sessions',scenarioQueue.join(' | '));
+  ok(scenarioById('s1').last.id==='fifo82-quarterly-cpd'&&scenarioById('s1').days===52
+    &&scenarioById('s1').servedThisFY,'Kelvin’s external quarterly CPD serves one FY turn and leaves 52 days waiting');
+  ok(scenarioById('s6').days===31&&scenarioById('s9').days===31
+    &&scenarioById('s6').servedThisFY&&scenarioById('s9').servedThisFY,
+    'Jean Paul and Dieudonne each return from the Nov 23–27 qualifying training at 31 days');
+  ok(scenarioById('s6').gap<scenarioById('s9').gap,
+    'the complete prior history puts Jean Paul before Dieudonne at their shared-turn tie');
+  S.commit(x=>{x.trainings=x.trainings.filter(t=>!scenarioIds.has(t.id));},{action:'test.fifo82.restore'});
+  await go('#/training'); await tick(320); q=queue();
 
   /* ── 4 · two people from one session: the shorter earlier wait goes first ─ */
   ok(order.findIndex(x=>/Aurelie/.test(x))<order.findIndex(x=>/Beatrice/.test(x)),
      'Aurelie goes before Beatrice — she had waited fewer days to reach the July session');
   ok(/previousGap|fewer days/.test(srcTr),'the rule is written down where it is applied');
-  const gap=(id)=>{ const last=lastCounted(id);
-    const prev=a(id).filter(t=>!/ruli/i.test(t.location||'')&&U.daysBetween(t.start,t.end||t.start)+1>=3 && String(t.start)<String(last.start))
-      .sort((x,y)=>String(y.start).localeCompare(String(x.start)))[0];
-    return U.daysBetween(prev?(prev.end||prev.start):(S.staffById(id).joinDate),last.start); };
+  const gap=id=>w.LS.modules.training.fifoData().find(row=>row.s.id===id).gap;
   ok(gap('s4')<gap('s3'),'her earlier wait was the shorter of the two ('+gap('s4')+' vs '+gap('s3')+' days)');
 
-  /* ── 5 · a booking holds its place until the session is completed ───── */
+  /* ── 5 · a planned attendee holds their place until attendance day ──── */
   const mon=U.addDays(U.todayISO(),2), end=U.addDays(U.todayISO(),6);
   const orderBeforeBooking=q.map(x=>x.name), managerPosition=orderBeforeBooking.indexOf('Kelvin SAMAHANI');
   w.eval(`LS.store.commit(x=>{ x.trainings.unshift({id:'trMonday',title:'Training booked for Monday',organizer:'RBC',location:'Kigali',
     start:'${mon}',end:'${end}',attendees:['s1'],status:'scheduled'}); },{action:'test.book'});`);
   await go('#/training'); await tick(320);
   q=queue();
-  ok(q.map(x=>x.name).join('|')===orderBeforeBooking.join('|'),'the future booking does not change anybody\u2019s place before its start date',q.map(x=>x.name).join('|'));
+  ok(q.map(x=>x.name).join('|')===orderBeforeBooking.join('|'),'the future booking does not change anybody\u2019s place before its attendance day',q.map(x=>x.name).join('|'));
   ok(q[managerPosition].name==='Kelvin SAMAHANI'&&q[managerPosition].booked,'the manager stays in his place and the upcoming session remains visible');
   ok(q.filter(x=>x.booked).length===1,'nobody else is marked booked');
-  ok(/recorded completed/.test(srcTr)&&!/activeQualifyingBooking/.test(srcTr),'the flow keeps booked staff in place until completion');
+  ok(/attendance day/.test(srcTr)&&/activeQualifyingBookingFor/.test(srcTr),'the flow waits for attendance day, then applies a cumulative turn');
   U.todayISO=()=>mon;
   await go('#/training'); await tick(320);
   q=queue();
-  ok(q.map(x=>x.name).join('|')===orderBeforeBooking.join('|'),'reaching the start date alone leaves the queue unchanged',q.map(x=>x.name).join('|'));
-  ok(q[managerPosition].booked,'the started session remains visible in the flow');
+  ok(q[q.length-1].name==='Kelvin SAMAHANI','reaching the attendance day moves the qualifying attendee to the back',q.map(x=>x.name).join('|'));
+  ok(q[q.length-1].booked,'the started session remains visible in the flow');
+  U.todayISO=()=>end;
+  await go('#/training'); await tick(320);
+  q=queue();
+  ok(q[q.length-1].name==='Kelvin SAMAHANI','the attendee stays at the back through the planned session',q.map(x=>x.name).join('|'));
   U.todayISO=()=>U.addDays(end,1);
   await go('#/training'); await tick(320);
   q=queue();
   const managerRow=q.find(x=>x.name==='Kelvin SAMAHANI');
   const managerData=w.LS.modules.training.fifoData().find(x=>x.s.id==='s1');
   ok(managerData&&managerData.last&&managerData.last.title==='Training booked for Monday',
-     'the attendee\'s training becomes a completed FIFO turn only after the end date');
+     'the attendance-day turn becomes a completed FIFO turn after the end date');
   ok(managerRow&&!managerRow.booked,'a completed training is no longer shown as a booking');
   U.todayISO=()=>today;
   await go('#/training'); await tick(320);

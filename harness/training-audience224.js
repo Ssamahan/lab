@@ -28,19 +28,19 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   await go('#/training');
   assert.deepEqual(order(),baseline,'a future mixed-audience booking does not change queue order');
   const managerRow=[...doc.querySelectorAll('.fifo-flow .list-row')].find(row=>row.textContent.includes('Manager Test'));
-  assert(managerRow&&managerRow.querySelector('.pill[title*="until the session is recorded completed"]'),
+  assert(managerRow&&managerRow.querySelector('.pill[title*="until the attendance day"]'),
    'the queue explains that the booking waits for recorded completion');
   U.todayISO=()=>upcoming.start;
   await go('#/training');
-  assert.deepEqual(order(),baseline,'reaching the start date still does not move the booked attendee');
+  assert.equal(order()[order().length-1],ids.manager,'the attendee moves to the back when the attendance day is reached');
   U.todayISO=()=>upcoming.end;
   await go('#/training');
-  assert.deepEqual(order(),baseline,'the attendee keeps their place through the scheduled session');
+  assert.equal(order()[order().length-1],ids.manager,'the attendee keeps their position at the back while the session is underway');
   U.todayISO=()=>U.addDays(upcoming.end,1);
   await go('#/training');
   assert.equal(upcoming.fifoTurnProcessed,true,'the scheduled session is reconciled after its end');
   const afterCompletion=order();
-  assert.equal(afterCompletion[afterCompletion.length-1],ids.manager,'the attendee moves to the back only after the session is completed');
+  assert.equal(afterCompletion[afterCompletion.length-1],ids.manager,'the attendee remains at the back once the session is completed');
 
   /* The November record was saved as post-only even though the Lab Manager and
      another staff member attended. Editing its audience to the new mixed option
@@ -57,7 +57,26 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   await go('#/training');
   assert.deepEqual(order(),baseline,'the misclassified November record and a post-only session do not affect FIFO');
   assert.equal(w.LS.modules.training.fifoData().find(row=>row.s.id===ids.manager).last,null,
-   'the pre-correction manager-only audience is not counted');
+   'a non-quarterly manager-only session is not counted');
+
+  const quarterly={id:'quarterly-cpd-224',title:'Quarterly multi-sectoral meeting for surveillance',location:'Rubavu District',
+   facilityType:'Hotel',start:'2026-11-02',end:'2026-11-06',status:'completed',attendees:[ids.manager],
+   labTraining:null,audience:'manager'};
+  const quarterlyDuplicate={id:'quarterly-cpd-224-duplicate',title:quarterly.title.toUpperCase(),location:'Rubavu District',
+   start:'2026-11-02',end:'2026-11-06',status:'completed',attendees:[ids.manager],labTraining:null,audience:'manager'};
+  const quarterlyInHospital={id:'quarterly-hospital-224',title:'Quarterly meeting in hospital',location:'Musanze',
+   facilityType:'Hospital',start:'2026-11-07',end:'2026-11-11',status:'completed',attendees:[ids.staff],
+   labTraining:true,audience:''};
+  S.db().trainings.push(quarterly,quarterlyDuplicate,quarterlyInHospital);
+  await go('#/training');
+  assert.equal(w.LS.modules.training.fifoData().find(row=>row.s.id===ids.manager).last.id,quarterly.id,
+   'an external quarterly meeting counts as CPD for the laboratory manager despite its manager-only audience');
+  assert.equal(w.LS.modules.training.fifoData().find(row=>row.s.id===ids.manager).counted,1,
+   'the five-day CPD meeting serves one FIFO turn');
+  assert.equal(w.LS.modules.training.fifoData().find(row=>row.s.id===ids.staff).last,null,
+   'a quarterly meeting hosted at a hospital does not count');
+  assert.equal(order()[order().length-1],ids.manager,'the CPD attendee moves to the back after the meeting');
+
   await go('#/training?tab=registry');
   const legacyRow=doc.querySelector('[data-tr="'+legacy.id+'"]');assert(legacyRow,'the November record is in the registry');
   legacyRow.querySelector('[data-edit-tr]').click();await wait(20);
@@ -105,7 +124,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const exportedMixed=exportRows.rows.find(row=>row[0]===mixed.title);
   assert(audienceColumn>=0&&exportedMixed&&exportedMixed[audienceColumn]==='Laboratory Manager & other lab staff',
    'the CSV includes the derived mixed audience label');
-  console.log('training-audience224: mixed target, selected attendance, completed FIFO turn, upcoming hold and post-only exclusion passed');
+  console.log('training-audience224: mixed audience, external quarterly CPD, duplicate-session handling, hospital exclusion and post-only behavior passed');
  }finally{
   dom.window.close();
  }
