@@ -871,10 +871,16 @@ SH.reportSVG=function(rep,pageObj,pages,opts){
   g.push(text(W-PAD,footY,'Page '+pageObj.pages+' of '+total,{size:17,anchor:'end',fill:T.faint,mono:true}));
   return svgDoc(W,H,g.join(''));
 };
+function reportPopulationText(rep){
+  const stored=rep&&rep.population;
+  if(stored&&Object.hasOwn(stored,'value'))return stored.value==null?'No population on file':U.fmtNum(stored.value);
+  const legacy=rep&&rep.meta&&rep.meta.catchment;
+  return legacy==null?'No population on file':U.fmtNum(legacy);
+}
 function repIdentBlock(g,y,x,W,T,rep){
   const m=rep.meta||{};
   const half=(W-24)/2;
-  const rows=[['Service name',m.service||'Laboratory'],['Catchment population',m.catchment?U.fmtNum(m.catchment):''],
+  const rows=[['Service name',m.service||'Laboratory'],['Catchment population',reportPopulationText(rep)],
     ['District',m.district||'Gakenke'],['Sector',m.sector||'Ruli'],
     ['Financial year',m.year||''],['Month',m.monthName||''],
     ['Name of in-charge',m.charge||''],['Qualification',m.qualification||'']];
@@ -1003,7 +1009,7 @@ SH.reportXLSX=function(rep){
   push([]);
   const m=rep.meta||{};
   push([{c:0,v:'Identification',s:2},{c:1,v:'',s:2},{c:2,v:'Value',s:2}]);
-  [['Service name',m.service||'Laboratory'],['Catchment population',m.catchment||''],
+  [['Service name',m.service||'Laboratory'],['Catchment population',reportPopulationText(rep)],
    ['District',m.district||'Gakenke'],['Sector',m.sector||'Ruli'],['Financial year',m.year||''],
    ['Month',m.monthName||''],['Name of in-charge',m.charge||''],['Qualification',m.qualification||''],
    ['Date sent',m.sentDate||'']].forEach(r=>push([{c:0,v:r[0],s:3},{c:2,v:r[1],s:4}]));

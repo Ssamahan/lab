@@ -6,12 +6,15 @@ const binary=require('@sparticuz/chromium');
  try{
   const page=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'});
   await page.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());
-  await page.goto('http://127.0.0.1:8000/');await waitFor(page,()=>window.__lsBooted);await page.locator('#landEnter').click();await waitFor(page,()=>window.LS&&LS.store&&LS.shell);
+  await page.goto('http://127.0.0.1:8000/');await waitFor(page,()=>window.__lsBooted);
+  await page.locator('#auth').waitFor({state:'visible'});await page.locator('#authBack').click();
+  await page.locator('#landing').waitFor({state:'visible'});await page.locator('#landEnter').click();
+  await waitFor(page,()=>window.LS&&LS.store&&LS.shell);
   await page.evaluate(()=>{
    LS.sync.stopLive();LS.auth.user={id:'u1',name:'Test manager',role:'Admin'};
    LS.privateNames.connected=()=>true;
-   LS.privateNames.loadReportSource=async()=>{LS.store.setReportSource({'2023-06':{month:'2023-06',meta:{source:'Test snapshot'},values:{x64:{total:23}},blood:{},sourceReview:[]}},{});return 1;};
-   location.hash='#/reports';
+   LS.privateNames.loadReportSource=async()=>{LS.store.setReportSource({'2023-06':{month:'2023-06',meta:{source:'District monthly workbook',tab:'month:2023-06',sourceStatus:'ok',rowCount:1,sourceWarningCount:0,unmappedCount:0,unclearCount:0},values:{x64:{total:23}},blood:{},sourceReview:[]}},{});return 1;};
+   location.hash='#/reports';LS.shell.route();
   });
   await page.locator('[data-tab="analysis"]').click();await page.locator('[data-tl="2023-06"]').waitFor();
   if(await page.evaluate(()=>!!LS.store.db().reporting.months['2023-06']))throw Error('Protected snapshot entered shared register');

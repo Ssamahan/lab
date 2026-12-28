@@ -249,7 +249,7 @@ function populationField(key){
   const stateLabel=manualEntry?'Manual entry':state==='stated'?'Stated':state==='carried'?'Carried':'Missing';
   const sourceTitle=population.tab?populationTabLabel(population.tab):'';
   const missingNote=source==='cloud'
-    ?'Population metadata is not included in this official aggregate; no denominator is used.'
+    ?'No population is on file for this month in the official aggregate; no denominator is used.'
     :source==='protected'
       ?'No population figure is recorded in the protected workbook copy; no denominator is used.'
       :'No population denominator is recorded for this month.';
@@ -259,7 +259,7 @@ function populationField(key){
   const sourceValue=sourceCell?U.esc(sourceCell):manualEntry?'Manual entry':source==='cloud'?'Not included':'Not recorded';
   const sourceNote=manualEntry?'Supplied manually; no workbook cell is claimed.':sourceCell
     ?(sourceTitle?'Workbook tab · '+U.esc(sourceTitle):'Workbook source cell')
-    :source==='cloud'?'The official aggregate has no source-cell metadata.'
+    :source==='cloud'?'The official aggregate has no source-cell metadata for this figure.'
       :source==='protected'?'The protected workbook copy has no saved source-cell reference.'
         :'No source-cell reference was saved.';
   const manualControls=canSetPopulation()&&(missing||manualEntry)
@@ -268,11 +268,11 @@ function populationField(key){
       +'<button class="btn xs primary" type="button" data-save-population>Save figure</button>'
       +(manualEntry?'<button class="btn xs" type="button" data-clear-population>Clear manual entry</button>':'')+'</div>'
       +'<small>Only enter a verified figure from a trusted source. The system does not estimate or invent population values.</small></div>':'';
-  return '<section class="rep-pop-card" data-population-status="'+U.esc(state)+'" data-source-cell="'+U.esc(sourceCell)+'"'
+  return '<section class="rep-pop-card" data-population-status="'+U.esc(state)+'" data-population-value="'+(missing?'':U.esc(population.value))+'" data-population-tab="'+U.esc(population.tab||'')+'" data-source-cell="'+U.esc(sourceCell)+'"'
     +' aria-label="Catchment population and source provenance">'
     +'<div class="rep-pop-main"><div class="rep-pop-heading"><span class="rep-pop-label">Catchment population</span>'
       +'<span class="rep-pop-state" data-tone="'+(state==='missing'?'warn':state==='carried'?'info':'ok')+'">'+U.esc(stateLabel)+'</span></div>'
-      +'<b class="rep-pop-number">'+(missing?'Not recorded':U.fmtNum(population.value)+' <small>people</small>')+'</b>'
+      +'<b class="rep-pop-number">'+(missing?'No population on file':U.fmtNum(population.value)+' <small>people</small>')+'</b>'
       +'<small class="rep-pop-provenance">'+U.esc(provenance)+'</small></div>'
     +'<div class="rep-pop-source"><span>Source cell</span><code'+(sourceCell?' data-population-source-cell="'+U.esc(sourceCell)+'"':'')+'>'+sourceValue+'</code>'
       +'<small>'+sourceNote+'</small></div>'+manualControls+'</section>';
@@ -1002,6 +1002,30 @@ function compareStrip(sm){
           +'<div class="rep-cmp-years">'+same.map(m=>'<div class="'+((m.key===sm.key)?'on':'')+'"><span class="xs faint">'+U.esc(m.label)+'</span><b class="mono">'+U.fmtNum(m.tests)+'</b></div>').join('')+'</div>';
       })()+'</div></div>';
 }
+function populationChangeTable(){
+  const keys=S.reportMonths().slice().sort().reverse(),available=new Set(keys);
+  if(!keys.length)return UI.empty({art:'search',title:'No population history yet',body:'Monthly population figures from stored report data will appear here.'});
+  const fmtChange=value=>value===null?'—':(value>0?'+':value<0?'−':'')+U.fmtNum(Math.abs(value));
+  const rows=keys.map(key=>{
+    const population=populationForMonth(key),status=population.status||'missing';
+    const previousKey=monthAdd(key,-1),previous=available.has(previousKey)?populationForMonth(previousKey):null;
+    const comparable=status==='stated'&&population.value!==null&&previous&&previous.status==='stated'&&previous.value!==null;
+    const change=comparable?population.value-previous.value:null;
+    const pct=comparable&&previous.value>0?change/previous.value*100:null;
+    const pctText=pct===null?'—':(pct>0?'+':pct<0?'−':'')+Math.abs(pct).toFixed(2)+'%';
+    const statusLabel=status==='stated'?'Stated':status==='carried'?'Carried':'Missing';
+    const populationText=population.value===null?'No population on file':U.fmtNum(population.value);
+    const source=populationProvenance(population);
+    return '<tr data-population-change-month="'+U.esc(key)+'" data-population-status="'+U.esc(status)+'" data-population-value="'+(population.value===null?'':U.esc(population.value))+'" data-population-source-cell="'+U.esc(population.sourceCell||'')+'">'
+      +'<th scope="row">'+U.esc(monthLabel(key))+'</th><td class="num mono">'+populationText+'</td>'
+      +'<td>'+U.esc(statusLabel)+'</td><td class="num mono">'+fmtChange(change)+'</td><td class="num mono">'+pctText+'</td>'
+      +'<td title="'+U.esc(source)+'">'+U.esc(source)+'</td></tr>';
+  }).join('');
+  return '<div class="dt-scroll"><table class="dt rep-hist" aria-label="Monthly catchment population and change"><thead><tr>'
+    +'<th>Month</th><th>Population</th><th>Status</th><th>Change vs previous month</th><th>Change %</th><th>Source tab / cell</th>'
+    +'</tr></thead><tbody>'+rows+'</tbody></table></div>'
+    +'<p class="xs faint" style="margin:6px 0">Changes are calculated only for consecutive stated values. Carried and missing months stay visible with their status and source, but are not treated as new population observations.</p>';
+}
 function monthTable(){
   const all=S.reportSeries().slice().reverse();
   if(!all.length) return UI.empty({art:'search',title:'No returns yet',body:'Open a month, or load one from the spreadsheet, and the history starts here.'});
@@ -1010,17 +1034,22 @@ function monthTable(){
     const prev=all[i+1],blood=bloodReading(m.key);
     const pct=prev&&prev.tests?Math.round((m.tests-prev.tests)/prev.tests*1000)/10:null;
     const rate=m.qualTests?Math.round(m.positives/m.qualTests*1000)/10:0;
-    const population=populationForMonth(m.key),pop=population.value;
+    const population=populationForMonth(m.key),pop=population.value,status=population.status||'missing';
     const perThousand=count=>pop!=null&&pop>0?Math.round(count/pop*10000)/10:null;
-    const fmtRate=value=>value==null?'—':Number(value).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
+    const fmtRate=value=>pop==null?'No population on file':value==null?'—':Number(value).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
+    const populationSource=populationProvenance(population);
+    const rateTitle=pop==null?'No population on file · '+populationSource
+      :'Denominator '+U.fmtNum(pop)+' people · '+populationSource;
+    const rateAria=(label,value)=>label+' per 1,000: '+(pop==null?'No population on file':value==null?'rate unavailable; population is zero':fmtRate(value)+' · '+rateTitle);
     rows.push('<tr data-month="'+m.key+'"><td class="rep-m">'+monthLabel(m.key)+' '+monthSourceBadge(m.key)+'</td>'
       +'<td class="num mono">'+U.fmtNum(m.tests)+'</td>'
       +'<td class="num">'+dirTag(pct)+'</td>'
       +'<td class="num mono">'+U.fmtNum(m.positives)+'</td>'
       +'<td class="num mono">'+rate+'%</td>'
-      +'<td class="num mono" title="'+U.esc(populationProvenance(population))+'">'+(pop==null?'No population on file':U.fmtNum(pop)+(population.status==='carried'?' · carried':''))+'</td>'
-      +'<td class="num mono">'+fmtRate(perThousand(m.tests))+'</td>'
-      +'<td class="num mono">'+fmtRate(perThousand(m.positives))+'</td>'
+      +'<td class="num mono" data-population-status="'+U.esc(status)+'" data-population-value="'+(pop==null?'':U.esc(pop))+'" data-population-tab="'+U.esc(population.tab||'')+'" data-population-source-cell="'+U.esc(population.sourceCell||'')+'" title="'+U.esc(populationSource)+'">'
+        +(pop==null?'No population on file':U.fmtNum(pop))+'<small class="xs faint" style="display:block;text-align:right;font-weight:400">'+U.esc(populationSource)+'</small></td>'
+      +'<td class="num mono" data-rate-population-status="'+U.esc(status)+'" data-rate-population-source-cell="'+U.esc(population.sourceCell||'')+'" title="'+U.esc(rateTitle)+'" aria-label="'+U.esc(rateAria('Tests',perThousand(m.tests)))+'">'+fmtRate(perThousand(m.tests))+'</td>'
+      +'<td class="num mono" data-rate-population-status="'+U.esc(status)+'" data-rate-population-source-cell="'+U.esc(population.sourceCell||'')+'" title="'+U.esc(rateTitle)+'" aria-label="'+U.esc(rateAria('Positives',perThousand(m.positives)))+'">'+fmtRate(perThousand(m.positives))+'</td>'
       +'<td class="num mono">'+(m.samples?U.fmtNum(m.samples):'—')+'</td>'
       +'<td class="num mono" title="'+U.esc(bloodMetricNote(blood.metrics.used))+'">'+bloodMetricText(blood.metrics.used)+'</td>'
       +'<td class="num mono" title="'+U.esc(bloodMetricNote(blood.metrics.end))+'">'+bloodMetricText(blood.metrics.end)+'</td>'
@@ -1246,6 +1275,9 @@ function analysisTab(sm){
         body:yearTable(),foot:'<span>Average a month is the fair comparison between a full year and a part year</span>'
           +'<span class="mono">'+all.length+' months</span>'})+'</div>'
     +'</div>'
+    +'<div class="grid-12" style="gap:14px;margin-top:14px"><div class="c12">'+UI.card({title:'Population change by month',sub:'Stored population value, status, source and change against the previous month',icon:'users',
+      body:populationChangeTable(),foot:'<span>Only consecutive stated figures are compared; carried and missing months remain labelled, not inferred.</span>'
+        +'<span class="mono">'+S.reportMonths().length+' months</span>'})+'</div></div>'
     +'<div class="grid-12" style="gap:14px;margin-top:14px"><div class="c12">'+populationDataHealthCard()+'</div></div>'
     +(all.length>1?('<div class="grid-12" style="gap:14px;margin-top:14px"><div class="c12">'
       +UI.card({title:'Movement, month by month',sub:'Each month against the month before it — the count it moved by, and the percentage',
