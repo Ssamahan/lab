@@ -5,7 +5,7 @@ const {boot}=require('./env');
 (async()=>{
  const {w,dom,go}=await boot('#/training');
  try{
-  const S=w.LS.store,U=w.LSU;
+  const S=w.LS.store,U=w.LSU,doc=w.document;
   w.LS.sync.stopLive();w.LS.auth.guard=()=>true;
   const ids={tech:'s5',tech2:'szy5ldejuej',tech3:'sik67mpn5sy',data:'data-manager-cumulative'};
   const today='2026-11-20';
@@ -84,7 +84,30 @@ const {boot}=require('./env');
   assert.equal(planned.fifoTurnProcessed,true,'the planned cumulative turn is reconciled once after its scheduled end');
   assert.equal(row(ids.tech).last.id,planned.id,'completed attendance becomes the latest cumulative FIFO turn');
 
-  console.log('training-cumulative: short-session accumulation, profession matching, hospital exclusion, unchanged waits and attendance-day booking passed');
+  S.db().staff=S.db().staff.map(person=>person.id===ids.tech2?{...person,id:'tech-two-cumulative'}:person);
+  const bernId='s10',bernAlias='szy5ldejuej';
+  S.db().staff.push(
+   {id:bernId,name:'Bernadette MUHAWENIMANA',status:'active',role:'Laboratory Technologist',joinDate:'2026-09-14'},
+   {id:bernAlias,name:'Bernadette MUHAWENIMANA',status:'active',role:'Laboratory Technologist',joinDate:'2026-09-14'}
+  );
+  const bernSession={id:'cum-bern-session',title:'Bernadette external lab course',location:'Kigali',
+   start:'2026-10-01',end:'2026-10-02',status:'completed',attendees:[bernId],labTraining:true};
+  const bernDuplicateA={...bernSession,id:'cum-bern-duplicate-a',attendees:[bernAlias]};
+  const bernDuplicateB={...bernSession,id:'cum-bern-duplicate-b',attendees:[bernAlias]};
+  const bernSecond=record('cum-bern-second','Bernadette external lab refresher','2026-10-03','2026-10-03',[bernAlias]);
+  S.db().trainings.push(bernSession,bernDuplicateA,bernDuplicateB,bernSecond);
+  await go('#/training');
+  const bernRows=w.LS.modules.training.fifoData().filter(item=>item.s.name==='Bernadette MUHAWENIMANA');
+  assert.equal(bernRows.length,1,'two active staff IDs for Bernadette produce one FIFO person');
+  assert.equal(w.LS.modules.training.fifoData().length,5,'the queue counts unique active people, not duplicate staff records');
+  assert.equal(bernRows[0].s.id,bernAlias,'the manager-confirmed Bernadette ID is the display representative when present');
+  assert.equal(bernRows[0].counted,1,'training history from both aliases is combined and duplicate sessions count once');
+  assert.equal(bernRows[0].last.id,bernSecond.id,'the turn is dated from the session that completes the combined three-day history');
+  assert.equal(bernRows[0].all.length,4,'the history retains the register rows behind the unique FIFO person');
+  assert.equal([...doc.querySelectorAll('.fifo-flow .list-row')].filter(item=>item.textContent.includes('Bernadette MUHAWENIMANA')).length,1,
+   'the rendered flow displays Bernadette exactly once');
+
+  console.log('training-cumulative: cumulative days, exclusions, attendance-day bookings and duplicate staff identity/session handling passed');
  }finally{
   dom.window.close();
  }
