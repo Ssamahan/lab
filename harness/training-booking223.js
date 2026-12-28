@@ -25,18 +25,18 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   let attendeeRow=[...doc.querySelectorAll('.fifo-flow .list-row')].find(row=>row.textContent.includes('Patrick Test'));
   assert(attendeeRow,'the booked attendee is visible');
   assert(attendeeRow.textContent.includes('booked'),'the future booking remains visible');
-  assert(attendeeRow.querySelector('.pill[title*="until the session is recorded completed"]'),'the row explains that a booking does not consume a turn before completion');
+  assert(attendeeRow.querySelector('.pill[title*="until the attendance day"]'),'the row explains that a planned booking holds position until attendance day');
   assert.deepEqual(order(),baseline,'a future booking keeps its attendee in the current FIFO position');
 
   U.todayISO=()=>planned.start;
   await go('#/training');
-  assert.deepEqual(order(),baseline,'reaching the planned start date alone does not change queue order');
+  assert.deepEqual(order(),[ids[1],ids[2],ids[0]],'the attendee moves to the back when the attendance day is reached');
   U.todayISO=()=>planned.end;
   await go('#/training');
-  assert.deepEqual(order(),baseline,'the attendee keeps their place while the session is still in progress');
+  assert.deepEqual(order(),[ids[1],ids[2],ids[0]],'the attendee keeps their place at the back through the session');
   U.todayISO=()=>w.LSU.addDays(planned.end,1);
   await go('#/training');
-  assert.deepEqual(order(),[ids[1],ids[2],ids[0]],'the attendee moves to the back after the scheduled session is completed');
+  assert.deepEqual(order(),[ids[1],ids[2],ids[0]],'the attendee remains at the back after the scheduled session is completed');
   assert.equal(planned.fifoTurnProcessed,true,'the completed mixed-audience booking is reconciled once');
   const auditsBeforeEarlierTurn=S.db().audit.filter(entry=>entry.action==='training.fifo-reassign').length;
 
@@ -59,7 +59,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   assert.equal(auditsAfterShift,auditsBeforeEarlierTurn+1,'the attendee change is recorded in the audit trail');
   await go('#/training');
   assert.equal(S.db().audit.filter(entry=>entry.action==='training.fifo-reassign').length,auditsAfterShift,'redrawing the flow does not shift the booking again');
-  console.log('training-booking223: future/ongoing bookings hold position until completion; earlier attendance reassigns later booking once');
+  console.log('training-booking223: future bookings hold position until attendance day; cumulative turns move attendees back and shift later bookings once');
  }finally{
   dom.window.close();
  }
