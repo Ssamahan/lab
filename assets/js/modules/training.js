@@ -26,6 +26,53 @@ const quarterlyCpdMeeting=t=>!isInHouse(t)
   &&/\bquarterly\b[\s\S]*\bmeeting\b|\bmeeting\b[\s\S]*\bquarterly\b/i.test(String(t&&t.title||''));
 const postSpecificTraining=t=>!!(t&&t.audience&&t.audience!==MIXED_AUDIENCE&&!quarterlyCpdMeeting(t));
 const MIN_COUNTING_DAYS=3;
+const FIFO_BASELINE=[
+  ['s5','Patrick ISHIMWE'],['szy5ldejuej','Bernadette MUHAWENIMANA'],
+  ['sik67mpn5sy','Jeanne Claudine UWAYISABA'],['s3','Beatrice NGEZEKURE'],
+  ['s4','Aurelie YANSONEYE'],['s1','Kelvin SAMAHANI'],
+  ['s6','Jean Paul NSENGIYUMVA'],['s9','Dieudonne NIYIDUHABYOSE']
+];
+const trainingNameKey=name=>String(name||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+const trainingPersonKey=id=>{
+  const staff=id&&typeof id==='object'?id:S.staffById(id),name=trainingNameKey(staff&&staff.name);
+  if(name)return 'name:'+name;
+  const value=staff&&staff.id!=null?staff.id:id;
+  return 'id:'+String(value==null?'':value);
+};
+/* Two active register IDs can refer to one person. Keep every same-name ID for
+   attendance history, while rendering and ordering one representative per person. */
+const trainingPersonIds=id=>{
+  const staff=id&&typeof id==='object'?id:S.staffById(id),name=trainingNameKey(staff&&staff.name);
+  const ids=name?(S.db().staff||[]).filter(other=>trainingNameKey(other.name)===name)
+    .map(other=>String(other.id==null?'':other.id)).filter(Boolean):[];
+  const value=staff&&staff.id!=null?staff.id:id;
+  if(value!=null&&String(value))ids.push(String(value));
+  return Array.from(new Set(ids));
+};
+const attendedByTrainingPerson=(t,id)=>{
+  if(!Array.isArray(t&&t.attendees))return false;
+  const ids=new Set(trainingPersonIds(id));
+  return t.attendees.some(attendee=>ids.has(String(attendee)));
+};
+const activeTrainingStaff=()=>{
+  const active=S.activeStaff(),groups=new Map(),unique=active.slice(0,0);
+  active.forEach(staff=>{
+    const name=trainingNameKey(staff.name),key=name?'name:'+name:trainingPersonKey(staff.id);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(staff);
+  });
+  groups.forEach(staff=>{
+    const name=trainingNameKey(staff[0]&&staff[0].name);
+    const preferred=FIFO_BASELINE.find(([,personName])=>trainingNameKey(personName)===name);
+    const preferredStaff=preferred&&staff.find(person=>String(person.id)===preferred[0]);
+    if(preferredStaff){unique.push(preferredStaff);return;}
+    const completeness=person=>['joinDate','role','duty','post','pattern','status']
+      .reduce((score,field)=>score+(String(person[field]||'').trim()?1:0),0);
+    unique.push(staff.slice().sort((a,b)=>completeness(b)-completeness(a)
+      ||String(a.id||'').localeCompare(String(b.id||'')))[0]);
+  });
+  return unique;
+};
 /* The register's lab/non-lab flag identifies the target profession. Also protect
    mixed attendee lists: a data-manager attendee is not given lab-FIFO credit just
    because they were recorded on a laboratory session. Empty legacy roles retain the
@@ -71,7 +118,7 @@ const fifoSessionKey=t=>{
 const completedFifoTrainingOf=id=>{
   const seen=new Set();
   return S.db().trainings
-    .filter(t=>(t.attendees||[]).includes(id)&&countsForFifo(t,id)&&completedTraining(t))
+    .filter(t=>attendedByTrainingPerson(t,id)&&countsForFifo(t,id)&&completedTraining(t))
     .slice().sort(fifoChronology).filter(t=>{
       const key=fifoSessionKey(t);
       if(seen.has(key))return false;
@@ -114,7 +161,7 @@ const attendanceDayReached=t=>{
     &&String(t.start)<=today&&String(t.end||t.start)>=today);
 };
 const activeQualifyingBookingFor=id=>S.db().trainings
-  .filter(t=>(t.attendees||[]).includes(id)&&attendanceDayReached(t)&&trainingWouldServeTurn(id,t))
+  .filter(t=>attendedByTrainingPerson(t,id)&&attendanceDayReached(t)&&trainingWouldServeTurn(id,t))
   .sort((a,b)=>String(a.start).localeCompare(String(b.start))||fifoChronology(a,b))[0]||null;
 /* The last session that actually served a turn — short-session credit alone does
    not reset the wait, and another profession's training never enters the bank. */
@@ -123,7 +170,7 @@ const lastNameTraining=id=>{
   return turns[turns.length-1]||null;
 };
 /* Everything a person has attended, counting or not — the history is complete. */
-const allTrainingOf=id=>S.db().trainings.filter(t=>(t.attendees||[]).includes(id)&&completedTraining(t))
+const allTrainingOf=id=>S.db().trainings.filter(t=>attendedByTrainingPerson(t,id)&&completedTraining(t))
   .sort((a,b)=>String(b.start).localeCompare(String(a.start)));
 /* Waiting time starts when the attendee returns from the last completed turn.
    A booking or an in-progress session does not reset the clock before completion. */
@@ -150,7 +197,7 @@ function scope(){
   return S.db().trainings.filter(t=>!q || [t.title,t.trainer,t.organizer,t.location,t.facilityName,t.facilityType,t.fieldCatchment,audienceLabel(t),t.start,t.end,(t.fieldCenters||[]).join(' '),(t.attendees||[]).map(a=>(S.staffById(a)||{}).name).join(' ')].join(' ').toLowerCase().indexOf(q.toLowerCase())>=0);
 }
 function kpis(){
-  const db=S.db(),active=S.activeStaff(),today=U.todayISO(),fy=U.fyInfo(today);
+  const db=S.db(),active=activeTrainingStaff(),today=U.todayISO(),fy=U.fyInfo(today);
   const year=Number(fy.start.slice(0,4));
   const priorStart=(year-1)+'-07-01';
   const priorEnd=(function(){
@@ -163,7 +210,8 @@ function kpis(){
   const current=inRange(completed,fy.start,today),previous=inRange(completed,priorStart,priorEnd);
   const metric={
     sessions:{value:rows=>rows.length,active:rows=>rows.length>0,color:'var(--gold)',singular:'session',plural:'sessions'},
-    staff:{value:rows=>U.uniq(rows.flatMap(t=>Array.isArray(t.attendees)?t.attendees:[]).filter(Boolean)).length,
+    staff:{value:rows=>new Set(rows.flatMap(t=>Array.isArray(t.attendees)?t.attendees:[])
+        .filter(Boolean).map(trainingPersonKey)).size,
       active:rows=>rows.some(t=>(t.attendees||[]).some(Boolean)),color:'var(--pos)',singular:'staff member',plural:'staff members'},
     certified:{value:rows=>rows.filter(certGiven).length,active:rows=>rows.some(certGiven),color:'var(--gold)',singular:'certified session',plural:'certified sessions'}
   };
@@ -205,7 +253,7 @@ function kpis(){
    day. If that training completes the attendee's cumulative qualifying-day threshold,
    they move to the back while the session is underway. */
 const bookedFor=id=>S.db().trainings
-  .filter(t=>(t.attendees||[]).includes(id)&&!cancelledTraining(t)&&!completedTraining(t)
+  .filter(t=>attendedByTrainingPerson(t,id)&&!cancelledTraining(t)&&!completedTraining(t)
     &&String(t.end||t.start)>=U.todayISO())
   .sort((a,b)=>String(a.start).localeCompare(String(b.start)))[0]||null;
 const bookingQueueNote=(t,id)=>{
@@ -232,7 +280,7 @@ function previousGap(s,last){
 }
 function fifoData(){
   const today=U.todayISO(),fyStart=String(U.fyInfo(today).start||today.slice(0,4)+'-07-01');
-  const all=S.activeStaff().map(s=>{
+  const all=activeTrainingStaff().map(s=>{
     const history=fifoTurnHistory(s.id),last=history.turns[history.turns.length-1]||null,days=waitingDays(s);
     const servedThisFY=history.turns.some(t=>fifoDate(t)>=fyStart&&fifoDate(t)<=today);
     const trainings=allTrainingOf(s.id),lastAny=trainings[0]||null;
@@ -252,13 +300,7 @@ function fifoData(){
   /* The manager-confirmed order is the starting queue until the register has a
      qualifying completed turn. Keep it by both stable ID and name: imported stores
      may use a different ID for the same staff member. */
-  const baseline=[
-    ['s5','Patrick ISHIMWE'],['szy5ldejuej','Bernadette MUHAWENIMANA'],
-    ['sik67mpn5sy','Jeanne Claudine UWAYISABA'],['s3','Beatrice NGEZEKURE'],
-    ['s4','Aurelie YANSONEYE'],['s1','Kelvin SAMAHANI'],
-    ['s6','Jean Paul NSENGIYUMVA'],['s9','Dieudonne NIYIDUHABYOSE']
-  ];
-  const baselineRank=x=>baseline.findIndex(([id,name])=>x.s.id===id
+  const baselineRank=x=>FIFO_BASELINE.findIndex(([id,name])=>x.s.id===id
     ||String(x.s.name||'').trim().toLowerCase()===name.toLowerCase());
   const managerOrder=(a,b)=>{
     const ai=baselineRank(a),bi=baselineRank(b);
@@ -309,25 +351,34 @@ function processCompletedFifoTurns(){
   const sources=ready.filter(t=>completedTraining(t)&&countsForFifo(t))
     .sort((a,b)=>fifoDate(a).localeCompare(fifoDate(b)));
   sources.forEach(source=>{
-    const sourceAttendees=new Set((source.attendees||[]).filter(person=>
-      fifoTurnHistory(person).turns.some(t=>t.id===source.id)));
+    const sourceAttendees=new Map();
+    (source.attendees||[]).forEach(person=>{
+      if(!fifoTurnHistory(person).turns.some(t=>t.id===source.id))return;
+      const key=trainingPersonKey(person);
+      if(!sourceAttendees.has(key))sourceAttendees.set(key,person);
+    });
     if(!sourceAttendees.size)return;
-    const sourceEnd=String(source.end||source.start);
+    const sourceKeys=new Set(sourceAttendees.keys()),sourceEnd=String(source.end||source.start);
     const targets=records.filter(t=>t&&t.id!==source.id&&countsForFifo(t)&&!cancelledTraining(t)
       &&(!trainingStatus(t)||trainingStatus(t)==='scheduled'||trainingStatus(t)==='planned')
       &&String(t.start||'')>today&&String(t.start||'')>sourceEnd)
       .sort((a,b)=>String(a.start).localeCompare(String(b.start)));
-    sourceAttendees.forEach(person=>{
-      if(shifted.has(person))return;
-      const target=targets.find(t=>(virtual.get(t.id)||t.attendees||[]).includes(person)
+    sourceAttendees.forEach((person,personKey)=>{
+      if(shifted.has(personKey))return;
+      const target=targets.find(t=>(virtual.get(t.id)||t.attendees||[]).some(id=>trainingPersonKey(id)===personKey)
         &&trainingWouldServeTurn(person,t));
       if(!target)return;
       const attendees=(virtual.get(target.id)||target.attendees||[]).slice();
-      const occupied=new Set(attendees.filter(id=>id!==person));
-      const replacement=order.find(id=>!sourceAttendees.has(id)&&!occupied.has(id)&&countsForFifo(target,id));
+      const occupied=new Set(attendees.filter(id=>trainingPersonKey(id)!==personKey).map(trainingPersonKey));
+      const replacement=order.find(id=>!sourceKeys.has(trainingPersonKey(id))
+        &&!occupied.has(trainingPersonKey(id))&&countsForFifo(target,id));
       if(!replacement)return;
-      virtual.set(target.id,attendees.map(id=>id===person?replacement:id));
-      shifted.add(person);
+      const firstMatch=attendees.findIndex(id=>trainingPersonKey(id)===personKey);
+      if(firstMatch<0)return;
+      const nextAttendees=attendees.filter((id,index)=>trainingPersonKey(id)!==personKey||index===firstMatch)
+        .map(id=>trainingPersonKey(id)===personKey?replacement:id);
+      virtual.set(target.id,nextAttendees);
+      shifted.add(personKey);
       changes.push({sourceId:source.id,targetId:target.id,targetTitle:target.title||'Training',targetStart:target.start,fromId:person,toId:replacement});
     });
   });
@@ -346,8 +397,13 @@ function processCompletedFifoTurns(){
     });
     changes.forEach(change=>{
       const target=list.find(t=>t.id===change.targetId);
-      if(!target||!Array.isArray(target.attendees)||!target.attendees.includes(change.fromId)||target.attendees.includes(change.toId))return;
-      target.attendees=target.attendees.map(id=>id===change.fromId?change.toId:id);
+      const fromKey=trainingPersonKey(change.fromId),toKey=trainingPersonKey(change.toId);
+      if(!target||!Array.isArray(target.attendees)||!target.attendees.some(id=>trainingPersonKey(id)===fromKey)
+        ||target.attendees.some(id=>trainingPersonKey(id)===toKey))return;
+      const firstMatch=target.attendees.findIndex(id=>trainingPersonKey(id)===fromKey);
+      if(firstMatch<0)return;
+      target.attendees=target.attendees.filter((id,index)=>trainingPersonKey(id)!==fromKey||index===firstMatch)
+        .map(id=>trainingPersonKey(id)===fromKey?change.toId:id);
     });
   },{action:'training.fifo-reassign',entity:'trainings',entityId:ready.map(t=>t.id).join(','),detail});
   if(committed===false)return [];
@@ -427,7 +483,7 @@ function historyView(){
   const years=Object.keys(byYear).sort().reverse();
   return '<div class="grid-12">'
     +'<div class="c6">'+UI.card({title:'Per person',sub:'Sessions attended and turns served',icon:'users',
-      body:S.activeStaff().map(x=>{ const all=allTrainingOf(x.id),counted=fifoTurnHistory(x.id).turns;
+      body:activeTrainingStaff().map(x=>{ const all=allTrainingOf(x.id),counted=fifoTurnHistory(x.id).turns;
         const first=all.length?all[all.length-1]:null,last=counted.length?counted[counted.length-1]:null;
         return '<div style="margin-bottom:10px"><div class="row between"><span class="xs truncate">'+U.esc(x.name)+'</span><span class="mono xs faint">'+all.length+' · '+counted.length+'</span></div>'
           +'<div class="xs faint" style="margin-top:2px">'+(first?'first on file '+U.fmtDate(first.start):'no session on file')+(last?' · last FIFO turn '+U.fmtDate(last.end||last.start):' · no FIFO turn yet')+'</div></div>'; }).join('')})+'</div>'

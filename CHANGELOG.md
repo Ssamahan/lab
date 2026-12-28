@@ -1,3 +1,7 @@
+# v6.9.287
+
+- Show one FIFO row per active staff identity when the register contains alias IDs; combine qualifying history across those IDs and keep duplicate same-session rows from inflating turns.
+
 # v6.9.286
 
 - Publish the training FIFO improvements: cumulative qualifying lab-profession days, external quarterly meetings as CPD even when marked manager-only, duplicate-session deduplication without deleting register rows, and attendance-day booking rules; preserve hospital/in-house and other-profession exclusions.
