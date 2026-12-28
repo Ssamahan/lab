@@ -1,3 +1,7 @@
+# v6.9.286
+
+- Publish the training FIFO improvements: cumulative qualifying lab-profession days, external quarterly meetings as CPD even when marked manager-only, duplicate-session deduplication without deleting register rows, and attendance-day booking rules; preserve hospital/in-house and other-profession exclusions.
+
 # v6.9.285
 
 - Fill the 2024 annual dashboard population from consistent, stated November/December workbook rows when January is absent. Show each contributing tab and cell, leave blank months missing, and keep the read-only source data unchanged.
