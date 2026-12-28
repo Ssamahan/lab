@@ -7,23 +7,10 @@ const U=window.LSU, UI=LS.ui, C=LS.charts, S=LS.store;
 const M={}; LS.modules.eqa=M;
 let rootEl=null, tab='scorecard', celebrated=false;
 
-/* One round's percentage, read from the record and nothing else.
-   Schemes the provider scores in % carry that figure. Schemes scored as a
-   standard-deviation index use the provider's own criterion — |z| ≤ 2 is
-   satisfactory, 2 to 3 is questionable, 3 and above is unsatisfactory — so a
-   passing round reads 100 %, not a made-up "100 − z × 25". */
+/* One round's comparable score comes from the shared store calculator so the
+   scorecard, quality KPI and PT trend cannot disagree about an SDI result. */
 function ptAnalyteIncluded(program,name){return !(String(program||'').trim().toLowerCase()==='hematology'&&String(name||'').trim().toLowerCase()==='mcv');}
-function pctOf(e){
-  if(!e) return null;
-  if(e.scorePercent!=null && isFinite(+e.scorePercent)) return Math.round(+e.scorePercent*10)/10;
-  const raw=Object.keys(e.analytes||{}).filter(k=>ptAnalyteIncluded(e.program,k)).map(k=>e.analytes[k]).filter(v=>v!=null&&isFinite(v));
-  if(/^%$/.test(e.scoring)){ if(raw.length) return Math.round(U.avg(raw)*10)/10; }
-  const zs=raw.map(Math.abs);
-  if(!Object.keys(e.analytes||{}).length&&e.score!=null&&isFinite(+e.score)) zs.push(Math.abs(+e.score));
-  if(!zs.length) return null;
-  const z=Math.max.apply(null,zs);
-  return z>=3?0:z>=2?50:100;
-}
+function pctOf(e){ return S.eqaScoreOf(e); }
 /* All-recorded averages deliberately keep percentage-scored rounds separate
    from raw SD-index results. A round counts once, regardless of how many
    analytes its panel contains; pending rounds and missing values are not zero. */
@@ -170,7 +157,7 @@ function kpis(){
    +'<div class="c3">'+UI.stat({label:'Composite score',value:composite(),dec:1,unit:'%',icon:'target',formatted:'0.0',delta:movement(),note:'Mean of the latest score in '+schemes.length+' schemes',spark:C.spark(trend().values.length?trend().values:[composite()],{color:'var(--gold)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Awaiting results',value:waiting.length,icon:'hourglass',formatted:'0',note:waitingNote,spark:C.spark([0,1,1,2,1,2,2,3,waiting.length],{color:'var(--amber)'})})+'</div>'
    +'<div class="c3">'+UI.stat({label:'Report turnaround',value:avgTat==null?0:avgTat,dec:1,unit:'days',icon:'timer',formatted:'0.0',note:closed.length?closed.length+' rounds from dispatch to report':'No completed rounds yet',spark:C.spark([9,8,9,7,7,6,6,5,avgTat||0],{color:'var(--info)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'Max |z| score',value:Math.round(Math.max.apply(null,zs.concat([0]))*10)/10,dec:1,icon:'activity',formatted:'0.0',note:'Acceptable ≤ 2.0 · alert ≥ 3.0',spark:C.spark(zs.slice(-12),{color:'var(--teal, #3fb3a6)'})})+'</div></div>'
+   +'<div class="c3">'+UI.stat({label:'Maximum |z|',value:Math.round(Math.max.apply(null,zs.concat([0]))*10)/10,dec:1,unit:'SD',icon:'activity',formatted:'0.0',note:'Recorded SDI analytes · acceptable ≤ 2.0 · review > 2.0 · unsatisfactory ≥ 3.0',spark:C.spark(zs.slice(-12),{color:'var(--teal, #3fb3a6)'})})+'</div></div>'
    +allRecordedAverageBlock();
 }
 /* Analytes are remembered per scheme, so recording a round never asks for the
@@ -219,7 +206,7 @@ function scorecard(){
   const val=e=>e.scorePercent!=null?e.scorePercent+'%':(e.score!=null?e.score+' SD':'—');
   const cellPill=(v,scoring)=>{
     if(v==null) return '<span class="xs faint">—</span>';
-    const bad=scoring==='%'?(v<S.EQA_MIN):(Math.abs(v)>=3), warn=scoring==='%'?(v<S.EQA_MIN):(Math.abs(v)>=2);
+    const bad=scoring==='%'?(v<S.EQA_MIN):(Math.abs(v)>=3), warn=scoring==='%'?(v<S.EQA_MIN):(Math.abs(v)>2);
     return '<span class="pill '+(bad?'rose':warn?'amber':'teal')+' mono">'+(scoring==='%'?v+'%':(v>0?'+':'')+v)+'</span>';
   };
   const schemeTables = groups.map(g=>{
@@ -315,8 +302,8 @@ function qcCalendar(){
       const e=S.db().eqa.find(x=>x.program==='Hematology')||S.db().eqa[0]; const an=e.analytes||{};
       return '<div class="dt-scroll" style="max-height:none"><table class="dt"><thead><tr><th>Analyte</th><th>z-score</th><th>Status</th><th>Root cause / note</th></tr></thead><tbody>'
        +Object.keys(an).map(a=>{ const z=an[a], az=Math.abs(z);
-        return '<tr><td class="strong">'+U.esc(a)+'</td><td class="num">'+(z>0?'+':'')+z+'</td><td><span class="traffic '+(az>=3?'r':az>=2?'a':'g')+'">'+(az>=3?'F':az>=2?'W':'P')+'</span></td><td class="small">'+(az>=2?(az>=3?'Bias investigated — calibration verified, repeat in next round':'Monitor — within warning, no action required'):'Within acceptable limits')+'</td></tr>'; }).join('')
-       +'</tbody></table></div><div class="hint" style="margin-top:8px">|z| ≤ 2 acceptable · 2–3 warning · ≥ 3 unsatisfactory (requires CAPA).</div>';
+        return '<tr><td class="strong">'+U.esc(a)+'</td><td class="num">'+(z>0?'+':'')+z+'</td><td><span class="traffic '+(az>=3?'r':az>2?'a':'g')+'">'+(az>=3?'F':az>2?'W':'P')+'</span></td><td class="small">'+(az>2?(az>=3?'Bias investigated — calibration verified, repeat in next round':'Monitor — review band, no action required'):'Within acceptable limits')+'</td></tr>'; }).join('')
+       +'</tbody></table></div><div class="hint" style="margin-top:8px">|z| ≤ 2 acceptable · 2 &lt; |z| &lt; 3 review · ≥ 3 unsatisfactory (requires CAPA).</div>';
     })()})+'</div>'
    +'<div class="c5">'+UI.card({title:'PT history & CAPA',sub:'Corrective and preventive actions',icon:'clipboard-check',
       tools:'<button class="btn xs" data-new-capa>'+UI.ic('plus',12)+'CAPA</button>',body:'<div id="capaList"></div>'})+'</div></div>';
@@ -577,7 +564,7 @@ function wireBody(){
         +(st==='awaiting'?'<span class="pill '+(Number.isFinite(waiting)&&waiting>30?'rose':'slate')+'">'+waitLabel+'</span>':'')
         +(tu.toResult!=null?'<span class="pill slate">report in '+tu.toResult+'d</span>':'')+'</div>'
         +'<div class="split-2">'+[['Delivered',U.fmtDate(e.delivered)],['Tested / submitted',U.fmtDate(e.tested)],['Results received',e.reported?U.fmtDate(e.reported):'waiting'],['Score published',U.fmtDate(e.scorePublished)],['Scoring',e.scoring==='%'?'Percentage':'Standard deviation index'],['Verdict',e.overall||'pending']].map(([k,v])=>'<div class="hstat"><span class="lb">'+k+'</span><span class="vl" style="font-size:11.5px">'+U.esc(v)+'</span></div>').join('')+'</div>'
-      +'<div class="section-head"><h2>Analyte detail</h2></div>'+Object.keys(e.analytes||{}).filter(a=>ptAnalyteIncluded(e.program,a)).map(a=>{ const z=e.analytes[a]; const az=Math.abs(z); return '<div class="list-row"><div class="lr-main"><div class="lr-title">'+U.esc(a)+'</div><div class="lr-sub">'+(e.scoring==='%'?'recovery':'z-score')+' · '+(az>=3?'unsatisfactory':az>=2?'warning':'acceptable')+'</div></div><span class="pill '+(az>=3?'rose':az>=2?'amber':'teal')+' mono">'+(z>0?'+':'')+z+'</span></div>'; }).join('')
+      +'<div class="section-head"><h2>Analyte detail</h2></div>'+Object.keys(e.analytes||{}).filter(a=>ptAnalyteIncluded(e.program,a)).map(a=>{ const z=e.analytes[a]; const az=Math.abs(z); return '<div class="list-row"><div class="lr-main"><div class="lr-title">'+U.esc(a)+'</div><div class="lr-sub">'+(e.scoring==='%'?'recovery':'z-score')+' · '+(az>=3?'unsatisfactory':az>2?'warning':'acceptable')+'</div></div><span class="pill '+(az>=3?'rose':az>2?'amber':'teal')+' mono">'+(z>0?'+':'')+z+'</span></div>'; }).join('')
       +'<div class="hint" style="margin-top:12px">'+U.esc(e.note||'')+'</div>',foot:'<button class="btn" data-close>Close</button>'+'<button class="btn" data-edit-round>'+UI.ic('pencil',15)+(st==='awaiting'?'Add results':'Edit round')+'</button><button class="btn primary" data-capa2>Open CAPA</button>',onMount:(p)=>{ p.querySelector('[data-capa2]').onclick=()=>{ UI.closeAll(); newCapa(); }; p.querySelector('[data-edit-round]').onclick=()=>{ UI.closeAll(); eqaModal(e.id); }; }}); });
     capaList();
     r.querySelectorAll('[data-new-capa]').forEach(b=>b.onclick=newCapa);

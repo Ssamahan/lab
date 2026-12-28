@@ -3953,12 +3953,20 @@ S.stockCover=function(){
 
 /* ——— EQA score series (the dashboard chart) ——————————————————— */
 S.eqaScoreOf=function(e){
-  if(e.scorePercent!=null) return Math.round(e.scorePercent*10)/10;
-  if(e.score!=null){
-    // SDI-style schemes score 0 = perfect; convert to a comparable percentage.
-    return Math.round(Math.max(0,Math.min(100,100-Math.abs(e.score)*33))*10)/10;
-  }
-  return null;
+  if(!e||String(e.stage||'').trim().toLowerCase()==='awaiting') return null;
+  const numeric=value=>value!=null&&String(value).trim()!==''&&Number.isFinite(Number(value));
+  if(numeric(e.scorePercent)) return Math.round(Number(e.scorePercent)*10)/10;
+  const analytes=Object.entries(e.analytes||{}).filter(([name,value])=>
+    !(String(e.program||'').trim().toLowerCase()==='hematology'&&String(name).trim().toLowerCase()==='mcv')&&numeric(value));
+  const raw=analytes.map(([,value])=>Number(value));
+  if(e.scoring==='%') return raw.length?Math.round(U.avg(raw)*10)/10:null;
+  const zs=raw.map(Math.abs);
+  if(!Object.keys(e.analytes||{}).length&&numeric(e.score)) zs.push(Math.abs(Number(e.score)));
+  if(!zs.length) return null;
+  /* PT SDI results use the provider's bands, not a made-up linear percentage:
+     |z|≤2 acceptable, 2<|z|<3 review, and |z|≥3 unsatisfactory. */
+  const max=Math.max.apply(null,zs);
+  return max>=3?0:max>2?50:100;
 };
 S.eqaSeries=function(program){
   const rows=(S.db().eqa||[]).filter(e=>!program||program==='__all'||e.program===program)
@@ -4358,8 +4366,18 @@ S.nightCover=function(iso){
 S.unitAssign=function(start,date,service){ const w=S.db().unitRosters&&S.db().unitRosters[start]; return w&&w.assignments&&w.assignments[date]?w.assignments[date][service]||'':''; };
 
 S.eqaLatest=function(){
-  const db=S.db(); const byProg={};
-  db.eqa.forEach(e=>{ const cur=byProg[e.program]; if(!cur || String(e.code)>String(cur.code)) byProg[e.program]=e; });
+  const db=S.db(), byProg={};
+  const orderKey=e=>{
+    const date=String(e.reported||e.scorePublished||e.tested||e.delivered||'').trim();
+    /* Explicit report dates outrank undated legacy rounds; the label is only a
+       deterministic fallback when no record date was saved. */
+    return date?'1|'+date:'0|'+String(e.code||'').trim();
+  };
+  (db.eqa||[]).forEach(e=>{
+    if(!e||!e.program||S.eqaScoreOf(e)==null) return; /* pending rounds don't replace the last score */
+    const cur=byProg[e.program];
+    if(!cur||orderKey(e)>orderKey(cur)||(orderKey(e)===orderKey(cur)&&String(e.code||'')>String(cur.code||''))) byProg[e.program]=e;
+  });
   return byProg;
 };
 S.compliance=function(){

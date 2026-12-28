@@ -1,3 +1,7 @@
+# v6.9.283
+
+- Use provider SDI acceptance bands consistently across the dashboard, quality KPI and EQA scorecard; select each scheme’s latest scored round by report date, keep raw z-scores explicit, and preserve separate percentage-only averages and latest-per-scheme composites.
+
 # v6.9.282
 
 - Resolve working-plan staff by saved ID before name fallback and count printable names once, so duplicate active staff records cannot falsely exceed the five-person Auto-allocate review threshold.
