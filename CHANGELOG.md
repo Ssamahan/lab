@@ -1,3 +1,7 @@
+# v6.9.284
+
+- Read population values and B14/tab provenance from official monthly report rows across the dashboard, reports, analysis and exports; preserve blank workbook cells as explicit missing values.
+
 # v6.9.283
 
 - Use provider SDI acceptance bands consistently across the dashboard, quality KPI and EQA scorecard; select each scheme’s latest scored round by report date, keep raw z-scores explicit, and preserve separate percentage-only averages and latest-per-scheme composites.

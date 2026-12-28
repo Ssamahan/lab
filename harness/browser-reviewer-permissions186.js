@@ -18,6 +18,7 @@ const {chromium}=require('playwright-core'),binary=require('@sparticuz/chromium'
    document.getElementById('auth').hidden=true;
    LS.shell.afterAuth();location.hash='#/roster';LS.shell.route();
   });
+  await page.locator('.roster-more > summary').click();
   await page.locator('[data-generate]').waitFor();
   await page.locator('[data-generate]').click();
   await page.getByRole('button',{name:/^(Generate draft|Archive & regenerate)$/}).last().click();

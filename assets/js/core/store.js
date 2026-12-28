@@ -2597,20 +2597,28 @@ const sourceBloodGroups=new Set(['A-','A+','AB-','AB+','B-','B+','O-','O+']);
 const sourceCount=n=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
 const sourceCell=x=>typeof x==='string'&&/^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(x);
 const sourceTabName=x=>typeof x==='string'&&x.length>0&&x.length<=128&&!/[\u0000-\u001f\u007f]/.test(x);
-function sourcePopulation(p,key){
-  if(!p||typeof p!=='object'||Array.isArray(p)||!['value','sourceCell','tab','status'].every(k=>Object.hasOwn(p,k))||
-      Object.keys(p).some(k=>!['value','sourceCell','tab','status','sourceMonth'].includes(k)))return false;
-  if(p.sourceCell!==null&&!sourceCell(p.sourceCell))return false;
-  if(p.tab!==null&&!sourceTabName(p.tab))return false;
-  if(p.status==='missing')return p.value===null&&p.sourceMonth===undefined;
-  if(!sourceCount(p.value)||!sourceTabName(p.tab)||!sourceCell(p.sourceCell))return false;
-  if(p.status==='stated')return p.sourceMonth===undefined;
+function sourcePopulationRecord(p,key){
+  if(!p||typeof p!=='object'||Array.isArray(p)||!['value','tab','status'].every(k=>Object.hasOwn(p,k))||
+      Object.keys(p).some(k=>!['value','sourceCell','cell','tab','status','sourceMonth'].includes(k)))return null;
+  const hasSourceCell=Object.hasOwn(p,'sourceCell'),hasCell=Object.hasOwn(p,'cell');
+  if(!hasSourceCell&&!hasCell||hasSourceCell&&hasCell&&p.sourceCell!==p.cell)return null;
+  const sourceCellValue=hasSourceCell?p.sourceCell:p.cell;
+  if(sourceCellValue!==null&&!sourceCell(sourceCellValue))return null;
+  if(p.tab!==null&&!sourceTabName(p.tab))return null;
+  const sourceMonth=p.sourceMonth==null?undefined:p.sourceMonth;
+  if(p.status==='missing')return p.value===null&&sourceMonth===undefined
+    ?{value:null,sourceCell:sourceCellValue,tab:p.tab,status:'missing'}:null;
+  if(!sourceCount(p.value)||!sourceTabName(p.tab)||!sourceCell(sourceCellValue))return null;
+  if(p.status==='stated')return sourceMonth===undefined
+    ?{value:p.value,sourceCell:sourceCellValue,tab:p.tab,status:'stated'}:null;
   const keyValid=typeof key==='string'&&sourceMonthKey.test(key);
-  const earlierSource=keyValid&&sourceMonthKey.test(p.sourceMonth)&&p.sourceMonth<key;
-  const januaryLookAhead=keyValid&&sourceMonthKey.test(p.sourceMonth)&&key.slice(5,7)==='01'
-    &&p.sourceMonth.slice(0,4)===key.slice(0,4)&&p.sourceMonth.slice(5,7)>='02';
-  return p.status==='carried'&&(earlierSource||januaryLookAhead);
+  const earlierSource=keyValid&&sourceMonthKey.test(sourceMonth)&&sourceMonth<key;
+  const januaryLookAhead=keyValid&&sourceMonthKey.test(sourceMonth)&&key.slice(5,7)==='01'
+    &&sourceMonth.slice(0,4)===key.slice(0,4)&&sourceMonth.slice(5,7)>='02';
+  return p.status==='carried'&&(earlierSource||januaryLookAhead)
+    ?{value:p.value,sourceCell:sourceCellValue,tab:p.tab,status:'carried',sourceMonth}:null;
 }
+function sourcePopulation(p,key){ return sourcePopulationRecord(p,key)!==null; }
 function sourceMetricMap(value,blood){
   if(!value||typeof value!=='object'||Array.isArray(value))return false;
   return Object.entries(value).every(([id,row])=>{
@@ -2646,14 +2654,16 @@ function safeSourceMonth(key,m){
   if(!sourceMonthKey.test(key)||!m||typeof m!=='object'||Array.isArray(m)||m.month!==key)return false;
   const allowed=new Set(['month','meta','values','blood','sourceReview','unmatched','population']);
   if(!Object.keys(m).every(k=>allowed.has(k))||!sourceMetricMap(m.values,false)||!sourceMetricMap(m.blood,true))return false;
-  if(m.population!==undefined&&!sourcePopulation(m.population,key))return false;
+  const population=m.population===undefined?undefined:sourcePopulationRecord(m.population,key);
+  if(m.population!==undefined&&!population)return false;
   if(m.unmatched!==undefined&&(!Array.isArray(m.unmatched)||m.unmatched.length))return false;
   const meta=m.meta||{};
   const metaKeys=new Set(['source','tab','sourceStatus','rowCount','sourceWarningCount','unmappedCount','unclearCount','duplicateTabs','catchment','workbookTab','monthIdentitySource','yearCell','monthCell','tabMonth','populationAmbiguous','populationChangeCount']);
   if(typeof meta!=='object'||Array.isArray(meta)||Object.keys(meta).some(k=>!metaKeys.has(k)))return false;
   if(meta.catchment!==undefined&&!sourceCount(meta.catchment))return false;
-  if(m.population!==undefined&&((m.population.value===null&&meta.catchment!==undefined)||
-      (m.population.value!==null&&meta.catchment!==m.population.value)))return false;
+  /* data.population is authoritative when present. Older workbook rows may still
+     carry a compatibility meta.catchment value, but the report view must not let
+     that legacy alias override the per-month population record. */
   if(meta.workbookTab!==undefined&&!sourceTabName(meta.workbookTab))return false;
   if(meta.monthIdentitySource!==undefined&&!['identification','tab-name','manual'].includes(meta.monthIdentitySource))return false;
   if(meta.yearCell!==undefined&&meta.yearCell!==null&&!sourceCell(meta.yearCell))return false;
@@ -2682,6 +2692,7 @@ S.setReportSource=function(months,raw){
   for(const [key,m] of Object.entries(months)){
     if(!safeSourceMonth(key,m))return false;
     clean[key]=JSON.parse(JSON.stringify(m));
+    if(clean[key].population!==undefined)clean[key].population=sourcePopulationRecord(clean[key].population,key);
   }
   reportSource=clean; reportRaw={}; S.emit('report.source'); return true;
 };
@@ -2693,8 +2704,10 @@ S.setReportVaultSource=function(months){
   if(!months||typeof months!=='object'||Array.isArray(months))return false;
   const clean={};
   for(const [key,m] of Object.entries(months)){
-    if(m&&m.meta&&m.meta.source==='District monthly workbook'&&safeSourceMonth(key,m))
+    if(m&&m.meta&&m.meta.source==='District monthly workbook'&&safeSourceMonth(key,m)){
       clean[key]=JSON.parse(JSON.stringify(m));
+      if(clean[key].population!==undefined)clean[key].population=sourcePopulationRecord(clean[key].population,key);
+    }
   }
   reportVaultSource=clean; S.emit('report.vault.source'); return true;
 };
@@ -2747,7 +2760,8 @@ function reportPopulationRecord(key,candidate){
   if(!candidate)return null;
   const manual=reportManualPopulationRecord(candidate);
   if(manual)return manual;
-  if(candidate.population&&sourcePopulation(candidate.population,key))return JSON.parse(JSON.stringify(candidate.population));
+  const stored=sourcePopulationRecord(candidate.population,key);
+  if(stored)return stored;
   const legacy=legacyPopulationValue(candidate.meta&&candidate.meta.catchment);
   return legacy===null?null:{value:legacy,sourceCell:null,tab:null,status:'stated'};
 }
@@ -2755,9 +2769,10 @@ function reportPopulationForMonth(key,source,local){
   /* An explicit workbook blank stays authoritative over stale cloud/device values,
      but a deliberate device entry may fill that blank. Older snapshots without a
      population object can still recover provenance from the alternate source copy. */
-  if(source&&source.population&&sourcePopulation(source.population,key)){
-    if(source.population.value===null)return reportManualPopulationRecord(local)||JSON.parse(JSON.stringify(source.population));
-    return JSON.parse(JSON.stringify(source.population));
+  const stored=sourcePopulationRecord(source&&source.population,key);
+  if(stored){
+    if(stored.value===null)return reportManualPopulationRecord(local)||stored;
+    return stored;
   }
   if(source){
     const value=legacyPopulationValue(source.meta&&source.meta.catchment);
@@ -2846,13 +2861,13 @@ S.reportMonth=function(key){
   return out;
 };
 S.reportPopulation=function(key){
-  const month=S.reportMonth(key);
-  if(month.population&&sourcePopulation(month.population,key)){
-    if(month.population.value===null&&month.meta&&month.meta.populationManuallyEntered===true){
+  const month=S.reportMonth(key),stored=sourcePopulationRecord(month.population,key);
+  if(stored){
+    if(stored.value===null&&month.meta&&month.meta.populationManuallyEntered===true){
       const manual=legacyPopulationValue(month.meta.catchment);
       if(manual!==null)return {value:manual,sourceCell:null,tab:'Manual entry',status:'stated'};
     }
-    return JSON.parse(JSON.stringify(month.population));
+    return stored;
   }
   if(month.population&&month.population.status==='stated'&&month.population.tab==='Manual entry'
       &&month.population.sourceCell===null&&sourceCount(month.population.value))return JSON.parse(JSON.stringify(month.population));

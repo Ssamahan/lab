@@ -216,8 +216,13 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(!S.setReportSource(missingCount,{})&&!S.hasReportSource(),'the browser store rejects source metadata without an unclear-row count');
   const badPopulation=JSON.parse(JSON.stringify(snap.months));badPopulation['2027-01'].meta.catchment='117000';
   ok(!S.setReportSource(badPopulation,{})&&!S.hasReportSource(),'the browser store rejects non-integer population metadata');
+  w.LS.privateNames.connected=()=>true;
   const mismatchedPopulation=JSON.parse(JSON.stringify(snap.months));mismatchedPopulation['2027-01'].meta.catchment=117001;
-  ok(!S.setReportSource(mismatchedPopulation,{})&&!S.hasReportSource(),'the browser store rejects population-status and compatibility metadata that disagree');
+  const mismatchedAccepted=S.setReportSource(mismatchedPopulation,{});
+  ok(mismatchedAccepted&&S.reportMonth('2027-01').meta.catchment===117000,
+    'the browser store treats the stored population record as authoritative over a conflicting compatibility catchment',
+    JSON.stringify({mismatchedAccepted,month:S.reportMonth('2027-01'),population:S.reportPopulation('2027-01')}));
+  S.clearReportSource();
   const inconsistent=JSON.parse(JSON.stringify(snap.months));inconsistent['2026-11'].meta.unclearCount=2;
   ok(!S.setReportSource(inconsistent,{})&&!S.hasReportSource(),'the browser store rejects an unclear month marked complete');
   w.LS.privateNames.connected=()=>true;

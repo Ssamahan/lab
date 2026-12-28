@@ -355,6 +355,8 @@ function catchmentHistory(){
 }
 function signed(value){ return (value>0?'+':value<0?'−':'')+U.fmtNum(Math.abs(value)); }
 function catchmentSourceNote(){
+  const vaultMonths=S.reportVaultSourceMonths?S.reportVaultSourceMonths():[];
+  if(vaultMonths.length) return 'Official monthly report rows loaded · read only.';
   const P=LS.privateNames; let connected=false;
   try{ connected=!!(P&&P.connected&&P.connected()); }catch(e){}
   if(!connected) return 'Protected workbook not loaded · showing reports on this device.';

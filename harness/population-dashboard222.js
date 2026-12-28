@@ -88,6 +88,26 @@ function localMonth(key,population){
     ok(carriedHistory[carriedHistory.length-1].population===null&&carriedHistory[carriedHistory.length-1].populationStatus==='carried'&&
       carriedRow&&carriedRow.querySelectorAll('td')[0].textContent.includes('Carried from 2028-12')&&carriedRow.querySelectorAll('td')[0].textContent.includes('not annual baseline'),
       'a January value carried from December is labelled and excluded as an independent annual population observation');
+
+    S.clearReportSource();P.connected=()=>false;
+    S.commit(db=>{db.reporting.months={
+      '2025-01':localMonth('2025-01'),'2026-01':localMonth('2026-01')
+    };},{action:'test.population.cloud-fixture',entity:'reporting'});
+    const cloud={
+      '2025-01':sourceMonth('2025-01'),
+      '2026-01':sourceMonth('2026-01')
+    };
+    cloud['2025-01'].population={value:113292,status:'stated',tab:'Jan 25',cell:'B14'};
+    cloud['2026-01'].population={value:115897,status:'stated',tab:'Jan 26',cell:'B14'};
+    ok(S.setReportVaultSource(cloud),'synthetic official monthly rows with population provenance are accepted');
+    M.render(root,{});
+    const cloudHistory=M.catchmentHistory(),latest=cloudHistory[cloudHistory.length-1],cloudCard=root.querySelector('[data-population-card]');
+    ok(latest.population===115897&&latest.change===2605&&latest.pct===2.3&&
+      cloudCard.textContent.includes('113,292')&&cloudCard.textContent.includes('115,897')&&
+      cloudCard.textContent.includes('+2,605')&&cloudCard.textContent.includes('+2.3% vs Jan 2025'),
+      'the dashboard uses population values from read-only online report rows for the annual baseline');
+    ok(cloudCard.querySelector('[data-catchment-source-note]').textContent==='Official monthly report rows loaded · read only.',
+      'the source footer identifies the loaded online report rows instead of claiming the protected workbook is absent');
     ok(!errors.length,'no app errors',errors.join(' | '));
     P.connected=oldConnected;P.loadReportSource=oldLoad;
     done('population-dashboard222');
