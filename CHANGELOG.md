@@ -1,3 +1,7 @@
+# v6.9.282
+
+- Resolve working-plan staff by saved ID before name fallback and count printable names once, so duplicate active staff records cannot falsely exceed the five-person Auto-allocate review threshold.
+
 # v6.9.281
 
 - Treat audited leave-plan removals as sync tombstones so stale local/cloud arrays cannot resurrect the same leave ID. Repair on pulls, merges and publishes, keep a fresh reconciliation marker, and preserve unrelated or overlapping leave records.
