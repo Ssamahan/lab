@@ -206,6 +206,14 @@ function kpis(){
   const eqaRows=S.eqaSeries('__all');
   const latestEqa=eqaRows.length?eqaRows.reduce((a,b)=>String(a.at||a.code)>=String(b.at||b.code)?a:b):null;
   const eqaTrend=eqaRows.length>=2?pctChange(eqaRows[eqaRows.length-2].score,eqaRows[eqaRows.length-1].score):null;
+  const latestEqaRaw=latestEqa&&(db.eqa||[]).find(e=>e.id===latestEqa.id);
+  const latestEqaZ=latestEqaRaw&&latestEqaRaw.scoring==='SD'
+    ?Object.entries(latestEqaRaw.analytes||{}).filter(([name,value])=>
+      !(String(latestEqaRaw.program||'').trim().toLowerCase()==='hematology'&&String(name).trim().toLowerCase()==='mcv')
+      &&value!=null&&String(value).trim()!==''&&Number.isFinite(Number(value))).map(([,value])=>Math.abs(Number(value))):[];
+  const latestEqaMaxZ=latestEqaZ.length?Math.max.apply(null,latestEqaZ):null;
+  const latestEqaNote=latestEqa?esc(latestEqa.program)+' · '+esc(String(latestEqa.at||'').slice(0,10))
+    +(latestEqaMaxZ==null?'':' · max |z| '+latestEqaMaxZ.toFixed(1)):'';
   const open=S.realIncidents().filter(i=>i.status!=='Closed');
   const thisMonth=today.slice(0,7), lastMonth=(()=>{ const d=new Date(today+'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth()-1); return d.toISOString().slice(0,7); })();
   const openedNow=open.filter(i=>String(i.opened||'').startsWith(thisMonth)).length+0;
@@ -233,7 +241,7 @@ function kpis(){
       trend:'',note:stock.length?(low?low+' low'+(expiring?' · '+expiring+' expiring':''):(expiring?expiring+' expiring':'All above thresholds')):'',
       updatedAt:latest(db.lots||db.consumables||[],'updatedAt'),emptyLabel:'Open stock'}),
     kpiCard({key:'eqa',title:'Latest EQA/PT result',href:'#/eqa',value:latestEqa?String(Math.round(latestEqa.score*10)/10):null,tone:latestEqa?(latestEqa.score>=S.EQA_MIN?'ok':'danger'):'none',unit:latestEqa?'%':'',
-      trend:latestEqa?trendText(eqaTrend,true,'vs previous round'):'',note:latestEqa?esc(latestEqa.program)+' · '+esc(String(latestEqa.at||'').slice(0,10)):'',
+      trend:latestEqa?trendText(eqaTrend,true,'vs previous round'):'',note:latestEqaNote,
       updatedAt:latestEqa&&latestEqa.at,emptyLabel:'Record a round'}),
     kpiCard({key:'nc',title:'Open non-conformances',href:'#/quality?tab=incidents',value:db.incidents.length?String(open.length):null,tone:open.some(i=>i.due&&String(i.due)<today)?'danger':open.length?'warn':'ok',unit:open.length===1?'record':'records',
       trend:trendText(ncTrend,false),note:open.length?open.filter(i=>i.due&&String(i.due)<today).length+' past due':'None open',
@@ -487,7 +495,7 @@ function throughputCard(){
 function eqaCard(){
   const progs=S.eqaPrograms();
   const rows=S.eqaSeries('__all');
-  const latest=U.avg(rows.map(x=>x.score));
+  const mean=rows.length?Math.round(U.avg(rows.map(x=>x.score))*10)/10:null;
   return UI.card({title:'EQA performance',sub:'External quality assessment · minimum acceptable '+S.EQA_MIN+'%',icon:'award',
     tools:'<select class="select" id="eqaProgram" aria-label="EQA program" style="height:28px;font-size:11px;width:auto"><option value="__all" selected>All PTs</option>'
       +progs.map(p=>'<option value="'+U.esc(p)+'">'+U.esc(p)+'</option>').join('')+'</select>',
@@ -495,7 +503,7 @@ function eqaCard(){
       +'<div class="legend" style="margin-top:8px"><span class="lg"><span class="sw" style="background:var(--gold)"></span>PT score</span>'
       +'<span class="lg"><span class="sw sq" style="background:var(--pos-soft)"></span>≥ '+S.EQA_MIN+' % acceptable</span>'
       +'<span class="lg" style="margin-left:auto;color:var(--text-faint)">'+(rows.length?rows.length+' round'+(rows.length===1?'':'s')+' scored':'No scored round yet')+'</span></div>',
-    foot:'<span>'+(rows.length?'Mean score '+(Math.round(latest*10)/10)+'% across '+progs.length+' scheme'+(progs.length===1?'':'s'):'Scores appear as soon as a PT round is reported')+'</span><a class="more" href="#/eqa" style="color:var(--gold)">EQA workspace '+UI.ic('arrow-right',12)+'</a>'});
+    foot:'<span>'+(rows.length?'Mean '+mean+'% across '+rows.length+' scored rounds · '+progs.length+' scheme'+(progs.length===1?'':'s')+' represented':'Scores appear as soon as a PT round is reported')+'</span><a class="more" href="#/eqa" style="color:var(--gold)">EQA workspace '+UI.ic('arrow-right',12)+'</a>'});
 }
 
 /* Category always comes from the referral catalogue, never from a roster or from

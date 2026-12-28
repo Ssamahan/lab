@@ -1083,14 +1083,14 @@ function kpis(){
    +'<div class="c3">'+UI.stat({label:'Rejection rate',value:m.rejection==null?0:m.rejection,dec:1,unit:'%',icon:'circle-x',formatted:'0.0',
       note:m.rejection==null?'No rejection recorded on the register':'Target ≤ 2.0%',
       spark:C.spark(m.rejection==null?[0,0,0,0,0,0,0,0]:[m.rejection,m.rejection,m.rejection,m.rejection,m.rejection,m.rejection,m.rejection,m.rejection],{color:'var(--amber)'})})+'</div>'
-   +'<div class="c3">'+UI.stat({label:'EQA composite',value:m.eqa==null?0:m.eqa,dec:1,unit:'%',icon:'target',formatted:'0.0',
-      note:m.eqa==null?'No PT round scored yet':'Mean across every PT round',
+   +'<div class="c3">'+UI.stat({label:'EQA/PT round mean',value:m.eqa==null?0:m.eqa,dec:1,unit:'%',icon:'target',formatted:'0.0',
+      note:m.eqa==null?'No PT round scored yet':'Mean across all scored rounds · SDI uses provider |z| bands',
       spark:C.spark(m.eqa==null?[0,0,0,0,0,0,0,0]:[m.eqa,m.eqa,m.eqa,m.eqa,m.eqa,m.eqa,m.eqa,m.eqa],{color:'var(--pos)'})})+'</div></div>';
 }
 function overview(){
   const m=metrics(); const db=S.db();
   return '<div class="grid-12">'
-   +'<div class="c12">'+UI.card({title:'Quality KPI trendlines',sub:'Referral TAT compliance and PT scores · 12 months',icon:'chart-line',cls:'gold',body:'<div id="qTrend"></div><div class="legend" style="margin-top:8px"><span class="lg"><span class="sw" style="background:var(--pos)"></span>TAT compliance %</span><span class="lg"><span class="sw" style="background:var(--gold)"></span>EQA composite %</span><span class="lg" style="margin-left:auto;color:var(--text-faint)">Blank months mean the register holds no result for that month</span></div>'})+'</div>'
+   +'<div class="c12">'+UI.card({title:'Quality KPI trendlines',sub:'Referral TAT compliance and PT scores · 12 months',icon:'chart-line',cls:'gold',body:'<div id="qTrend"></div><div class="legend" style="margin-top:8px"><span class="lg"><span class="sw" style="background:var(--pos)"></span>TAT compliance %</span><span class="lg"><span class="sw" style="background:var(--gold)"></span>PT round score %</span><span class="lg" style="margin-left:auto;color:var(--text-faint)">Blank months mean the register holds no result for that month</span></div>'})+'</div>'
    +'<div class="c6">'+UI.card({title:'Continuous improvement',sub:'Computed from the referral register',icon:'trending-up',body:
       '<div class="scorecard" style="padding:0"><div class="meta"><div class="eyebrow">TAT compliance</div><div class="serif" style="font-size:2.2rem;color:var(--text-strong);letter-spacing:-.03em">'+(m.tat==null?'—':m.tat)+'%</div><div class="xs faint">'+(m.tat==null?'No result on the register yet':m.tatWindow+'-day window')+'</div></div>'+C.ring(m.tat==null?0:m.tat,{size:76,stroke:6})+'</div>'
       +'<div class="thread" style="margin:12px 0"></div>'
