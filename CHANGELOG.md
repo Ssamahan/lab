@@ -1,3 +1,8 @@
+# v6.9.281
+
+- Treat audited leave-plan removals as sync tombstones so stale local/cloud arrays cannot resurrect the same leave ID. Repair on pulls, merges and publishes, keep a fresh reconciliation marker, and preserve unrelated or overlapping leave records.
+- Keep EQA demonstration rounds confined to the clearly labelled offline seed; live dashboard averages continue to use the shared register's recorded rows.
+
 # v6.9.280
 
 - Seed seven explicitly synthetic EQA/PT percentage rounds and seven SD rounds that reproduce the screenshot’s 99.7%, 0.4 signed SD and 0.5 absolute SD averages; label them in the dashboard, round details and CSV. Live records are unchanged.

@@ -566,6 +566,7 @@ SY.push=async function(opts){
      !(LS.authAdapter.hasServerSession&&LS.authAdapter.hasServerSession())))
     throw new Error(bffAuthMode()?'Sign in to the shared sync service first. Local changes remain queued on this device.':'The configured server sign-in provider is unavailable. Direct Supabase access is disabled.');
   const c=cfg(); if(!c.url||!c.key) throw new Error('Sync is not configured');
+  await repairLocalDeletionTombstones();
   /* A device showing the built-in sample register must never publish it over a real
      cloud copy: it has nothing of the laboratory's in it, and the mistake cannot be
      undone from the device that made it. It pulls first, and only publishes if the
@@ -976,8 +977,11 @@ async function importWithRestorePoint(data){
 }
 async function applyRemote(remote){
   if(!remote||!remote.data) return false;
-  await importWithRestorePoint(remote.data);
-  if(S.clearPending) S.clearPending();   // this device now matches the cloud exactly
+  /* Audit removals are durable deletion intent. Never pull a stale array row back
+     onto a device when either copy's audit says that row was removed. */
+  const cleaned=stripAuditedDeletions(remote.data,S.db());
+  await importWithRestorePoint(cleaned.data);
+  if(S.clearPending) S.clearPending();   // this device now matches the pulled copy
   /* What the shared copy put on this device is recorded next to the revision. A
      device that is later reset, restored from an old snapshot or re-seeded keeps a
      stale revision in its sync state — and would then sit for ever on a register with
@@ -987,6 +991,9 @@ async function applyRemote(remote){
     lastRemoteAt:remote.updated_at||null, lastRemoteBy:remote.updated_by||null,
     remoteIsMine:remote.client_id?remote.client_id===deviceId():null,
     lastError:null, appliedCounts:SY.tally(S.db())});
+  /* Keep the repair queued for the ordinary sync path to correct the shared copy.
+     Read-only roles may display the audited result but never write it back. */
+  queueDeletionRepair(cleaned);
   SY.emit('pulled');
   refreshScreen();
   return true;
@@ -1221,10 +1228,10 @@ SY.hasOwnWork=hasOwnWork;
    that recorded a training and its expenses while the shared copy was unreachable —
    replacing it would have thrown that work into restore points where nobody looks. So
    when this device holds unpushed work, the two documents are *combined* instead:
-   local records win where the same record exists on both sides, and records only the
-   cloud has are added rather than lost. Deletions are the one thing a union cannot see,
-   which is why the result is pushed immediately and the copy that was here is kept as a
-   restore point. */
+   local records win where the same record exists on both sides, records only the cloud
+   has are added, and explicit deletion audit entries act as tombstones so stale rows are
+   not resurrected. The result is pushed immediately and the copy that was here is kept
+   as a restore point. */
 function isPlainObj(x){ return !!x && typeof x==='object' && !Array.isArray(x); }
 function rowKey(x){
   if(!isPlainObj(x)) return null;
@@ -1240,9 +1247,93 @@ function unionRows(local, remote){
   (remote||[]).forEach(y=>{ const k=rowKey(y); if(!k){ if(!out.some(x=>JSON.stringify(x)===JSON.stringify(y))) out.push(y); return; } if(seen[k]) return; seen[k]=1; out.push(y); });
   return out;
 }
+/* A whole-document array union can preserve new rows, but plain absence cannot
+   represent a deliberate delete. The leave editor records a stable row ID in this
+   audit action, so that explicit removal wins over stale copies of that same row. */
+const AUDITED_ROW_DELETES=[
+  {action:'leave.plan.remove',entity:'leave',field:'leaves'},
+  {action:'sync.leave.delete.reconcile',entity:'leave',field:'leaves'}
+];
+function auditEntryKey(entry){
+  if(entry&&entry.id!=null) return 'id:'+String(entry.id);
+  return [entry&&entry.action||'',entry&&entry.entity||'',entry&&entry.entityId||'',
+    entry&&entry.ts||'',entry&&entry.detail||''].join('|');
+}
+function auditedLeaveDeletionIds(data){
+  const ids=new Set();
+  (data&&Array.isArray(data.audit)?data.audit:[]).forEach(entry=>{
+    if(!entry||entry.entityId==null||String(entry.entityId)==='') return;
+    if(AUDITED_ROW_DELETES.some(item=>item.action===entry.action&&item.entity===entry.entity))
+      ids.add(String(entry.entityId));
+  });
+  return ids;
+}
+function stripAuditedDeletions(data){
+  if(!isPlainObj(data)) return {data:data,removed:[],addedTombstones:[],changed:false};
+  const sources=[data].concat(Array.prototype.slice.call(arguments,1));
+  const idsByField=Object.create(null), tombstones=[], seenTombstones=new Set();
+  sources.forEach(source=>{
+    (source&&Array.isArray(source.audit)?source.audit:[]).forEach(entry=>{
+      if(!entry||entry.entityId==null||String(entry.entityId)==='') return;
+      const rule=AUDITED_ROW_DELETES.find(item=>item.action===entry.action&&item.entity===entry.entity);
+      if(!rule) return;
+      const key=auditEntryKey(entry);
+      if(!seenTombstones.has(key)){ seenTombstones.add(key); tombstones.push(entry); }
+      (idsByField[rule.field]||(idsByField[rule.field]=new Set())).add(String(entry.entityId));
+    });
+  });
+  let out=data;
+  const removed=[];
+  Object.keys(idsByField).forEach(field=>{
+    const rows=data[field],ids=idsByField[field];
+    if(!Array.isArray(rows)) return;
+    const kept=rows.filter(row=>!row||row.id==null||!ids.has(String(row.id)));
+    if(kept.length===rows.length) return;
+    if(out===data) out=Object.assign({},data);
+    out[field]=kept;
+    rows.forEach(row=>{ if(row&&row.id!=null&&ids.has(String(row.id))) removed.push({field:field,id:String(row.id)}); });
+  });
+  const currentAudit=Array.isArray(data.audit)?data.audit:[];
+  const currentKeys=new Set(currentAudit.map(auditEntryKey));
+  const addedTombstones=tombstones.filter(entry=>{
+    const key=auditEntryKey(entry);
+    if(currentKeys.has(key)) return false;
+    currentKeys.add(key); return true;
+  });
+  if(addedTombstones.length){
+    if(out===data) out=Object.assign({},data);
+    out.audit=currentAudit.concat(addedTombstones);
+  }
+  return {data:out,removed:removed,addedTombstones:addedTombstones,changed:out!==data};
+}
+function canQueueDeletionRepair(){
+  const auth=LS.auth;
+  if(auth&&auth.isVisitor&&auth.isVisitor()) return false;
+  if(auth&&auth.user&&!(typeof auth.can==='function'&&auth.can('edit'))) return false;
+  return true;
+}
+function queueDeletionRepair(cleaned){
+  if(!cleaned||!cleaned.changed||!canQueueDeletionRepair()) return false;
+  const ids=new Set(cleaned.ids||[]);
+  (cleaned.removed||[]).forEach(row=>ids.add(String(row.id)));
+  (cleaned.addedTombstones||[]).forEach(entry=>{
+    if(entry&&entry.entityId!=null&&String(entry.entityId)!=='') ids.add(String(entry.entityId));
+  });
+  if(!ids.size) return false;
+  ids.forEach(id=>S.commit(()=>{},{action:'sync.leave.delete.reconcile',entity:'leave',entityId:id,
+    detail:'Reconciled the audited removal of leave plan '+id+' against a stale register copy'}));
+  return true;
+}
+async function repairLocalDeletionTombstones(){
+  const cleaned=stripAuditedDeletions(S.db());
+  if(!cleaned.changed) return cleaned;
+  await importWithRestorePoint(cleaned.data);
+  queueDeletionRepair(cleaned);
+  return cleaned;
+}
 function mergeDoc(local, remote){
-  if(!isPlainObj(local)) return remote;
-  if(!isPlainObj(remote)) return local;
+  if(!isPlainObj(local)) return isPlainObj(remote)?stripAuditedDeletions(remote).data:remote;
+  if(!isPlainObj(remote)) return stripAuditedDeletions(local).data;
   const out=Object.assign({},remote,local);
   Object.keys(remote).forEach(k=>{
     const l=local[k], r=remote[k];
@@ -1258,7 +1349,7 @@ function mergeDoc(local, remote){
   ['pbfQuestions','pbfDomains','services'].forEach(k=>{
     if(Array.isArray(local[k])&&Array.isArray(remote[k])) out[k]=unionRows(local[k],remote[k]);
   });
-  return out;
+  return stripAuditedDeletions(out,local,remote).data;
 }
 SY.mergeDoc=mergeDoc;
 /* Combine this device with a shared-copy row, keep a restore point, and publish the
@@ -1266,8 +1357,14 @@ SY.mergeDoc=mergeDoc;
 SY.combine=async function(remote){
   if(!remote||!remote.data) return {ok:false, reason:'The shared copy is empty'};
   if(LS.auth&&LS.auth.isVisitor&&LS.auth.isVisitor()) return {ok:false, reason:'This is a read-only visitor view.'};
-  const before=SY.tally(S.db());
-  const merged=mergeDoc(S.db(), remote.data);
+  const localDoc=S.db(), before=SY.tally(localDoc);
+  const localTombstones=auditedLeaveDeletionIds(localDoc);
+  const remoteTombstones=auditedLeaveDeletionIds(remote.data);
+  const tombstoneIds=new Set(Array.from(localTombstones).concat(Array.from(remoteTombstones)));
+  const staleRows=(localDoc.leaves||[]).concat(remote.data.leaves||[]);
+  const repairIds=Array.from(tombstoneIds).filter(id=>staleRows.some(row=>row&&String(row.id)===id)
+    ||(localTombstones.has(id)&&!remoteTombstones.has(id)));
+  const merged=mergeDoc(localDoc, remote.data);
   // Do not replace or publish if the recovery copy or local write cannot be verified.
   await importWithRestorePoint(merged);
   try{ S.save(true); }catch(e){}
@@ -1278,6 +1375,7 @@ SY.combine=async function(remote){
   setState({lastPullAt:U.nowISO(), lastRevision:remote.revision||null,
     lastRemoteAt:remote.updated_at||null, lastError:null,
     appliedCounts:SY.tally(S.db())});
+  queueDeletionRepair({changed:repairIds.length>0,ids:repairIds});
   const after=SY.tally(S.db());
   /* A failed write is not a successful sync. Let the caller record the error and
      retry; the combined local register and its pending counter remain on the device. */
@@ -1391,6 +1489,9 @@ SY.sync=async function(opts){
   },Number(SY.SYNC_CAP_MS)||SYNC_CAP_MS);
   try{
     const c=cfg();
+    /* A stale local array can keep a removed plan visible even when the cloud has not
+       moved. Apply its own audit tombstones before comparing or publishing either copy. */
+    await repairLocalDeletionTombstones();
     /* In a background poll, ask for the revision first and stop if nothing moved. */
     if(c.mode!=='push' && opts.auto){
       const v=await SY.remoteVersion();
