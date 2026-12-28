@@ -2239,6 +2239,30 @@ S.tests=()=>S.allTests().filter(t=>t.active!==false&&!retiredHep(t));
 S.testByName=n=>(S.db().catalog.tests||[]).find(t=>t.name===n)||null;
 S.staffById=id=>S.db().staff.find(s=>s.id===id);
 S.staffByName=n=>S.db().staff.find(s=>s.name===n);
+/* A plan row carrying an ID is the identity authority for that date. Name-only
+   fallback made an old duplicate staff record inherit someone else's D shift,
+   inflating duty counts and tripping the weekly allocator's five-person review. */
+const staffNameKey=name=>String(name||'').trim().toLowerCase();
+S.staffForPlanName=function(name,iso){
+  const day=String(iso||U.todayISO()), key=staffNameKey(name);
+  if(!key||!S.planForMonth) return undefined;
+  const p=S.planForMonth(day.slice(0,7));
+  if(!p||(p.dates||[]).indexOf(day)<0) return undefined;
+  const rows=(p.staff||[]).filter(row=>staffNameKey(row.name)===key);
+  if(!rows.length) return undefined;
+  if(rows.length!==1) return null; /* the saved plan itself is ambiguous */
+  const row=rows[0];
+  if(row.id!=null&&String(row.id).trim()) return S.staffById(row.id)||null;
+  const matches=(S.db().staff||[]).filter(staff=>staffNameKey(staff.name)===key);
+  return matches[0]||null; /* legacy plan without IDs; on-duty names are deduplicated */
+};
+S.staffForWho=function(who,iso){
+  if(!who) return null;
+  if(typeof who!=='string') return who;
+  const byId=S.staffById(who); if(byId) return byId;
+  const planned=S.staffForPlanName(who,iso);
+  return planned===undefined?(S.staffByName(who)||null):planned;
+};
 
 /* ——— Orientation ———————————————————————————————————————————
    A new technologist spends the first 30 days rotating through the benches in four
@@ -3575,14 +3599,14 @@ S.leaveInForce=()=>S.leaves().filter(l=>!/declin|reject/i.test(l.status||''));
    on a plan at all — before it, the sheet is hatched, not blank. */
 S.newcomerUntil=newcomerUntilOf; S.isNewcomer=isNewcomerAt; S.joinedBy=joinedBy;
 S.leaveFor=function(who,iso){
-  const staff=typeof who==='string'?(S.staffById(who)||S.staffByName(who)):who;
+  const staff=S.staffForWho(who,iso);
   if(!staff) return null;
   return S.leaveInForce().find(l=>l.staffId===staff.id && iso>=l.from && iso<=l.to)||null;
 };
 /* Printed documents carry approved leave only — a pending request is never
    signed onto the sheet. The screen uses the broader helper above. */
 S.approvedLeaveFor=function(who,iso){
-  const staff=typeof who==='string'?(S.staffById(who)||S.staffByName(who)):who;
+  const staff=S.staffForWho(who,iso);
   if(!staff) return null;
   return S.leaves().find(l=>l.staffId===staff.id && /^(approved|planned)$/i.test(l.status||'Approved') && iso>=l.from && iso<=l.to)||null;
 };
@@ -4145,11 +4169,25 @@ S.throughputCats=function(){ return U.uniq(S.referredSamples().map(s=>s.cat||'Ot
 
 /* Plan lookups — a stored plan is the only source of truth for a day. */
 S.planForMonth=function(mk){ const e=S.db().workingPlans[mk]; return e&&e.primary?e.primary:null; };
-S.codeFor=function(staff, iso){
+function planRowForStaff(p,staff){
+  if(!p||!staff) return null;
+  const rows=p.staff||[], key=staffNameKey(staff.name), id=staff.id==null?'':String(staff.id).trim();
+  if(id){
+    const exact=rows.find(row=>row.id!=null&&String(row.id).trim()===id);
+    if(exact) return exact;
+    /* Older plans did not save IDs; allow a unique, ID-less name match only. */
+    const legacy=rows.filter(row=>!(row.id!=null&&String(row.id).trim())&&staffNameKey(row.name)===key);
+    return legacy.length===1?legacy[0]:null;
+  }
+  const named=rows.filter(row=>staffNameKey(row.name)===key);
+  return named.length===1?named[0]:null;
+}
+S.codeFor=function(who, iso){
+  const staff=typeof who==='string'?S.staffForWho(who,iso):who;
   if(!staff) return null;
   const p=S.planForMonth(String(iso).slice(0,7)); if(!p) return null;
   const idx=(p.dates||[]).indexOf(iso); if(idx<0) return null;
-  const row=(p.staff||[]).find(s=>s.id===staff.id||s.name===staff.name); if(!row) return null;
+  const row=planRowForStaff(p,staff); if(!row) return null;
   return (row.codes&&row.codes[idx])||'';
 };
 /* Is this person's row actually on the plan for that day? A blank cell and a person
@@ -4159,7 +4197,7 @@ S.planRowFor=function(staff, iso){
   if(!staff) return null;
   const p=S.planForMonth(String(iso).slice(0,7)); if(!p) return null;
   if((p.dates||[]).indexOf(iso)<0) return null;
-  return (p.staff||[]).find(s=>s.id===staff.id||s.name===staff.name)||null;
+  return planRowForStaff(p,staff);
 };
 S.planCovers=function(iso){
   const p=S.planForMonth(String(iso).slice(0,7));
@@ -4174,16 +4212,16 @@ S.trainingEffectiveStatus=function(t,today){
   return raw;
 };
 S.trainingFor=function(who,iso){
-  const st=typeof who==='string'?(S.staffById(who)||S.staffByName(who)):who;
+  const st=S.staffForWho(who,iso);
   if(!st)return null;
   return (S.db().trainings||[]).find(t=>t&&!t.deleted&&!/^(cancelled|canceled|postponed)$/.test(S.trainingEffectiveStatus(t))&&t.start&&iso>=t.start&&iso<=String(t.end||t.start)&&(t.attendees||[]).includes(st.id))||null;
 };
 /* One vocabulary for "where is this person today" — used by dashboard, roster, staff. */
 S.shiftState=function(who, iso){
   iso=iso||U.todayISO();
-  /* a console passes an id, a roster passes the name printed on the plan: both are
-     the same person, so both find the record */
-  const staff=typeof who==='string'?(S.staffById(who)||S.staffByName(who)):who;
+  /* A name resolves through the plan's saved ID for this date. Duplicate staff
+     records must not borrow each other's day/night code by matching on name. */
+  const staff=S.staffForWho(who,iso);
   const blank={code:'',kind:'unknown',label:'Unknown',tone:'slate',source:'none'};
   if(!staff) return blank;
   if(staff.status!=='active') return {code:'',kind:'exited',label:'Exited',tone:'slate',source:'record',
@@ -4247,8 +4285,14 @@ S.shiftState=function(who, iso){
 S.isOnDuty=function(who,iso){ const st=S.shiftState(who,iso); return st.kind==='day'||st.kind==='night'||st.kind==='daynight'; };
 S.onDuty=function(iso){
   iso=iso||U.todayISO();
-  const source=S.planCovers(iso)?'plan':'pattern';
+  const source=S.planCovers(iso)?'plan':'pattern', seenNames=new Set();
   return S.activeStaff().map(s=>({staff:s, state:S.shiftState(s,iso)})).filter(x=>S.isOnDuty(x.staff,iso))
+    .filter(x=>{
+      /* A legacy name-only plan, or an imported duplicate staff row, must not count
+         the same printable roster name twice or trigger the over-five review. */
+      const key=staffNameKey(x.staff.name); if(!key||seenNames.has(key)) return false;
+      seenNames.add(key); return true;
+    })
     .map(x=>({staff:x.staff, shift:x.state.label, kind:x.state.kind, code:x.state.code, source, since:x.state.kind==='night'?'17:00':'08:00', until:x.state.kind==='night'?'08:00':'17:00'}));
 };
 S.offDuty=function(iso){
@@ -4292,7 +4336,7 @@ S.unitSetNight=function(start,date,name){
 S.nightCover=function(iso){
   const start=S.weekStart(iso), manual=S.unitNight(start,iso), auto=S.unitNightIsAuto(start,iso);
   const validateOverride=name=>{
-    if(S.codeFor(S.staffByName(name),iso)==='UO') return {name:'',source:'uo-conflict',conflictName:name,code:''};
+    if(S.codeFor(name,iso)==='UO') return {name:'',source:'uo-conflict',conflictName:name,code:''};
     if(S.trainingFor(name,iso)) return {name:'',source:'training-conflict',conflictName:name,code:''};
     return {name,source:auto?'auto':'manual',code:'N'};
   };
@@ -4303,7 +4347,7 @@ S.nightCover=function(iso){
     const nightRows=(p.staff||[]).filter(st=>{ const c=(st.codes||[])[di]; return c==='N'||c==='DN'; });
     const row=nightRows.find(st=>!S.trainingFor(st.name,iso));
     if(!row&&nightRows.length) return {name:'',source:'training-conflict',conflictName:nightRows[0].name,code:''};
-    if(row) return {name:row.name, source:'plan', code:(row.codes||[])[di], staff:row.id?S.staffById(row.id):S.staffByName(row.name)||null};
+    if(row) return {name:row.name, source:'plan', code:(row.codes||[])[di], staff:row.id?S.staffById(row.id):S.staffForWho(row.name,iso)||null};
     if(manual&&auto) return validateOverride(manual);
     return {name:'', source:'plan', code:''};
   }

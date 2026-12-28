@@ -86,7 +86,8 @@ function rowOrder(p){
     .filter(({s})=>{ const k=String(s.name||'').trim().toLowerCase();
       if(!k||seen[k]) return false; seen[k]=1; return true; })
     .sort((a,b)=>{
-    const A=S.staffByName(a.s.name)||{}, B=S.staffByName(b.s.name)||{};
+    const A=(a.s.id!=null&&S.staffById(a.s.id))||S.staffByName(a.s.name)||{};
+    const B=(b.s.id!=null&&S.staffById(b.s.id))||S.staffByName(b.s.name)||{};
     return S.rosterRank(A)-S.rosterRank(B) || a.si-b.si;
   });
 }
@@ -583,7 +584,7 @@ function gridView(){
     :gridProjection==='mine'?"No saved row matches this account’s linked staff record. This view does not match by display name."
       :gridProjection==='staff'?'No staff row is available in this plan.':'No staff rows are available in this plan.';
   const body=dates.length&&rows.length?rows.map(({s,si},ri)=>{
-    const st=S.staffByName(s.name)||{},selectedRow=(gridProjection==='staff'||gridProjection==='mine')?' selected-staff':'';
+    const st=(s.id!=null&&S.staffById(s.id))||S.staffByName(s.name)||{},selectedRow=(gridProjection==='staff'||gridProjection==='mine')?' selected-staff':'';
     return '<tr data-plan-row="'+ri+'" class="'+selectedRow.trim()+'"><td class="staff-cell"><div class="nm pn-wrap" title="'+U.esc(s.name)+'">'+U.nameHTML(s.name)+'</div><div class="rl">'+U.esc(st.role||'')+'</div>'+reqBadge(s.name)+'</td>'
      +dates.map(({iso,di})=>{
         const c=s.codes[di]||'',dow=U.dow(iso),today=iso===U.todayISO(),hol=displayHoliday(iso),boundary=iso.slice(0,7)!==p.dates[Math.max(0,di-1)].slice(0,7),selected=gridProjection==='day'&&iso===projectionDate,missingNight=cov[iso].night===0;
@@ -708,7 +709,7 @@ function weekendLabel(iso){ const h=holidayAt(iso); return h?(h.name||'Public ho
 /* everyone the plan puts on the day, and the one it puts on the night */
 function dayDutyOf(iso){
   if(!S.planCovers(iso)) return [];
-  return S.activeStaff().filter(st=>{ const state=S.shiftState(st,iso); return state.source==='plan' && (state.kind==='day'||state.kind==='daynight'); }).map(st=>st.name);
+  return S.onDuty(iso).filter(item=>item.source==='plan'&&(item.kind==='day'||item.kind==='daynight')).map(item=>item.staff.name);
 }
 function dayOnly(iso){ return S.onDuty(iso).filter(x=>x.kind==='day').map(x=>x.staff.name); }
 function nightOf(iso){ return S.onDuty(iso).filter(x=>x.kind==='night'||x.kind==='daynight').map(x=>x.staff.name); }
@@ -768,8 +769,8 @@ function weekView(){
   const overrides=wRec.overrides||{};
   const orientMap=wRec.orientation||{};
   const ctxOf=iso=>dutyContext(iso);
-  const statusOf=(iso,name)=>{ const st=S.staffByName(name); return st?S.shiftState(st,iso):null; };
-  const uo=(iso,name)=>S.codeFor(S.staffByName(name),iso)==='UO';
+  const statusOf=(iso,name)=>{ const st=S.staffForWho?S.staffForWho(name,iso):S.staffByName(name); return st?S.shiftState(st,iso):null; };
+  const uo=(iso,name)=>S.codeFor(name,iso)==='UO';
   /* the weekend and a public holiday are one duty for the whole unit, so an empty
      bench there is not an empty slot — it is the rule */
   const excess=dates.filter(iso=>dutyContext(iso).duty.length>5);
@@ -1084,7 +1085,7 @@ function canManageManualAssignments(){ return !!(LS.auth&&LS.auth.can&&LS.auth.c
    allowed to do. Admin exceptions are recorded on the affected service cell. */
 function manualAssignmentIssues(name,iso,svc,assignments){
   if(!name) return [];
-  const staff=S.staffByName(name); if(!staff) return [];
+  const staff=S.staffForWho?S.staffForWho(name,iso):S.staffByName(name); if(!staff) return [name+' is not uniquely identified for this plan date'];
   const ctx=dutyContext(iso), r=ctx.rules[name]||rulesOf(name), day=assignments||{};
   const issues=[], code=S.codeFor(staff,iso), state=S.shiftState(staff,iso);
   if(code==='UO') issues.push('UO is unattended off');
@@ -1195,9 +1196,16 @@ function servicePicker(iso,svc){
     return;
   }
   const start=weekStart(), admin=canManageManualAssignments();
-  const current=(allocationOf(start)[iso]||{})[svc]||'', st=S.staffByName(current);
+  const current=(allocationOf(start)[iso]||{})[svc]||'', st=current?(S.staffForWho?S.staffForWho(current,iso):S.staffByName(current)):null;
   const {duty:onDuty,core,alone}=dutyContext(iso);
-  const active=S.activeStaff(), others=active.filter(s=>!onDuty.some(d=>d.id===s.id));
+  const active=S.activeStaff(), uniqueActive=new Map();
+  active.forEach(person=>{
+    const key=String(person.name||'').trim().toLowerCase();
+    if(!key||uniqueActive.has(key)) return;
+    const resolved=S.staffForWho?S.staffForWho(person.name,iso):person;
+    if(resolved) uniqueActive.set(key,resolved);
+  });
+  const others=Array.from(uniqueActive.values()).filter(person=>!onDuty.some(d=>d.id===person.id));
   const inactiveCurrent=st&&st.status!=='active'?[st]:[];
   const seenStaff=new Set(), staffChoices=[...onDuty,...others,...inactiveCurrent].filter(s=>{
     if(!s||seenStaff.has(s.id)) return false; seenStaff.add(s.id); return true;
@@ -1221,7 +1229,7 @@ function servicePicker(iso,svc){
     +'<span class="allocation-empty-avatar">'+UI.ic('minus',12)+'</span><span class="allocation-staff-copy"><span class="allocation-staff-name">Unassigned</span></span>'
     +'<span class="allocation-staff-mark" aria-hidden="true">'+UI.ic('check',12)+'</span></button>';
   const staffCards=staffChoices.map(person=>allocationStaffCard(person,iso,person.name===current,'al-staff')).join('');
-  const swapCards=swapRows.map(row=>allocationStaffCard(S.staffByName(row.name)||{name:row.name},iso,false,'al-swap-staff')).join('');
+  const swapCards=swapRows.map(row=>allocationStaffCard((S.staffForWho?S.staffForWho(row.name,iso):S.staffByName(row.name))||{name:row.name},iso,false,'al-swap-staff')).join('');
   const swapSourceServices=assignedServicesOn(start,iso,current);
   const swapDateChoices=swapDates.map(day=>allocationDateChoice(day,day===iso,'al-swap-date')).join('');
   const swapPanel=admin&&current
@@ -1278,7 +1286,7 @@ function servicePicker(iso,svc){
         expectedSwap={};
         const sourceNow=assignedServicesOn(start,iso,current), targetNow=name?assignedServicesOn(start,iso,name):[];
         if(name){
-          const person=S.staffByName(name)||{name}, personShift=allocationShiftFor(person,iso);
+          const person=(S.staffForWho?S.staffForWho(name,iso):S.staffByName(name))||{name}, personShift=allocationShiftFor(person,iso);
           swapTo.innerHTML='<span class="allocation-swap-kicker">Swap with</span><div class="allocation-swap-person">'+U.avatar(name,'sm')
             +'<span class="allocation-swap-name">'+U.esc(name)+'</span><span class="allocation-shift-chip is-'+U.esc(personShift.kind)+'">'+U.esc(personShift.label)+'</span></div>'+allocationServiceTags(targetNow);
         }else swapTo.innerHTML='<span class="allocation-swap-kicker">Swap with</span><span class="allocation-swap-placeholder">Choose staff</span>';
@@ -1319,11 +1327,11 @@ function servicePicker(iso,svc){
       el.querySelector('[data-save]').onclick=async()=>{
         const name=staffInput.value, adminNow=canManageManualAssignments();
         const existing=Object.assign({},allocationOf(start)[iso]||{});
-        if(name&&!adminNow&&S.codeFor(S.staffByName(name),iso)==='UO') return UI.toast('UO is unattended off; this person cannot be allocated.',{type:'warn'});
+        if(name&&!adminNow&&S.codeFor(name,iso)==='UO') return UI.toast('UO is unattended off; this person cannot be allocated.',{type:'warn'});
         if(name&&!adminNow&&S.trainingFor(name,iso)) return UI.toast('This person is scheduled for training on this date and cannot be allocated to a bench.',{type:'warn'});
         if(name&&!adminNow&&rules[name]&&rules[name].reserve&&!reserveAllowed(rules[name],reserveCount(rules[name],{duty:onDuty,core}))) return UI.toast('Reserve staff are not assigned to a bench when three other staff are on day duty; the manager can help at lunch.',{type:'warn'});
         if(name&&!adminNow&&dutyContext(iso).planCount>2&&((svc==='Parasitology'&&existing.Reception===name)||(svc==='Reception'&&existing.Parasitology===name))) return UI.toast('Reception cannot also cover Parasitology unless only two staff are on duty.',{type:'warn'});
-        const why=(el.querySelector('#alWhy').value||'').trim(), who=name?S.staffByName(name):null;
+        const why=(el.querySelector('#alWhy').value||'').trim(), who=name?(S.staffForWho?S.staffForWho(name,iso):S.staffByName(name)):null;
         const next=Object.assign({},existing); if(name) next[svc]=name; else delete next[svc];
         const issues=who&&adminNow?manualAssignmentIssues(name,iso,svc,next):[];
         const ruleReason=adminNow?issues.join('; '):(who?legacyWhyBlocked(who):'');
@@ -1379,7 +1387,7 @@ function staffAllocationSwapModal(){
       let expectedSwap={};
       const selectedDates=()=>dateInputs.filter(box=>box.checked&&!box.disabled).map(box=>box.value);
       const peopleFor=iso=>assignedPeopleOn(start,iso).map(row=>{
-        const staff=S.staffByName(row.name)||{name:row.name}, shift=allocationShiftFor(staff,iso);
+        const staff=(S.staffForWho?S.staffForWho(row.name,iso):S.staffByName(row.name))||{name:row.name}, shift=allocationShiftFor(staff,iso);
         return {name:row.name,label:row.name+' · '+shift.label};
       });
       const setOptions=(select,options,preferred)=>{
@@ -1594,7 +1602,7 @@ function nightModal(iso){
     onMount:(el,close)=>{
       el.querySelector('[data-nt-save]').onclick=()=>{
         const name=el.querySelector('#ntPick').value;
-        if(name&&S.codeFor(S.staffByName(name),iso)==='UO') return UI.toast('UO is unattended off. Choose different night cover.',{type:'warn'});
+        if(name&&S.codeFor(name,iso)==='UO') return UI.toast('UO is unattended off. Choose different night cover.',{type:'warn'});
         if(name&&S.trainingFor(name,iso)) return UI.toast('This person is scheduled for training on this date. Choose different night cover.',{type:'warn'});
         S.commit(d=>{ d.unitRosters=d.unitRosters||{}; if(!d.unitRosters[start]) d.unitRosters[start]={weekStart:start,assignments:{}};
           const w=d.unitRosters[start]; w.night=w.night||{}; w.nightAuto=w.nightAuto||{};
@@ -1965,7 +1973,7 @@ function trainingImpactCard(){
   const missing=affected.filter(r=>(r.codes||[])[di]!=='TR');
   const leaveConflicts=affected.filter(r=>S.leaveFor(S.staffById(r.id)||S.staffByName(r.name),iso));
   let days=0, nights=0;(p.staff||[]).forEach(row=>{const st=S.staffById(row.id)||S.staffByName(row.name);if(!st||attendees.has(st.id)||S.leaveFor(st,iso))return;const c=(row.codes||[])[di];if(['D','DN'].includes(c))days++;if(['N','DN'].includes(c))nights++;});
-  if(manual){const st=S.staffByName(manual);nights=st&&!attendees.has(st.id)&&!S.leaveFor(st,iso)?1:0;}
+  if(manual){const st=S.staffForWho?S.staffForWho(manual,iso):S.staffByName(manual);nights=st&&!attendees.has(st.id)&&!S.leaveFor(st,iso)?1:0;}
   const needed=required(iso).day;
   if(!missing.length&&!originalNights.length&&!leaveConflicts.length&&nights>0&&days>=needed)return;
   items.push({iso,affectedNames,originalNights,leaveConflicts:leaveConflicts.map(r=>r.name),days,needed,missingNight:nights===0});
@@ -1992,7 +2000,7 @@ function paint(){ sheetSVG=null;
   wireBody();
 }
 function collision(p,si,fromDi,toDi){
-  const s=p.staff[si]; const cap=(S.staffByName(s.name)||{}).maxConsecN||3;
+  const s=p.staff[si]; const cap=((s.id!=null&&S.staffById(s.id))||S.staffByName(s.name)||{}).maxConsecN||3;
   const codes=p.staff.map(st=>st.codes.slice());
   const tmp=codes[si][toDi]; codes[si][toDi]=codes[si][fromDi]; codes[si][fromDi]=tmp;
   let run=1, i=toDi-1; while(i>=0&&codes[si][i]==='N'){ run++; i--; }
@@ -2263,7 +2271,7 @@ function weekData(){
     const mismatched=ctx.planCount>3&&raw.Parasitology&&raw['TB/Molecular']&&raw.Parasitology!==raw['TB/Molecular'];
     Object.entries(raw).forEach(([svc,name])=>{
       const r=ctx.rules[name],state=S.shiftState(name,iso);
-      const blocked=S.trainingFor(name,iso)||S.codeFor(S.staffByName(name),iso)==='UO'||state.kind==='secondcall'||(r&&r.manager&&!reserveAllowed(r,reserveCount(r,ctx)))||(mismatched&&['Parasitology','TB/Molecular'].includes(svc));
+      const blocked=S.trainingFor(name,iso)||S.codeFor(name,iso)==='UO'||state.kind==='secondcall'||(r&&r.manager&&!reserveAllowed(r,reserveCount(r,ctx)))||(mismatched&&['Parasitology','TB/Molecular'].includes(svc));
       if(!blocked)alloc[iso][svc]=name;else trainingConflicts++;
     });
     if(['training-conflict','uo-conflict'].includes(S.nightCover(iso).source))trainingConflicts++;
