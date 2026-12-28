@@ -11,6 +11,14 @@ function sourceMonth(key,population){
 function localMonth(key,population){
   return {month:key,meta:population===undefined?{}:{catchment:population},values:{},blood:{},notes:''};
 }
+function officialPopulationMonth(key,value,tab){
+  const month=sourceMonth(key);
+  month.population=value===null
+    ?{value:null,sourceCell:'B14',tab,status:'missing'}
+    :{value,sourceCell:'B14',tab,status:'stated'};
+  if(value!==null)month.meta.catchment=value;
+  return month;
+}
 
 (async()=>{
   const {w,dom,errors}=await boot('#/dash');
@@ -31,6 +39,8 @@ function localMonth(key,population){
     const source={
       '2023-01':sourceMonth('2023-01'),
       '2024-01':sourceMonth('2024-01',100000),
+      '2024-11':officialPopulationMonth('2024-11',100000,'Nov 24'),
+      '2024-12':officialPopulationMonth('2024-12',100000,'Dec 24'),
       '2025-01':sourceMonth('2025-01',102000),
       '2027-01':sourceMonth('2027-01',106000)
     };
@@ -43,9 +53,9 @@ function localMonth(key,population){
       [2026,null,false],[2027,null,false],[2028,108000,true]
     ]));
     ok(localHistory[0].population===null&&localHistory[2].population===108000,
-      'other months bound the year range but never supply an annual value; formatted January values are parsed');
+      'unverified non-January local values do not supply an annual fallback; formatted January values are parsed');
     ok(root.querySelector('[data-population-card]').textContent.includes('108,000')&&
-      root.querySelector('[data-population-card]').textContent.includes('No consecutive January population baseline is available for 2027'),
+      root.querySelector('[data-population-card]').textContent.includes('No annual population value is available for 2027'),
       'a missing consecutive baseline is explicitly unavailable, not zero');
 
     await new Promise(r=>setTimeout(r,160));
@@ -55,12 +65,15 @@ function localMonth(key,population){
       [2023,null,null,null,true],[2024,100000,null,null,true],[2025,102000,2000,2,true],
       [2026,null,null,null,false],[2027,106000,null,null,true],[2028,108000,2000,1.9,true]
     ]));
+    const januaryPreferred=history.find(row=>row.year===2024);
+    ok(januaryPreferred.population===100000&&januaryPreferred.hasJanuaryReport&&!januaryPreferred.annualFallback,
+      'a stated January baseline remains the annual anchor when later-month source rows also exist');
     const card=root.querySelector('[data-population-card]');
-    ok(card.querySelector('.cc-pop-chart svg[aria-label="Catchment population reported in January"]')&&
+    ok(card.querySelector('.cc-pop-chart svg[aria-label="Annual catchment population; January-first with consistent later-month fallback"]')&&
       card.querySelectorAll('.cc-pop-chart .path-line').length===2,
-      'the January-only chart breaks its line at missing years instead of connecting or plotting zero');
+      'the annual chart breaks its line at years with no usable baseline instead of connecting or plotting zero');
     ok(card.textContent.includes('+2,000')&&card.textContent.includes('+1.9% vs Jan 2027')&&
-      card.textContent.includes('Not recorded')&&card.textContent.includes('No January report loaded'),
+      card.textContent.includes('Not recorded')&&card.textContent.includes('No January report; no consistent later source'),
       'the table preserves missing population values and absent years as distinct states');
     const rows=Array.from(card.querySelectorAll('.cc-pop-table tbody tr'));
     const gapRow=rows.find(row=>row.querySelector('th').textContent==='Jan 2027');
@@ -94,18 +107,50 @@ function localMonth(key,population){
       '2025-01':localMonth('2025-01'),'2026-01':localMonth('2026-01')
     };},{action:'test.population.cloud-fixture',entity:'reporting'});
     const cloud={
+      '2024-08':officialPopulationMonth('2024-08',null,'Aug 24'),
+      '2024-09':officialPopulationMonth('2024-09',null,'Sep 24'),
+      '2024-10':officialPopulationMonth('2024-10',null,'Oct 24'),
+      '2024-11':officialPopulationMonth('2024-11',110745,'Nov 24'),
+      '2024-12':officialPopulationMonth('2024-12',110745,'Dec 24'),
       '2025-01':sourceMonth('2025-01'),
       '2026-01':sourceMonth('2026-01')
     };
     cloud['2025-01'].population={value:113292,status:'stated',tab:'Jan 25',cell:'B14'};
     cloud['2026-01'].population={value:115897,status:'stated',tab:'Jan 26',cell:'B14'};
+    const cloudLocalBefore=JSON.stringify(S.db().reporting.months),cloudPendingBefore=S.pendingChanges();
     ok(S.setReportVaultSource(cloud),'synthetic official monthly rows with population provenance are accepted');
     M.render(root,{});
-    const cloudHistory=M.catchmentHistory(),latest=cloudHistory[cloudHistory.length-1],cloudCard=root.querySelector('[data-population-card]');
+    const cloudHistory=M.catchmentHistory(),late2024=cloudHistory.find(row=>row.year===2024),year2025=cloudHistory.find(row=>row.year===2025),
+      latest=cloudHistory[cloudHistory.length-1],cloudCard=root.querySelector('[data-population-card]');
+    const fallbackRow=Array.from(cloudCard.querySelectorAll('.cc-pop-table tbody tr')).find(row=>row.querySelector('th').textContent==='2024 (Nov/Dec source)');
+    const nextYearRow=Array.from(cloudCard.querySelectorAll('.cc-pop-table tbody tr')).find(row=>row.querySelector('th').textContent==='Jan 2025');
+    ok(late2024&&!late2024.hasJanuaryReport&&late2024.population===110745&&late2024.annualFallback===true&&
+      late2024.annualFallbackSourceMonths.join(',')==='2024-11,2024-12'&&late2024.populationOrigin==='cloud',
+      'matching stated November and December workbook values supply a read-only 2024 annual fallback when January is absent');
+    ok(fallbackRow&&fallbackRow.querySelectorAll('td')[0].textContent==='110,745'&&
+      fallbackRow.querySelectorAll('td')[2].textContent==='Nov 24 · B14; Dec 24 · B14'&&
+      year2025.change===2547&&year2025.pct===2.3&&nextYearRow&&nextYearRow.querySelectorAll('td')[1].textContent.includes('+2,547'),
+      'the 2024 row names both late-year source tabs and the 2025 change compares against that annual fallback');
     ok(latest.population===115897&&latest.change===2605&&latest.pct===2.3&&
       cloudCard.textContent.includes('113,292')&&cloudCard.textContent.includes('115,897')&&
-      cloudCard.textContent.includes('+2,605')&&cloudCard.textContent.includes('+2.3% vs Jan 2025'),
-      'the dashboard uses population values from read-only online report rows for the annual baseline');
+      cloudCard.textContent.includes('+2,605')&&cloudCard.textContent.includes('+2.3% vs Jan 2025')&&
+      S.reportPopulation('2024-08').value===null&&S.reportPopulation('2024-08').status==='missing'&&
+      S.reportPopulation('2024-09').status==='missing'&&S.reportPopulation('2024-10').status==='missing'&&
+      JSON.stringify(S.db().reporting.months)===cloudLocalBefore&&S.pendingChanges()===cloudPendingBefore,
+      'the 2025 and 2026 January figures remain intact and blank 2024 months stay missing in the read-only view');
+    cloud['2024-12'].population.value=110746;cloud['2024-12'].meta.catchment=110746;
+    ok(S.setReportVaultSource(cloud)&&M.catchmentHistory().find(row=>row.year===2024).population===null,
+      'conflicting stated later-month values do not qualify for the annual fallback');
+    cloud['2024-12'].population.value=110745;cloud['2024-12'].meta.catchment=110745;
+    const novemberPopulation=cloud['2024-11'].population;
+    delete cloud['2024-11'].population;
+    ok(S.setReportVaultSource(cloud)&&M.catchmentHistory().find(row=>row.year===2024).population===null,
+      'a later-month value without explicit tab-and-cell provenance cannot qualify as an annual fallback');
+    cloud['2024-11'].population=novemberPopulation;
+    ok(S.setReportVaultSource(cloud),'the consistent official source fixture can be restored');
+    M.render(root,{});
+    ok(root.querySelector('[data-population-card]').textContent.includes('2024 (Nov/Dec source)'),
+      'the dashboard never labels the later-year fallback as a January report');
     ok(cloudCard.querySelector('[data-catchment-source-note]').textContent==='Official monthly report rows loaded · read only.',
       'the source footer identifies the loaded online report rows instead of claiming the protected workbook is absent');
     ok(!errors.length,'no app errors',errors.join(' | '));

@@ -1,3 +1,7 @@
+# v6.9.285
+
+- Fill the 2024 annual dashboard population from consistent, stated November/December workbook rows when January is absent. Show each contributing tab and cell, leave blank months missing, and keep the read-only source data unchanged.
+
 # v6.9.284
 
 - Read population values and B14/tab provenance from official monthly report rows across the dashboard, reports, analysis and exports; preserve blank workbook cells as explicit missing values.
