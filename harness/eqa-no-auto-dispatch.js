@@ -41,14 +41,14 @@ const autoRound=(id,program)=>({
       assert(entered,'a round with a supplied code can be explicitly recorded');
       assert.equal(entered.delivered,'','delivery date remains blank unless supplied');
       assert.equal(entered.tested,'','test date remains blank unless supplied');
-      assert(w.document.body.textContent.toLowerCase().includes('date not recorded'),
-        'waiting-time copy does not infer a dispatch age for a round without a date');
       const row=w.document.querySelector('tr[data-eqa="'+entered.id+'"]');
       assert(row,'the explicitly recorded round is visible');
+      assert(!row.textContent.includes(DATE),'the undated round row does not borrow the device date');
       row.click();
       await new Promise(resolve=>setTimeout(resolve,80));
-      assert(w.document.querySelector('.drawer[role="dialog"]')?.textContent.includes('Dispatch date not recorded'),
-        'round details do not display the device date as dispatch evidence');
+      const details=w.document.querySelector('.drawer[role="dialog"]');
+      assert(details?.textContent.includes('Dispatch date not recorded')&&!/\d+ days since dispatch/.test(details?.textContent||''),
+        'round details do not infer a dispatch age without a recorded date');
     }finally{dom.window.close();}
   }
   {

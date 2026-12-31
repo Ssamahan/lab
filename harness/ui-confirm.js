@@ -41,6 +41,17 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   assert.equal(await result,false,'programmatic close resolves false');
   await released();
 
+  let drawerDismiss;
+  w.LS.ui.drawer({title:'Drawer dismissal test',body:'<p>Test drawer</p>',onMount:(panel,close)=>{drawerDismiss=close;}});
+  await wait(20);
+  assert(d.querySelector('#layer .drawer'),'drawer is mounted');
+  assert(d.body.classList.contains('modal-open'),'drawer participates in the shared layer guard');
+  drawerDismiss();
+  await wait(220);
+  assert.equal(d.querySelectorAll('#layer .drawer').length,0,'onMount dismissal removes the drawer');
+  assert(!d.body.classList.contains('modal-open'),'drawer dismissal releases the layer guard');
+  assert(!d.body.classList.contains('scroll-lock'),'drawer dismissal releases the page scroll lock');
+
   d.getElementById('userBtn').click();
   await wait(20);
   d.querySelector('#layer [data-logout]').click();

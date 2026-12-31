@@ -79,8 +79,13 @@ let lockCount=0;
 function lockScroll(){ lockCount++; document.body.classList.add('scroll-lock'); document.documentElement.classList.add('scroll-lock'); }
 function unlockScroll(){ lockCount=Math.max(0,lockCount-1); if(!lockCount){ document.body.classList.remove('scroll-lock'); document.documentElement.classList.remove('scroll-lock'); } }
 UI.unlockScroll=function(){ lockCount=0; document.body.classList.remove('scroll-lock'); document.documentElement.classList.remove('scroll-lock'); };
-function pushLayer(fn){ layers.push(fn); document.body.style.overflow='hidden'; lockScroll(); }
-function popLayer(){ const fn=layers.pop(); if(fn) fn(); unlockScroll(); if(!layers.length) document.body.style.overflow=''; }
+function notifyLayerChange(){ try{ document.dispatchEvent(new CustomEvent('ls:layerchange')); }catch(e){} }
+function pushLayer(fn){ layers.push(fn); document.body.style.overflow='hidden'; document.body.classList.add('modal-open'); lockScroll(); }
+function popLayer(){
+  const fn=layers.pop(); if(fn) fn(); unlockScroll();
+  if(!layers.length){ document.body.style.overflow=''; document.body.classList.remove('modal-open'); notifyLayerChange(); }
+}
+function dismissLayer(close){ if(layers[layers.length-1]===close) popLayer(); }
 UI.closeTop=()=>{ if(layers.length) popLayer(); };
 /* Every [data-close] closes the top layer — the X, footer buttons and any button
    rendered later into a modal or drawer. Bound per surface (below) *and*
@@ -102,7 +107,12 @@ document.addEventListener('click',e=>{
   e.preventDefault(); e.stopPropagation();
   popLayer();
 },true);
-UI.closeAll=()=>{ while(layers.length){ const fn=layers.pop(); if(fn) fn(); } UI.unlockScroll(); document.body.style.overflow=''; };
+UI.closeAll=()=>{
+  const hadLayers=layers.length>0||document.body.classList.contains('modal-open');
+  while(layers.length){ const fn=layers.pop(); if(fn) fn(); }
+  UI.unlockScroll(); document.body.style.overflow=''; document.body.classList.remove('modal-open');
+  if(hadLayers) notifyLayerChange();
+};
 document.addEventListener('keydown',e=>{ if(e.key==='Escape' && layers.length){ e.preventDefault(); popLayer(); } });
 /* A layer must never survive a navigation or a bfcache restore. */
 window.addEventListener('pagehide',()=>UI.unlockScroll());
@@ -140,12 +150,13 @@ UI.drawer=function(o){
     +(o.foot?'<div class="drawer-foot">'+o.foot+'</div>':'')+'</div>');
   host.appendChild(scrim); host.appendChild(panel);
   const close=()=>{ panel.style.animation='none'; panel.style.transform='translateX(24px)'; panel.style.opacity='0'; panel.style.transition='all .18s ease'; scrim.style.opacity='0'; scrim.style.transition='opacity .18s'; setTimeout(()=>{ scrim.remove(); panel.remove(); restoreFocus(returnFocus); }, 180); };
+  const dismiss=()=>dismissLayer(close);
   scrim.onclick=()=>popLayer();
-  pushLayer(()=>{ close(); });
+  pushLayer(close);
   bindClose(panel);
   trap(panel);
-  if(o.onMount) setTimeout(()=>{ bindClose(panel); o.onMount(panel,close); },0);
-  return {panel, close:()=>popLayer()};
+  if(o.onMount) setTimeout(()=>{ bindClose(panel); o.onMount(panel,dismiss); },0);
+  return {panel, close:dismiss};
 };
 UI.modal=function(o){
   const returnFocus=document.activeElement;
@@ -163,12 +174,13 @@ UI.modal=function(o){
      promise (and whatever is waiting on it, such as a sync) open for ever. */
   let closed=false;
   const close=()=>{ if(closed) return; closed=true; wrap.style.opacity='0'; wrap.style.transition='opacity .16s'; setTimeout(()=>{ wrap.remove(); restoreFocus(returnFocus); },160); if(o.onClose) try{ o.onClose(); }catch(e){} };
+  const dismiss=()=>dismissLayer(close);
   wrap.addEventListener('mousedown',e=>{ if(e.target===wrap) popLayer(); });
   pushLayer(close);
   bindClose(wrap);
   trap(wrap);
-  if(o.onMount) setTimeout(()=>{ bindClose(wrap); o.onMount(wrap,close); },0);
-  return {el:wrap, close:()=>popLayer()};
+  if(o.onMount) setTimeout(()=>{ bindClose(wrap); o.onMount(wrap,dismiss); },0);
+  return {el:wrap, close:dismiss};
 };
 UI.confirm=function(o){
   return new Promise(res=>{

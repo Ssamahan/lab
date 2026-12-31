@@ -4312,7 +4312,7 @@ S.onDuty=function(iso){
   return S.activeStaff().map(s=>({staff:s, state:S.shiftState(s,iso)})).filter(x=>S.isOnDuty(x.staff,iso))
     .filter(x=>{
       /* A legacy name-only plan, or an imported duplicate staff row, must not count
-         the same printable roster name twice or trigger the over-five review. */
+         the same printable roster name twice or trigger the 2C review. */
       const key=staffNameKey(x.staff.name); if(!key||seenNames.has(key)) return false;
       seenNames.add(key); return true;
     })

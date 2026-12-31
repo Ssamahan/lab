@@ -773,7 +773,7 @@ function weekView(){
   const uo=(iso,name)=>S.codeFor(name,iso)==='UO';
   /* the weekend and a public holiday are one duty for the whole unit, so an empty
      bench there is not an empty slot — it is the rule */
-  const excess=dates.filter(iso=>dutyContext(iso).duty.length>5);
+  const excess=dates.filter(iso=>needsSecondCallReview(iso));
   const unstaffed=dates.filter(iso=>!weekendish(iso))
     .reduce((a,iso)=>a+svcs.filter(sv=>!cellStaff(iso,sv.name)||S.trainingFor(cellStaff(iso,sv.name),iso)||uo(iso,cellStaff(iso,sv.name))).length,0);
   const conflicts=[], breaches=[];
@@ -862,7 +862,7 @@ function weekView(){
   const load={};
   dates.forEach(iso=>svcs.forEach(sv=>{ const n=cellStaff(iso,sv.name); if(n&&!S.trainingFor(n,iso)&&!uo(iso,n)) load[n]=(load[n]||0)+1; }));
   const maxLoad=Math.max.apply(null,Object.values(load).concat([1]));
-  return (excess.length?'<div class="hint" role="status"><b>Too many day staff — review 2C:</b> '+excess.map(d=>U.esc(U.fmtDate(d))).join(', ')+'. Auto-allocation skips these dates until the working plan is reviewed; saved assignments remain unchanged.</div>':'')+'<div class="row between wrap gap-sm weekly-toolbar">'
+  return (excess.length?'<div class="hint" role="status"><b>More than six non-reserve day staff — review 2C:</b> '+excess.map(d=>U.esc(U.fmtDate(d))).join(', ')+'. Auto-allocation skips these dates until the working plan is reviewed; saved assignments remain unchanged.</div>':'')+'<div class="row between wrap gap-sm weekly-toolbar">'
     +'<div class="seg"><button data-wknav="-1" aria-label="Previous week">'+UI.ic('chevron-left',14)+'</button><button data-wknav="0" style="font-family:var(--font-mono);font-size:11px;min-width:150px">'+U.esc(weekNavLabel(start))+'</button><button data-wknav="1" aria-label="Next week">'+UI.ic('chevron-right',14)+'</button></div>'
     +'<div class="weekly-toolbar-actions"><div class="weekly-status"><span class="pill '+(conflicts.length?'amber':'teal')+'">'+conflicts.length+' allocation conflict'+(conflicts.length===1?'':'s')+'</span>'
     +'<span class="pill '+(breaches.length?'rose':'teal')+'">'+breaches.length+' rule '+(breaches.length===1?'breach':'breaches')+'</span>'
@@ -931,7 +931,7 @@ function postsCard(){
       +(who?'<span class="pill teal" title="'+U.esc(who)+'">'+U.esc(U.givenName(who))+'</span>':'<span class="pill '+(post.reservePost?'gold':'rose')+'">open</span>')
       +'</div>';
   }).join('');
-  return UI.card({title:'Posting today',sub:postModeLabel(n),icon:'layout-grid',
+  return UI.card({title:'Posting today',sub:postModeLabel(n,core.length),icon:'layout-grid',
     tools:'<button class="btn xs" data-post-model>'+UI.ic('settings-2',12)+'Model</button>',
     body:rows
       +'<div class="hint" style="margin-top:8px">'+(n<=3
@@ -965,7 +965,7 @@ function postModelModal(){
       +field('pmSplit','Phlebotomy and haematology split at',m.splitManyAt,2,20)
       +field('pmBioSer','Biochemistry + serology merge below',m.mergeBioSerBelow,2,20)
       +'</div>'
-      +'<div class="hint" style="margin-top:12px">Three or fewer day staff (including the manager): Phlebotomy + Haematology + Parasitology and Biochemistry + Serology + TB. Reception can join Parasitology only at two or fewer. Other thresholds below count non-reserve staff.</div>'
+      +'<div class="hint" style="margin-top:12px">Three or fewer day staff (including the manager): Phlebotomy + Haematology + Parasitology and Biochemistry + Serology + TB. Reception can join Parasitology only at two or fewer. The five/six split thresholds count non-reserve staff; reserve staff remain candidates only when their reserve limits allow.</div>'
       +'<div class="hint" style="margin-top:8px">A post is one person covering every bench in it. Existing manual assignments remain for review.</div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-pm-save>'+UI.ic('check',15)+'Save model</button>',
     onMount:(el,close)=>{
@@ -1491,8 +1491,9 @@ function altUsedThisMonth(name, bench, monthKey){
 }
 /* Posts combine benches by available day staff. On three or fewer (including
    reserve staff), Phlebotomy + Hematology cover Parasitology and Bio + Serology
-   cover TB. Reception can share Parasitology only at two or fewer. Larger days
-   pair Parasitology with TB and retain the configurable split and Bio/Ser thresholds for non-reserve staff. */
+   cover TB. Reception can share Parasitology only at two or fewer. Larger-day
+   thresholds count non-reserve staff: five keep Bio and Serology separate, while
+   six also split Phlebotomy and Hematology. */
 const POST_BASE=[
   {key:'REC', services:['Reception']},
   {key:'PHL', services:['Phlebotomy']},
@@ -1502,6 +1503,7 @@ const POST_BASE=[
   {key:'PBT', services:['Parasitology','TB/Molecular']}
 ];
 const POST_DEFAULTS={splitManyAt:6, mergeBioSerBelow:5, mergeReceptionBelow:4};
+const MAX_CORE_DAY_STAFF_BEFORE_2C_REVIEW=6;
 function postModel(){
   const st=(S.settings&&S.settings())||{};
   const m=Object.assign({},POST_DEFAULTS,st.rosterModel||{});
@@ -1539,8 +1541,9 @@ function postGroupsFor(n,coreCount){
     if(bio&&reg.includes('TB/Molecular')) bio.services.push('TB/Molecular');
     if(n<=2) merge(['REC','PHL+HAE+PBT']);
   } else {
-  if((coreCount==null?n:coreCount)<m.splitManyAt) merge(['PHL','HAE']);
-  if((coreCount==null?n:coreCount)<m.mergeBioSerBelow) merge(['BIO','SER']);            /* one person does both */
+    const staffed=coreCount==null?n:coreCount;
+    if(staffed<m.splitManyAt) merge(['PHL','HAE']);
+    if(staffed<m.mergeBioSerBelow) merge(['BIO','SER']);            /* one person does both */
   }
   return groups.map(g=>Object.assign({},g,{
     label:postLabel(g.services),
@@ -1548,13 +1551,13 @@ function postGroupsFor(n,coreCount){
     reservePost: n<=m.reserveMax && g.services.indexOf('Biochemistry')>=0 && g.services.indexOf('Serology')>=0
   }));
 }
-function postModeLabel(n){
-  const m=postModel();
+function postModeLabel(n,coreCount){
+  const m=postModel(), staffed=coreCount==null?n:coreCount;
   if(n<=m.reserveMax) return 'Very few · '+n+' on day duty';
   if(n<=3) return 'Few · '+n+' on day duty';
-  if(n<m.mergeBioSerBelow) return 'Short · '+n+' on duty';
-  if(n<m.splitManyAt) return 'Full · '+n+' on duty';
-  return 'Many · '+n+' on duty, phlebotomy and haematology split';
+  if(staffed<m.mergeBioSerBelow) return 'Short · '+staffed+' non-reserve staff';
+  if(staffed<m.splitManyAt) return 'Full · '+staffed+' non-reserve staff';
+  return 'Many · '+staffed+' non-reserve staff, phlebotomy and haematology split';
 }
 /* Everyone on duty that day, split so the reserve is never counted as "cover" when
    deciding whether the unit is short-staffed. */
@@ -1568,6 +1571,12 @@ function dutyContext(iso){
   const nightOnly=all.filter(x=>x.kind==='night').map(x=>x.staff);
   const core=duty.filter(s=>!(rules[s.name]||{}).reserve);
   return {duty, core, nightOnly, alone:core.length<=1, planCount:duty.length, rules};
+}
+/* The manager is counted in total day duty for the short-staff combinations, but
+   reserve staff (including Kelvin) do not consume core capacity. Above six core
+   staff, ask for the existing 2C review before auto-allocation. */
+function needsSecondCallReview(iso){
+  return dutyContext(iso).core.length>MAX_CORE_DAY_STAFF_BEFORE_2C_REVIEW;
 }
 /* A new technologist inside their first thirty days follows the orientation rota
    instead of taking a normal post. */
@@ -1623,14 +1632,14 @@ function autoAllocate(){
   const start=weekStart(), dates=S.weekDates(start), mkOf=String(start).slice(0,7);
   const rules=benchPlan();
   let posts=0, servicesFilled=0, skipped=0, reservePosts=0, cleared=0, split=0, weekendCleared=0, weekendKept=0;
-  const openNames=[], overLimit=dates.filter(iso=>dutyContext(iso).duty.length>5);
+  const openNames=[], overLimit=dates.filter(iso=>needsSecondCallReview(iso));
   S.commit(d=>{
     d.unitRosters=d.unitRosters||{}; if(!d.unitRosters[start]) d.unitRosters[start]={weekStart:start,assignments:{}};
     const w=d.unitRosters[start];
     w.overrides=w.overrides||{}; w.auto=w.auto||{};
     const altTally={};
     dates.forEach(iso=>{
-      if(overLimit.includes(iso)) return; /* review 2C before generating; preserve existing allocations */
+      if(overLimit.includes(iso)) return; /* review 2C above six non-reserve day staff; preserve existing allocations */
       /* ——— a Saturday, a Sunday or a public holiday ———
          The plan carries one duty for the whole unit, so the service grid is left
          blank: whoever the plan puts on the day works the unit, and the day is
@@ -1696,6 +1705,8 @@ function autoAllocate(){
         if(post.services.length>1) split++;
       };
       const freePool=()=>{ const used=held(); return duty.filter(x=>used.indexOf(x.name)<0); };
+      /* Kelvin remains in the candidate pool, but his reserve limit blocks him once
+         more than two other staff are on duty; do not hard-code him out by name. */
       const mayBeOnPlan=x=>reserveAllowed(rules[x.name]||{},reserveCount(rules[x.name],{duty,core}));
       const couldCover=(x,post)=>mayBeOnPlan(x)&&post.services.every(b=>gateFor(x.name,b).ok);
       const openPost=g=>g.services.some(b=>!placedOn(b));
@@ -2280,7 +2291,7 @@ function weekData(){
   dates.forEach(iso=>{ const n=S.nightCover(iso).name; if(n) night[iso]=n; });
   dates.forEach(iso=>{ const d=dayDutyOf(iso); if(d.length) day[iso]=d; if(weekendish(iso)) weekend[iso]=weekendLabel(iso); });
   const wRec=(S.db().unitRosters||{})[start]||{};
-  return {weekStart:start,dates,services:rosterServices(),alloc,night,dayDuty:day,weekend,displayHolidays,trainingConflicts,overLimit:dates.filter(iso=>dutyContext(iso).duty.length>5),temperature:temperatureWeek(dates,alloc),
+  return {weekStart:start,dates,services:rosterServices(),alloc,night,dayDuty:day,weekend,displayHolidays,trainingConflicts,overLimit:dates.filter(iso=>needsSecondCallReview(iso)),temperature:temperatureWeek(dates,alloc),
     overrides:wRec.overrides||{},orientation:wRec.orientation||{},planLabel:planMonthLabel(dates)};
 }
 /* Kept as the one call the sheet builders use; the plan does the deciding. */
@@ -2328,7 +2339,8 @@ async function publishMonth(){
 function revisionModal(){
  if(!LS.auth.guard('edit'))return;const p=plan(),key=mk;if(!p)return;
  const prior=p.meta&&p.meta.revisions||[];
- UI.modal({title:'Working-plan revision details',sub:'Record the actual revision date and reason. This does not change any shifts or publish the plan.',body:(prior.length?'<div class="hint">'+prior.map(r=>U.esc(r.date)+' · '+U.esc(r.reason)+(r.detail?' — '+U.esc(r.detail):'')).join('<br>')+'</div>':'')+'<div class="form-grid"><div class="field"><label>Revision date</label><input class="input" type="date" id="revisionDate" value="'+U.todayISO()+'"></div><div class="field"><label>Reason</label><select class="select" id="revisionReason"><option>Training requiring multiple staff</option><option>Sick leave</option><option>Other leave</option><option>Staffing change</option><option>Service coverage</option><option>Other</option></select></div><div class="field span2"><label>Details (optional)</label><input class="input" id="revisionDetail" maxlength="120" placeholder="Explain the reason"></div></div>',foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-revision-save>Record revision</button>',onMount:(el,close)=>{el.querySelector('[data-revision-save]').onclick=()=>{if(!LS.auth.guard('edit'))return;const date=el.querySelector('#revisionDate').value,reason=el.querySelector('#revisionReason').value,detail=el.querySelector('#revisionDetail').value.trim();if(!date||!reason)return UI.toast('Enter a date and reason',{type:'warn'});const current=S.db().workingPlans&&S.db().workingPlans[key]&&S.db().workingPlans[key].primary;if(!current||current!==p)return UI.toast('Plan changed; reopen revision details',{type:'warn'});S.commit(d=>{const m=d.workingPlans[key].primary.meta=d.workingPlans[key].primary.meta||{};m.revisions=m.revisions||[];m.revisions.push({date,reason,detail,by:LS.auth.user.name,recordedAt:U.nowISO()});m.revised=true;},{action:'roster.revision',entity:'workingPlans',entityId:key,detail:'Revision '+date+' · '+reason+(detail?' · '+detail:'')});close();paint();UI.toast('Revision details recorded; sync pending',{type:'ok'});};}});
+ // Sync can replace the plan object while this metadata-only form is open; append to the current plan when saving.
+ UI.modal({title:'Working-plan revision details',sub:'Record the actual revision date and reason. This does not change any shifts or publish the plan.',body:(prior.length?'<div class="hint">'+prior.map(r=>U.esc(r.date)+' · '+U.esc(r.reason)+(r.detail?' — '+U.esc(r.detail):'')).join('<br>')+'</div>':'')+'<div class="form-grid"><div class="field"><label>Revision date</label><input class="input" type="date" id="revisionDate" value="'+U.todayISO()+'"></div><div class="field"><label>Reason</label><select class="select" id="revisionReason"><option>Training requiring multiple staff</option><option>Sick leave</option><option>Other leave</option><option>Staffing change</option><option>Service coverage</option><option>Other</option></select></div><div class="field span2"><label>Details (optional)</label><input class="input" id="revisionDetail" maxlength="120" placeholder="Explain the reason"></div></div>',foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-revision-save>Record revision</button>',onMount:(el,close)=>{el.querySelector('[data-revision-save]').onclick=()=>{if(!LS.auth.guard('edit'))return;const date=el.querySelector('#revisionDate').value,reason=el.querySelector('#revisionReason').value,detail=el.querySelector('#revisionDetail').value.trim();if(!date||!reason)return UI.toast('Enter a date and reason',{type:'warn'});const current=S.db().workingPlans&&S.db().workingPlans[key]&&S.db().workingPlans[key].primary;if(!current)return UI.toast('The working plan was removed; reopen revision details',{type:'warn'});S.commit(d=>{const latest=d.workingPlans[key]&&d.workingPlans[key].primary;if(!latest)return;const m=latest.meta=latest.meta||{};m.revisions=m.revisions||[];m.revisions.push({date,reason,detail,by:LS.auth.user.name,recordedAt:U.nowISO()});m.revised=true;},{action:'roster.revision',entity:'workingPlans',entityId:key,detail:'Revision '+date+' · '+reason+(detail?' · '+detail:'')});close();paint();UI.toast('Revision details recorded; sync pending',{type:'ok'});};}});
 }
 async function generateMonth(){
   if(!LS.auth.can('edit')&&!LS.auth.guard('roster_generate')) return;

@@ -1,3 +1,10 @@
+# v6.9.288
+
+- Improve monthly Working Plan exports: list every public holiday by date in chronological order, remove the “Before employment” legend key without changing BE hatch cells, add breathing room before sign-off, and enlarge the SVG/XLSX signature text.
+- Review Auto-allocate dates only when more than six non-reserve day staff are on duty; keep reserve eligibility rules and existing manual assignments intact.
+- Add year-by-year gaps between completed registry sessions as a separate training-history analysis; clarify that the live FIFO wait still follows qualifying external turns.
+- Queue remote-refresh redraws until open dialogs and form fields are released, and record revision metadata against the latest synced working plan.
+
 # v6.9.287
 
 - Show one FIFO row per active staff identity when the register contains alias IDs; combine qualifying history across those IDs and keep duplicate same-session rows from inflating turns.

@@ -1112,29 +1112,14 @@ SY.secureAdminSync=token=>guardedAdminSync(token,false);
 /* Staged only: never fall back to legacy RPCs, and never trust their revision baseline. */
 SY.secureMfaAdminSync=token=>guardedAdminSync(token,true);
 
-/* A pulled change should be on screen at once — but never under the user's fingers.
-   If a field has focus, the redraw waits for the field to lose it. */
-let pendingRender=false;
-function editable(el){
-  if(!el) return false;
-  const t=(el.tagName||'').toLowerCase();
-  return t==='input'||t==='textarea'||t==='select'||el.isContentEditable;
-}
+/* A pulled change refreshes the shell through the same guard as other store changes:
+   redraw immediately when safe, or after an active dialog / form field is released. */
 function refreshScreen(){
   if(typeof document==='undefined') return;
   try{
-    const active=document.activeElement;
-    if(editable(active)){ pendingRender=true; return; }
-    if(document.body.classList.contains('modal-open')) return;   // do not fight a dialog
-    if(window.LS&&LS.shell&&LS.shell.route) LS.shell.route({keepScroll:true});
+    if(window.LS&&LS.shell&&LS.shell.refresh) LS.shell.refresh();
+    else if(window.LS&&LS.shell&&LS.shell.route) LS.shell.route({keepScroll:true});
   }catch(e){}
-}
-if(typeof document!=='undefined'){
-  document.addEventListener('focusout',()=>{
-    if(!pendingRender) return;
-    pendingRender=false;
-    setTimeout(()=>{ if(!editable(document.activeElement)) refreshScreen(); },60);
-  },true);
 }
 SY.applyRemote=applyRemote;
 
