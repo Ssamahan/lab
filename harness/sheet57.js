@@ -117,8 +117,10 @@ const tick=ms=>new Promise(r=>setTimeout(r,ms));
   ok(S.dutyKeyOf(S.staffById('s9'))==='safetyOfficer','and so is his');
 
   /* ── 5 · the screen says the same thing ───────────────────────────── */
-  await go('#/roster'); await tick(320);
-  doc.querySelector('[data-view="grid"]').click(); await tick(360);
+  /* Use the same stored plan fixture as the sheet checks above. The machine's
+     current month may have no plan, so the default route can otherwise test an
+     empty-state message instead of the roster cells. */
+  await go('#/roster?month=2026-11&tab=grid'); await tick(320);
   const cells=[...doc.querySelectorAll('#roBody td.staff-cell')].map(td=>td.textContent.replace(/\s+/g,' '));
   ok(cells.some(t=>/Lab Quality Manager/.test(t)),'the working plan prints Jean Paul’s post');
   ok(cells.some(t=>/Lab Safety Officer/.test(t)),'and Dieudonné’s');
