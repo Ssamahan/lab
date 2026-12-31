@@ -46,7 +46,7 @@ const CODE={
 SH.codes=Object.keys(CODE);
 /* printed register order: shifts, rest, leave, then the rest */
 SH.keyOrder=['D','N','DN','2C','OFF','UO','RBW','AL','ML','SL','CL','AA','TR','W','ABS','H'].filter(c=>CODE[c]);
-SH.keyOrder=SH.keyOrder.concat(SH.codes.filter(c=>SH.keyOrder.indexOf(c)<0));
+SH.keyOrder=SH.keyOrder.concat(SH.codes.filter(c=>SH.keyOrder.indexOf(c)<0)).filter(c=>c!=='BE'); // BE stays hatched in the grid, not in the key.
 const styleOf=c=>CODE[c]||null;
 SH.styleOf=styleOf;
 
@@ -367,6 +367,17 @@ SH.monthlySVG=function(plan,opts){
     });
   })();
   const cols=monthCols(plan);
+  const holidayEntries=cols.filter(c=>c.holiday).sort((a,b)=>a.iso.localeCompare(b.iso));
+  const holidayLabels=holidayEntries.map(c=>c.holiday+' — '+U.fmtDate(c.iso));
+  const HOLIDAY_SIZE=22, HOLIDAY_SEPARATOR='   ·   ';
+  const holidayLines=[];
+  holidayLabels.forEach(label=>{
+    const last=holidayLines.length-1;
+    const next=last<0?label:holidayLines[last]+HOLIDAY_SEPARATOR+label;
+    if(last>=0&&textW(next,HOLIDAY_SIZE)>W-pad*2-32) holidayLines.push(label);
+    else if(last>=0) holidayLines[last]=next;
+    else holidayLines.push(label);
+  });
   /* The names sit over 560 px and the day columns take everything else: the
      register was drawn with a 700 px label column, which left a band of white
      between the last letter of a name and the first of the month and squeezed the
@@ -400,8 +411,7 @@ SH.monthlySVG=function(plan,opts){
      before a heading, 30 px below it to the keys, 34 px below it to the contacts. */
   const RULE=18;                            /* the gold rule under the grid */
   const GRID_GAP=RULE+4+22+19;              /* rule, 22 px of air, the heading's cap height */
-  const SIG_GAP=18;
-  const SIG_BLOCK=18+2+28+26+12+26+8;      /* the signature block: rule, label, name, post */
+  const SIG_GAP=52;                         /* 34 px more breathing room after staff contacts */
   /* The block and the pitch are never pulled apart: the air between two rows stays at
      13 px, and a list that must take more of the page takes it by growing its blocks.
      What the compact rows leave over after the legend has been brought up to the grid
@@ -588,8 +598,17 @@ SH.monthlySVG=function(plan,opts){
   });
   const keysBottom=keysTop+(KEY_ROWS-1)*KEY_PITCH+KEY_H;
 
+  /* Public holidays replace the old hatched Before employment key. Sort by the
+     calendar date, keep each date attached to its name, and wrap only between entries. */
+  if(holidayLines.length){
+    const holidayHeadY=keysBottom+42;
+    g+=text(pad,holidayHeadY,'Public holidays:',{size:26,weight:700,fill:'#12203C'});
+    const holidayFirstY=holidayHeadY+32, holidayLineH=28;
+    holidayLines.forEach((entryLine,i)=>g+=text(pad+16,holidayFirstY+i*holidayLineH,entryLine,
+      {size:fitSize(entryLine,W-pad*2-32,HOLIDAY_SIZE,18),fill:'#8C2338'}));
+    y=holidayFirstY+(holidayLines.length-1)*holidayLineH+46;
+  } else y=keysBottom+42;
   /* staff contacts */
-  y=keysBottom+42;                          /* clear of the last key block, as before */
   g+=text(pad,y,'Staff contacts:',{size:26,weight:700,fill:'#12203C'});
   const contactTop=y+34;
   /* contact cards: name + number, two columns, gold left bar — measured off the
@@ -683,19 +702,18 @@ SH.monthlySVG=function(plan,opts){
     ['Verified by:',s.verified||'',s.verifiedRole||'Clinical Director'],
     ['Approved by:',s.approved||'',s.approvedRole||'Human Resources Officer']
   ];
-  /* The three signatures are set at the size of the names in the staff contacts
-     above them, not at a footnote size: the block is what makes the sheet a
-     document, and it was printed smaller than the register it signs. The three
-     lines are fitted to the column so a long name or post can never run into the
-     next signature. */
+  /* The sign-off is intentionally set larger than the contacts: it is the part
+     that makes this a document, not a footnote. Each line is fitted to its column
+     so a long name or post cannot run into the next signatory. */
   const sigW=(W-pad*2)/3-40;
-  const sigSize=Math.max(24,contactNameSize);
+  const sigSize=Math.max(32,contactNameSize);
   sigs.forEach(([label,name,role],i)=>{
     const x=pad+i*((W-pad*2)/3);
-    /* one size for the whole block, the size of the names above it */
-    const labelSize=fitSize(label,sigW,sigSize,22);
-    const nameSize=fitSize(name,sigW,sigSize,22);
-    const roleSize=fitSize(role,sigW,sigSize,22);
+    /* Signatories are deliberately larger than the roster/contact text; a long
+       label or name can yield slightly, but nothing drops below a readable 26 px. */
+    const labelSize=fitSize(label,sigW,sigSize,26);
+    const nameSize=fitSize(name,sigW,sigSize,26);
+    const roleSize=fitSize(role,sigW,sigSize,26);
     /* at the contacts' size the three lines need the leading to go with it: a
        34 px name sits on 39, and the role under it on 36 more */
     const lead=Math.round(sigSize*1.14), roleLead=Math.round(sigSize*1.12);
@@ -1202,7 +1220,7 @@ SH.weeklySVG=function(data,opts){
   g+=text(W/2,372,title,{size:42,weight:700,anchor:'middle',fill:'#12203C'});
   g+=rect(pad,398,W-pad*2,2,C.goldLine);
   g+=rect(pad,408,W-pad*2,6,C.goldLine);
-  if(data.overLimit&&data.overLimit.length) g+=text(pad,435,'More than five day staff: review 2C on '+data.overLimit.join(', ')+'.',{size:19,weight:700,fill:'#A93A47'});
+  if(data.overLimit&&data.overLimit.length) g+=text(pad,435,'More than six non-reserve day staff: review 2C on '+data.overLimit.join(', ')+'.',{size:19,weight:700,fill:'#A93A47'});
 
   /* header: navy label block + two light rows of day then date, weekends in cream */
   g+=rect(pad,top,labelW,headH,C.band);
@@ -1429,13 +1447,16 @@ SH.zip=zip;
 const STYLES='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 +'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
 +'<numFmts count="0"/>'
-+'<fonts count="6">'
++'<fonts count="9">'
 +'<font><sz val="10"/><name val="Calibri"/><color rgb="FF1B2433"/></font>'
 +'<font><b/><sz val="18"/><name val="Georgia"/><color rgb="FF12203C"/></font>'
 +'<font><b/><sz val="10"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font>'
 +'<font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF12203C"/></font>'
 +'<font><b/><sz val="11"/><name val="Calibri"/><color rgb="FF12203C"/></font>'
 +'<font><i/><sz val="8"/><name val="Calibri"/><color rgb="FF6B7280"/></font>'
++'<font><b/><sz val="12"/><name val="Calibri"/><color rgb="FF12203C"/></font>'
++'<font><b/><sz val="16"/><name val="Calibri"/><color rgb="FF12203C"/></font>'
++'<font><sz val="11"/><name val="Calibri"/><color rgb="FF5B6474"/></font>'
 +'</fonts>'
 +'<fills count="9">'
 +'<fill><patternFill patternType="none"/></fill>'
@@ -1453,7 +1474,7 @@ const STYLES='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 +'<border><left style="thin"><color rgb="FFC9CFDA"/></left><right style="thin"><color rgb="FFC9CFDA"/></right><top style="thin"><color rgb="FFC9CFDA"/></top><bottom style="thin"><color rgb="FFC9CFDA"/></bottom><diagonal/></border>'
 +'</borders>'
 +'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-+'<cellXfs count="16">'
++'<cellXfs count="19">'
 +'<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'                                            // 0 plain
 +'<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' // 1 title
 +'<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>' // 2 band header
@@ -1470,6 +1491,9 @@ const STYLES='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 +'<xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1"/>' // 13 footnote
 +'<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>' // 14 wrapped weekly names
 +'<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>' // 15 wrapped weekly nights
++'<xf numFmtId="0" fontId="6" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>' // 16 signatory label
++'<xf numFmtId="0" fontId="7" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>' // 17 signatory name
++'<xf numFmtId="0" fontId="8" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>' // 18 signatory role
 +'</cellXfs>'
 +'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
 +'</styleSheet>';
@@ -1541,6 +1565,9 @@ SH.xlsx=workbookFile;
 SH.monthlyXLSX=function(plan){
   const s=LS.store.settings();
   const cols=monthCols(plan);
+  const holidayEntries=cols.filter(c=>c.holiday).sort((a,b)=>a.iso.localeCompare(b.iso));
+  const holidayMergeRows=[];
+  const signatureMergeRows=[];
   const rows=plan.staff||[];
   const nCols=cols.length+1;
   const out=[];
@@ -1571,13 +1598,20 @@ SH.monthlyXLSX=function(plan){
   out.push({cells:[]});
   out.push({cells:[{c:0,v:'Keys',s:1}]});
   SH.keyOrder.forEach((c,i)=>{
-    const row=Math.floor(i/4), col=i%4;
-    if(!out[out.length-1+0]) {}
-    const idx=out.length;
+    const col=i%4;
     if(col===0) out.push({cells:[]});
     const target=out[out.length-1];
     target.cells[col]={c:col,v:CODE[c].key,s:0};
   });
+  if(holidayEntries.length){
+    out.push({cells:[]});
+    out.push({cells:[{c:0,v:'Public holidays',s:1}]});
+    holidayMergeRows.push(out.length);
+    holidayEntries.forEach(entry=>{
+      out.push({h:20,cells:[{c:0,v:entry.holiday+' — '+U.fmtDate(entry.iso),s:0}]});
+      holidayMergeRows.push(out.length);
+    });
+  }
   out.push({cells:[]});
   out.push({cells:[{c:0,v:'Staff contacts',s:1}]});
   rows.forEach((r,i)=>{
@@ -1589,10 +1623,29 @@ SH.monthlyXLSX=function(plan){
   });
   out.push({cells:[]});
   (plan.meta&&Array.isArray(plan.meta.revisions)?plan.meta.revisions:[]).forEach(r=>out.push({cells:[{c:0,v:'Revision '+(r.date||'date not recorded')+' · '+(r.reason||'reason not recorded')+(r.detail?' — '+r.detail:''),s:0}]}));
-  out.push({cells:[{c:0,v:'Prepared by: '+(s.prepared||''),s:3},{c:2,v:'Verified by: '+(s.verified||''),s:3},{c:4,v:'Approved by: '+(s.approved||''),s:3}]});
-  out.push({cells:[{c:0,v:(s.preparedRole||'')+' · '+(s.verifiedRole||'')+' · '+(s.approvedRole||''),s:13}]});
+  out.push({cells:[]});                         /* breathing room before sign-off */
+  const sigs=[
+    ['Prepared by:',s.prepared||'',s.preparedRole||'Laboratory Manager'],
+    ['Verified by:',s.verified||'',s.verifiedRole||'Clinical Director'],
+    ['Approved by:',s.approved||'',s.approvedRole||'Human Resources Officer']
+  ];
+  const sigGroups=[0,1,2].map(i=>{
+    const start=Math.floor(i*nCols/3), end=Math.max(start,Math.floor((i+1)*nCols/3)-1);
+    return {start,end};
+  });
+  [
+    {h:22,cells:sigs.map((sig,i)=>({c:sigGroups[i].start,v:sig[0],s:16}))},
+    {h:30,cells:sigs.map((sig,i)=>({c:sigGroups[i].start,v:sig[1],s:17}))},
+    {h:22,cells:sigs.map((sig,i)=>({c:sigGroups[i].start,v:sig[2],s:18}))}
+  ].forEach(row=>{
+    const rowNumber=out.length+1;
+    out.push(row);
+    sigGroups.forEach(group=>signatureMergeRows.push(colName(group.start+1)+rowNumber+':'+colName(group.end+1)+rowNumber));
+  });
   const widths=[30].concat(cols.map(()=>3.6));
-  const sheet=sheetXML(out,{cols:widths,freeze:9,merges:['A1:'+colName(nCols)+'1','A2:'+colName(nCols)+'2','A3:'+colName(nCols)+'3','A4:'+colName(nCols)+'4','A6:'+colName(nCols)+'6','A7:'+colName(nCols)+'7']});
+  const merges=['A1:'+colName(nCols)+'1','A2:'+colName(nCols)+'2','A3:'+colName(nCols)+'3','A4:'+colName(nCols)+'4','A6:'+colName(nCols)+'6','A7:'+colName(nCols)+'7']
+    .concat(holidayMergeRows.map(row=>'A'+row+':'+colName(nCols)+row),signatureMergeRows);
+  const sheet=sheetXML(out,{cols:widths,freeze:9,merges});
   return workbookFile('Working Plan',sheet,STYLES);
 };
 

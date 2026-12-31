@@ -172,7 +172,74 @@ const lastNameTraining=id=>{
 /* Everything a person has attended, counting or not — the history is complete. */
 const allTrainingOf=id=>S.db().trainings.filter(t=>attendedByTrainingPerson(t,id)&&completedTraining(t))
   .sort((a,b)=>String(b.start).localeCompare(String(a.start)));
-/* Waiting time starts when the attendee returns from the last completed turn.
+/* The year-by-year report uses the full completed registry, not only FIFO-eligible
+   courses. Each gap runs from one session's end to the next session's start and is
+   assigned to the year of that later session. */
+function trainingWaitGapData(){
+  const byPerson=new Map(),yearsSeen=new Set();
+  (S.db().trainings||[]).forEach(t=>{
+    const start=String(t&&t.start||'');
+    if(!completedTraining(t)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(start)||!Array.isArray(t.attendees))return;
+    const attendees=new Map();
+    t.attendees.forEach(id=>{
+      const key=trainingPersonKey(id);
+      if(!key||key==='id:')return;
+      const staff=id&&typeof id==='object'?id:S.staffById(id),fallback=id&&typeof id==='object'?(id.name||id.id):id;
+      if(!attendees.has(key))attendees.set(key,String(staff&&staff.name||fallback||'Unidentified attendee'));
+    });
+    if(!attendees.size)return;
+    yearsSeen.add(start.slice(0,4));
+    const sessionKey=fifoSessionKey(t);
+    attendees.forEach((name,key)=>{
+      if(!byPerson.has(key))byPerson.set(key,{key,name,sessions:[],seen:new Set()});
+      const person=byPerson.get(key);
+      if(person.seen.has(sessionKey))return;
+      person.seen.add(sessionKey);person.sessions.push(t);
+    });
+  });
+  const gaps=[];
+  byPerson.forEach(person=>{
+    const sessions=person.sessions.slice().sort(fifoChronology);
+    for(let i=1;i<sessions.length;i++){
+      const previous=sessions[i-1],next=sessions[i],previousEnd=String(previous.end||previous.start||'');
+      if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(previousEnd)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(next.start||'')))continue;
+      gaps.push({year:String(next.start).slice(0,4),key:person.key,name:person.name,days:Math.max(0,U.daysBetween(previousEnd,next.start)),previous,next});
+    }
+  });
+  const mean=values=>values.length?values.reduce((sum,value)=>sum+value,0)/values.length:null;
+  const median=values=>{
+    if(!values.length)return null;
+    const sorted=values.slice().sort((a,b)=>a-b),middle=Math.floor(sorted.length/2);
+    return sorted.length%2?sorted[middle]:(sorted[middle-1]+sorted[middle])/2;
+  };
+  const personYears=[];
+  yearsSeen.forEach(year=>{
+    const yearGaps=gaps.filter(gap=>gap.year===year),byPersonYear=new Map();
+    yearGaps.forEach(gap=>{
+      if(!byPersonYear.has(gap.key))byPersonYear.set(gap.key,{year,key:gap.key,name:gap.name,gaps:[]});
+      byPersonYear.get(gap.key).gaps.push(gap);
+    });
+    byPersonYear.forEach(person=>{
+      const values=person.gaps.map(gap=>gap.days);
+      personYears.push({year:person.year,key:person.key,name:person.name,count:values.length,
+        average:mean(values),median:median(values),shortest:Math.min(...values),longest:Math.max(...values)});
+    });
+  });
+  personYears.sort((a,b)=>a.year.localeCompare(b.year)||a.name.localeCompare(b.name));
+  const yearly=Array.from(yearsSeen).sort().map(year=>{
+    const intervals=gaps.filter(gap=>gap.year===year),people=personYears.filter(person=>person.year===year);
+    const lowest=people.length?Math.min(...people.map(person=>person.average)):null;
+    const highest=people.length?Math.max(...people.map(person=>person.average)):null;
+    const values=intervals.map(gap=>gap.days);
+    return {year,count:intervals.length,people:people.length,average:mean(values),median:median(values),
+      leastAverage:lowest,leastNames:people.filter(person=>person.average===lowest).map(person=>person.name),
+      longestAverage:highest,longestNames:people.filter(person=>person.average===highest).map(person=>person.name),
+      shortest:intervals.length?intervals.reduce((best,gap)=>gap.days<best.days?gap:best):null,
+      longest:intervals.length?intervals.reduce((best,gap)=>gap.days>best.days?gap:best):null};
+  });
+  return {years:yearly.map(row=>row.year),gaps,personYears,yearly};
+}
+/* Waiting time starts when the attendee returns from the last completed FIFO turn.
    A booking or an in-progress session does not reset the clock before completion. */
 function waitingSince(s){
   const last=lastNameTraining(s.id);
@@ -246,7 +313,7 @@ function kpis(){
   });
   const waiting=active.map(s=>waitingDays(s));
   const maxWait=waiting.length?Math.min(Math.max.apply(null,waiting),999):0;
-  cards.push('<div class="c3">'+UI.stat({label:'FIFO wait (max)',value:maxWait,unit:'days',icon:'hourglass',formatted:'0',note:'Longest current wait among active staff · point-in-time queue snapshot; historical FIFO snapshots are not stored.'})+'</div>');
+  cards.push('<div class="c3">'+UI.stat({label:'FIFO wait (max)',value:maxWait,unit:'days',icon:'hourglass',formatted:'0',note:'Longest current wait among active staff since the last completed qualifying external FIFO turn; in-house, non-lab and post-specific sessions do not reset it. This is a point-in-time queue snapshot; historical FIFO snapshots are not stored.'})+'</div>');
   return '<div class="grid-12 stagger training-kpis" style="margin-bottom:16px">'+cards.join('')+'</div>';
 }
 /* A future booking is visible but does not change the queue until its attendance
@@ -418,7 +485,7 @@ function fifoView(){
       body:'<details class="training-fifo-help"><summary>How the FIFO queue works</summary>'
         +'<div class="training-fifo-help-content"><p><b>Rotation.</b> The manager-confirmed order is the starting queue until a FIFO turn is on file. In each fiscal year, staff who have not yet served a qualifying turn that year are considered before staff who already have; within each group, the longest current wait leads. Staff who shared a turn are ordered by the shorter wait they had before it. A new staff member’s wait starts on their join date.</p>'
         +'<p><b>Upcoming sessions.</b> A planned booking does not change anyone’s position before its attendance day. When that day arrives, an attendee moves to the back only if the training completes their three-day cumulative threshold. A completed earlier turn can reassign a later qualifying booking; the handoff is audited.</p>'
-        +'<p><b>What counts.</b> External laboratory-profession training adds days toward a three-day FIFO turn. A short session alone does not move anyone; qualifying short sessions accumulate, and the session that reaches three days serves the turn. A session aimed at another profession (such as data managers), one aimed only at a single post, and training held at a hospital do not add days or alter waiting time. A turn resets the accumulated days. Scheduled sessions auto-complete after their end date unless held, so verify attendance.</p>'
+        +'<p><b>What counts.</b> External laboratory-profession training adds days toward a three-day FIFO turn. A short session alone does not move anyone; qualifying short sessions accumulate, and the session that brings the total to at least three days serves the turn. A session aimed at another profession (such as data managers), one aimed only at a single post, and training held at a hospital do not add days or alter waiting time. A turn resets the accumulated days. Scheduled sessions auto-complete after their end date unless held, so verify attendance.</p>'
         +'<p><b>Starting order.</b> Patrick, Bernadette and Claudine lead the manager-confirmed starting queue. New fiscal-year turns move attendees behind those not yet served in that year.</p></div></details>'
         +'<div class="fifo-flow">'+all.map((x,i)=>{ const pct=Math.min(100,x.days/365*100);
         const isNext=i===0;
@@ -474,6 +541,29 @@ function registryView(){
       +'<button class="icon-btn" style="width:26px;height:26px" data-open="'+t.id+'">'+UI.ic('chevron-right',14)+'</button></td></tr>'; }).join('')
    +'</tbody></table></div><div class="card-foot"><span>'+list.length+' of '+S.db().trainings.length+' sessions</span><span class="mono">FIFO queue auto-updates</span></div></div></div></div>';
 }
+const waitGapDays=value=>value==null?'—':(Number.isInteger(value)?String(value):value.toFixed(1))+'d';
+function trainingWaitAnalysisCard(){
+  const analysis=trainingWaitGapData();
+  const averageRows=analysis.yearly.map(row=>{
+    const least=row.leastNames.length?row.leastNames.map(U.esc).join(', ')+' · '+waitGapDays(row.leastAverage):'—';
+    const most=row.longestNames.length?row.longestNames.map(U.esc).join(', ')+' · '+waitGapDays(row.longestAverage):'—';
+    const shortest=row.shortest?U.esc(row.shortest.name)+' · '+waitGapDays(row.shortest.days):'—';
+    const longest=row.longest?U.esc(row.longest.name)+' · '+waitGapDays(row.longest.days):'—';
+    return '<tr><th scope="row">'+row.year+'</th><td class="num">'+row.count+'</td><td class="num">'+row.people+'</td>'
+      +'<td>'+least+'</td><td>'+most+'</td><td class="num">'+waitGapDays(row.average)+' / '+waitGapDays(row.median)+'</td>'
+      +'<td>'+shortest+'</td><td>'+longest+'</td></tr>';
+  }).join('');
+  const detailRows=analysis.personYears.map(row=>'<tr><td>'+row.year+'</td><th scope="row">'+U.esc(row.name)+'</th><td class="num">'+row.count+'</td>'
+    +'<td class="num">'+waitGapDays(row.average)+'</td><td class="num">'+waitGapDays(row.shortest)+'</td><td class="num">'+waitGapDays(row.longest)+'</td></tr>').join('');
+  const body=analysis.years.length
+    ?'<div class="hint">Each interval is the calendar-day gap from one attendee’s completed session end to their next session start. It is grouped under the year of the later session; earlier registry history is used to calculate gaps that cross into a new year.</div>'
+      +'<div class="dt-scroll training-wait-summary"><table class="dt"><thead><tr><th>Year</th><th>Gaps</th><th>People</th><th>Least average gap · staff</th><th>Longest average gap · staff</th><th>Mean / median gap</th><th>Shortest interval</th><th>Longest interval</th></tr></thead><tbody>'+averageRows+'</tbody></table></div>'
+      +(detailRows?'<details class="training-wait-details" style="margin-top:10px"><summary class="small">Per-person annual details</summary><div class="dt-scroll" style="margin-top:8px"><table class="dt"><thead><tr><th>Year</th><th>Staff</th><th>Gaps</th><th>Mean</th><th>Shortest</th><th>Longest</th></tr></thead><tbody>'+detailRows+'</tbody></table></div></details>':'')
+    :'<div class="hint">No completed registry sessions with attendee records are available for gap analysis.</div>';
+  return '<div data-training-wait-analysis>'+UI.card({title:'Waiting time between trainings',sub:'Year-by-year gaps between consecutive completed registry sessions',icon:'hourglass',body,
+    foot:'All registered training types and venues are included here; cancelled and future sessions are not. This analysis does not change FIFO eligibility or the current FIFO wait clock.'
+      +'<span class="mono">'+analysis.gaps.length+' interval'+(analysis.gaps.length===1?'':'s')+'</span>'})+'</div>';
+}
 function historyView(){
   /* Every recorded session, newest first, grouped by calendar year — 2011, 2012,
      2019, 2022 and everything since. Nothing is truncated and no period is
@@ -488,6 +578,7 @@ function historyView(){
         return '<div style="margin-bottom:10px"><div class="row between"><span class="xs truncate">'+U.esc(x.name)+'</span><span class="mono xs faint">'+all.length+' · '+counted.length+'</span></div>'
           +'<div class="xs faint" style="margin-top:2px">'+(first?'first on file '+U.fmtDate(first.start):'no session on file')+(last?' · last FIFO turn '+U.fmtDate(last.end||last.start):' · no FIFO turn yet')+'</div></div>'; }).join('')})+'</div>'
     +'<div class="c6">'+UI.card({title:'Trainings by year',sub:'Sessions recorded, year by year',icon:'chart-bar',body:'<div id="trYears"></div>'})+'</div>'
+    +'<div class="c12">'+trainingWaitAnalysisCard()+'</div>'
     +'<div class="c12">'
     +UI.card({title:'Competency timeline',sub:list.length+' sessions · every year on file, newest first, laid out in two columns',icon:'history',
       tools:'<button class="btn xs primary" data-history>'+UI.ic('plus',12)+'Record past training</button>',
@@ -748,6 +839,7 @@ function wireBody(){
 }
 /* The FIFO queue as the roster draws it — the Command Center reads the same waiting days. */
 M.fifoData=fifoData;
+M.waitGapData=trainingWaitGapData;
 M.render=function(root,params){
   processCompletedFifoTurns();
   rootEl=root; tab=params.tab==='map'?'fifo':(params.tab||'fifo'); q=params.q||'';

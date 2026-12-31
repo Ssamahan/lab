@@ -31,7 +31,8 @@ function codes(dates,overrides){return dates.map(date=>overrides[date]||'');}
   const open=async(name,iso)=>{
     const {si,di}=cell(name,iso),target=d.querySelector('[data-cell="'+si+'-'+di+'"]');
     assert(target,'editable plan cell exists');target.click();await wait(35);
-    return d.querySelector('#layer .modal');
+    const modals=d.querySelectorAll('#layer .modal');
+    return modals[modals.length-1]||null; // the prior dialog may still be in its 160 ms fade-out
   };
   const initial=d.querySelector('.cal thead [data-date="2026-11-02"]');
   assert(initial&&initial.classList.contains('missing-night')&&initial.dataset.missingNight==='true','zero night cover is prominently red in the date header');

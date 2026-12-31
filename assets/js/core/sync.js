@@ -800,6 +800,7 @@ SY.publishAll=async function(){
       if(remote&&remote.data){
         const res=await SY.combine(remote);
         if(res&&res.ok) return {revision:res.revision!=null?res.revision:null, combined:true};
+        if(res&&res.mergeConflict) throw new Error(res.reason);
       }
     }
     throw e;
@@ -1111,29 +1112,14 @@ SY.secureAdminSync=token=>guardedAdminSync(token,false);
 /* Staged only: never fall back to legacy RPCs, and never trust their revision baseline. */
 SY.secureMfaAdminSync=token=>guardedAdminSync(token,true);
 
-/* A pulled change should be on screen at once — but never under the user's fingers.
-   If a field has focus, the redraw waits for the field to lose it. */
-let pendingRender=false;
-function editable(el){
-  if(!el) return false;
-  const t=(el.tagName||'').toLowerCase();
-  return t==='input'||t==='textarea'||t==='select'||el.isContentEditable;
-}
+/* A pulled change refreshes the shell through the same guard as other store changes:
+   redraw immediately when safe, or after an active dialog / form field is released. */
 function refreshScreen(){
   if(typeof document==='undefined') return;
   try{
-    const active=document.activeElement;
-    if(editable(active)){ pendingRender=true; return; }
-    if(document.body.classList.contains('modal-open')) return;   // do not fight a dialog
-    if(window.LS&&LS.shell&&LS.shell.route) LS.shell.route({keepScroll:true});
+    if(window.LS&&LS.shell&&LS.shell.refresh) LS.shell.refresh();
+    else if(window.LS&&LS.shell&&LS.shell.route) LS.shell.route({keepScroll:true});
   }catch(e){}
-}
-if(typeof document!=='undefined'){
-  document.addEventListener('focusout',()=>{
-    if(!pendingRender) return;
-    pendingRender=false;
-    setTimeout(()=>{ if(!editable(document.activeElement)) refreshScreen(); },60);
-  },true);
 }
 SY.applyRemote=applyRemote;
 
@@ -1223,15 +1209,13 @@ function hasOwnWork(){
 SY.hasOwnWork=hasOwnWork;
 
 /* ——— Two registers, both with real work in them ————————————————
-   The console used to answer this one way: the newer copy wins, whole. That is safe for
-   a device that has only ever shown the sample register, and it is wrong for a device
-   that recorded a training and its expenses while the shared copy was unreachable —
-   replacing it would have thrown that work into restore points where nobody looks. So
-   when this device holds unpushed work, the two documents are *combined* instead:
-   local records win where the same record exists on both sides, records only the cloud
-   has are added, and explicit deletion audit entries act as tombstones so stale rows are
-   not resurrected. The result is pushed immediately and the copy that was here is kept
-   as a restore point. */
+   A device can hold genuinely new work while the shared copy has also moved, so neither
+   whole document may simply replace the other. New rows are combined. For an existing
+   leave or working-plan record, the audit trail decides which side changed it since the
+   copies last overlapped; if both sides changed it (or the audit cannot prove a winner),
+   automatic merge stops before writing. This prevents an older computer copy from
+   silently publishing over a newer phone edit. Explicit leave-deletion audit entries
+   remain tombstones, and a restore point is kept before a safe merge is applied. */
 function isPlainObj(x){ return !!x && typeof x==='object' && !Array.isArray(x); }
 function rowKey(x){
   if(!isPlainObj(x)) return null;
@@ -1331,14 +1315,120 @@ async function repairLocalDeletionTombstones(){
   queueDeletionRepair(cleaned);
   return cleaned;
 }
-function mergeDoc(local, remote){
+const MERGE_AUDIT_RULES={
+  leaves:{entity:'leave',actions:new Set(['leave.plan.add','leave.plan.edit','leave.plan.remove','leave.approve','leave.decline','leave.undo','leave.request'])},
+  workingPlans:{entity:'workingPlans',actions:new Set(['roster.restore','roster.second_call','roster.assign','roster.assign.run','roster.leave.fill',
+    'roster.pattern','roster.publish','roster.revision','roster.regenerate.official','roster.generate','roster.blank','roster.drag'])}
+};
+function mergeAuditEntries(doc,collection,entityId){
+  const rule=MERGE_AUDIT_RULES[collection],wanted=String(entityId==null?'':entityId),entries=new Map();
+  (doc&&Array.isArray(doc.audit)?doc.audit:[]).forEach(entry=>{
+    if(!entry||!rule||entry.entity!==rule.entity||String(entry.entityId==null?'':entry.entityId)!==wanted) return;
+    if(!rule.actions.has(entry.action)) return;
+    const key=auditEntryKey(entry);
+    if(!entries.has(key)) entries.set(key,entry);
+  });
+  return entries;
+}
+/* updated_at covers the whole register, while audit entries name one record. A stale
+   whole-document push can advance updated_at without carrying a fresh edit for the plan
+   it overwrote. Trust the remote side only when its audit for that exact record is
+   within one day of the shared-row timestamp; uncertainty stops automatic merge. */
+const MERGE_AUDIT_MAX_AGE_MS=24*60*60*1000;
+function remoteAuditIsStale(doc,updatedAt,collection,entityId){
+  const rowTime=Date.parse(String(updatedAt||'')),rule=MERGE_AUDIT_RULES[collection];
+  const wanted=String(entityId==null?'':entityId);
+  const auditTimes=(doc&&Array.isArray(doc.audit)?doc.audit:[]).filter(entry=>entry&&rule&&entry.entity===rule.entity
+    &&String(entry.entityId==null?'':entry.entityId)===wanted&&rule.actions.has(entry.action))
+    .map(entry=>Date.parse(String(entry.ts||''))).filter(Number.isFinite);
+  if(!Number.isFinite(rowTime)||!auditTimes.length) return true;
+  const latest=Math.max.apply(null,auditTimes);
+  return Math.abs(rowTime-latest)>MERGE_AUDIT_MAX_AGE_MS;
+}
+function mergeAuditWinner(local,remote,collection,entityId,opts){
+  /* A one-sided event is only directional if both copies share an earlier event for the
+     same record. Without that anchor, or with a stale remote audit, neither side wins. */
+  if(opts&&remoteAuditIsStale(remote,opts.remoteUpdatedAt,collection,entityId)) return 'untrusted';
+  const localEntries=mergeAuditEntries(local,collection,entityId),remoteEntries=mergeAuditEntries(remote,collection,entityId);
+  const localOnly=[],remoteOnly=[],commonTimes=[];
+  let invalidCommon=false;
+  localEntries.forEach((entry,key)=>{
+    const shared=remoteEntries.get(key);
+    if(!shared){ localOnly.push(entry); return; }
+    const localAt=Date.parse(String(entry.ts||'')),remoteAt=Date.parse(String(shared.ts||''));
+    if(!Number.isFinite(localAt)||localAt!==remoteAt) invalidCommon=true;
+    else commonTimes.push(localAt);
+  });
+  remoteEntries.forEach((entry,key)=>{ if(!localEntries.has(key)) remoteOnly.push(entry); });
+  if(localOnly.length&&remoteOnly.length) return 'conflict';
+  if(!commonTimes.length||invalidCommon) return 'unknown';
+  const latestCommon=Math.max.apply(null,commonTimes);
+  const laterThanCommon=entries=>entries.map(entry=>Date.parse(String(entry.ts||''))).filter(Number.isFinite)
+    .some(at=>at>latestCommon);
+  if(localOnly.length) return laterThanCommon(localOnly)?'local':'unknown';
+  if(remoteOnly.length) return laterThanCommon(remoteOnly)?'remote':'unknown';
+  return 'unknown';
+}
+function addMergeConflict(conflicts,entity,id,winner){
+  if(!Array.isArray(conflicts)) return;
+  if(conflicts.some(item=>item.entity===entity&&String(item.id)===String(id))) return;
+  conflicts.push({entity,id:String(id),reason:winner==='conflict'?'both_changed':'audit_unavailable'});
+}
+function unionAuditedRows(localRows,remoteRows,localDoc,remoteDoc,entity,conflicts,opts){
+  const remoteByKey=new Map(),seen=new Set(),out=[];
+  const deletedLeaveIds=entity==='leaves'?new Set(Array.from(auditedLeaveDeletionIds(localDoc)).concat(Array.from(auditedLeaveDeletionIds(remoteDoc)))):new Set();
+  (remoteRows||[]).forEach(row=>{ const key=rowKey(row); if(key&&!remoteByKey.has(key)) remoteByKey.set(key,row); });
+  (localRows||[]).forEach(localRow=>{
+    const key=rowKey(localRow);
+    if(!key){ if(!out.some(row=>sameJsonValue(row,localRow))) out.push(localRow); return; }
+    const remoteRow=remoteByKey.get(key);
+    if(!remoteRow){ out.push(localRow); seen.add(key); return; }
+    seen.add(key);
+    if(entity==='leaves'&&localRow.id!=null&&deletedLeaveIds.has(String(localRow.id))){ out.push(localRow); return; }
+    if(sameJsonValue(localRow,remoteRow)){ out.push(localRow); return; }
+    const id=localRow&&localRow.id!=null?String(localRow.id):key;
+    const winner=mergeAuditWinner(localDoc,remoteDoc,entity,id,opts);
+    if(winner==='remote') out.push(remoteRow);
+    else{
+      out.push(localRow);
+      if(winner!=='local') addMergeConflict(conflicts,entity,id,winner);
+    }
+  });
+  (remoteRows||[]).forEach(remoteRow=>{
+    const key=rowKey(remoteRow);
+    if(key){ if(seen.has(key)) return; seen.add(key); out.push(remoteRow); return; }
+    if(!out.some(row=>sameJsonValue(row,remoteRow))) out.push(remoteRow);
+  });
+  return out;
+}
+function mergeWorkingPlans(localPlans,remotePlans,localDoc,remoteDoc,conflicts,opts){
+  const out=Object.assign({},remotePlans,localPlans);
+  Object.keys(remotePlans).forEach(month=>{
+    if(!Object.prototype.hasOwnProperty.call(localPlans,month)) return;
+    const localPlan=localPlans[month],remotePlan=remotePlans[month];
+    if(sameJsonValue(localPlan,remotePlan)){ out[month]=localPlan; return; }
+    const winner=mergeAuditWinner(localDoc,remoteDoc,'workingPlans',month,opts);
+    if(winner==='remote') out[month]=remotePlan;
+    else{
+      out[month]=localPlan;
+      if(winner!=='local') addMergeConflict(conflicts,'workingPlans',month,winner);
+    }
+  });
+  return out;
+}
+function mergeDoc(local, remote, conflictsOut, mergeOpts){
   if(!isPlainObj(local)) return isPlainObj(remote)?stripAuditedDeletions(remote).data:remote;
   if(!isPlainObj(remote)) return stripAuditedDeletions(local).data;
+  const trackConflicts=Array.isArray(conflictsOut),conflicts=trackConflicts?conflictsOut:[],opts=mergeOpts||{};
   const out=Object.assign({},remote,local);
   Object.keys(remote).forEach(k=>{
     const l=local[k], r=remote[k];
-    if(Array.isArray(l)&&Array.isArray(r)) out[k]=unionRows(l,r);
+    if(Array.isArray(l)&&Array.isArray(r)) out[k]=k==='leaves'
+      ?unionAuditedRows(l,r,local,remote,'leaves',conflicts,opts)
+      :unionRows(l,r);
   });
+  if(isPlainObj(local.workingPlans)&&isPlainObj(remote.workingPlans))
+    out.workingPlans=mergeWorkingPlans(local.workingPlans,remote.workingPlans,local,remote,conflicts,opts);
   if(isPlainObj(local.catalog)&&isPlainObj(remote.catalog)){
     out.catalog=Object.assign({},remote.catalog,local.catalog);
     ['tests','healthCenters'].forEach(k=>{
@@ -1349,9 +1439,27 @@ function mergeDoc(local, remote){
   ['pbfQuestions','pbfDomains','services'].forEach(k=>{
     if(Array.isArray(local[k])&&Array.isArray(remote[k])) out[k]=unionRows(local[k],remote[k]);
   });
-  return stripAuditedDeletions(out,local,remote).data;
+  const merged=stripAuditedDeletions(out,local,remote).data;
+  if(!trackConflicts&&conflicts.length){
+    const e=new Error('Overlapping leave or working-plan edits need an explicit sync decision; no merged document was returned.');
+    e.mergeConflicts=conflicts;
+    throw e;
+  }
+  return merged;
 }
 SY.mergeDoc=mergeDoc;
+function blockedMerge(conflicts){
+  const rows=conflicts||[],months=Array.from(new Set(rows.filter(item=>item.entity==='workingPlans').map(item=>String(item.id))));
+  const leaveCount=rows.filter(item=>item.entity==='leaves').length,scope=[];
+  if(months.length) scope.push('Working Plan month(s): '+months.slice(0,3).map(month=>U.monthLabel?U.monthLabel(month):month).join(', ')+(months.length>3?' and '+(months.length-3)+' more':''));
+  if(leaveCount) scope.push(leaveCount+' existing leave-plan row'+(leaveCount===1?'':'s'));
+  const reason='A leave/Working Plan overlap'+(scope.length?' ('+scope.join('; ')+')':'')+
+    ' cannot be safely resolved from the available audit history. No automatic merge was saved or published. Both copies and this device’s queued work are preserved; press Sync now to review the shared and local versions.';
+  const maxTries=Number(SY.MAX_TRIES)||MAX_TRIES;
+  setState({running:false,asking:false,lastError:reason,failCount:maxTries,nextTryAt:null,gaveUp:true,
+    conflictAt:U.nowISO(),conflictNote:null,mergeBlockedAt:U.nowISO(),mergeConflictCount:(conflicts||[]).length});
+  return {ok:false,reason:reason,mergeConflict:true,kept:true,conflicts:(conflicts||[]).map(item=>({entity:item.entity,id:item.id,reason:item.reason}))};
+}
 /* Combine this device with a shared-copy row, keep a restore point, and publish the
    result — so from the next second on both copies hold everything. */
 SY.combine=async function(remote){
@@ -1364,7 +1472,9 @@ SY.combine=async function(remote){
   const staleRows=(localDoc.leaves||[]).concat(remote.data.leaves||[]);
   const repairIds=Array.from(tombstoneIds).filter(id=>staleRows.some(row=>row&&String(row.id)===id)
     ||(localTombstones.has(id)&&!remoteTombstones.has(id)));
-  const merged=mergeDoc(localDoc, remote.data);
+  const conflicts=[];
+  const merged=mergeDoc(localDoc,remote.data,conflicts,{remoteUpdatedAt:remote.updated_at});
+  if(conflicts.length) return blockedMerge(conflicts);
   // Do not replace or publish if the recovery copy or local write cannot be verified.
   await importWithRestorePoint(merged);
   try{ S.save(true); }catch(e){}
@@ -1404,6 +1514,7 @@ async function publish(){
       if(remote&&remote.data){
         const res=await SY.combine(remote);
         if(res&&res.ok) return {revision:res.revision==null?null:res.revision, combined:true};
+        if(res&&res.mergeConflict) throw new Error(res.reason);
       }
     }
     throw e;
@@ -1459,6 +1570,29 @@ SY.remoteVersion=async function(){
 /* Replacing the register must not look like a local edit: without this flag the import
    would schedule a push straight back at the cloud (an echo loop between two devices). */
 let applyingRemote=false;
+async function resolveManualConflict(remote,seq){
+  setState({running:false,asking:true});
+  let choice='keep';
+  try{ choice=await conflictChoice(remote); }catch(e){ choice='keep'; }
+  if(seq!==syncSeq) return {ok:false,reason:'This sync was superseded'};
+  if(choice==='remote'){
+    await applyRemote(remote);
+    UI.toast('Register updated from the other device',{type:'ok'});
+    return {ok:true,action:'pulled'};
+  }
+  if(choice==='local'){
+    /* The person has explicitly chosen this device. Anchor the guarded publish to the
+       revision just read; if the cloud moves again, the server-side revision check stops it. */
+    setState({lastRevision:remote.revision||null,remoteRevision:remote.revision||null,
+      lastRemoteAt:remote.updated_at||state().lastRemoteAt||null,
+      lastRemoteBy:remote.updated_by||state().lastRemoteBy||null,
+      remoteIsMine:remote.client_id?remote.client_id===deviceId():state().remoteIsMine});
+    const row=await publish();
+    UI.toast('This device published its register',{type:'ok'});
+    return {ok:true,action:row&&row.combined?'combined':'pushed'};
+  }
+  return {ok:false,reason:'Kept this device unchanged — the shared copy was not taken, and the changes here still wait',kept:true};
+}
 /* ——— The sync cycle ————————————————————————————————— */
 SY.sync=async function(opts){
   opts=opts||{};
@@ -1548,8 +1682,13 @@ SY.sync=async function(opts){
           const hasWork=hasOwnWork();
           if(hasWork){
             const res=await SY.combine(remote);
+            if(res&&res.mergeConflict){
+              if(!opts.auto) return resolveManualConflict(remote,seq);
+              return {ok:false,action:'merge-blocked',reason:res.reason,mergeConflict:true,kept:true,conflicts:res.conflicts};
+            }
+            if(!res||!res.ok) throw new Error((res&&res.reason)||'The two registers could not be safely combined.');
             if(!quiet) UI.toast('This device and the shared copy were combined — your work is kept and theirs was added',{type:'ok',duration:7000});
-            return {ok:true, action:'combined', counts:res&&res.after};
+            return {ok:true, action:'combined', counts:res.after};
           }
           await applyRemote(remote);
           setState({conflictAt:U.nowISO(),
@@ -1558,21 +1697,17 @@ SY.sync=async function(opts){
           return {ok:true, action:'pulled', adopted:true};
         }
         if(opts.auto){
-          /* Both copies moved. Combining keeps the work from both sides; the version
-             that was here is still in restore points before anything is written. */
+          /* Both copies moved. Combine only when the audit trail can establish a safe
+             winner for every overlapping leave or monthly-plan edit. */
           const res=await SY.combine(remote);
+          if(res&&res.mergeConflict) return {ok:false,action:'merge-blocked',reason:res.reason,mergeConflict:true,kept:true,conflicts:res.conflicts};
+          if(!res||!res.ok) throw new Error((res&&res.reason)||'The two registers could not be safely combined.');
           if(!quiet) UI.toast('Both copies had new records, so they were combined — nothing typed here was lost',{type:'warn',duration:7000});
-          return {ok:true, action:'combined', conflict:true, counts:res&&res.after};
+          return {ok:true, action:'combined', conflict:true, counts:res.after};
         }
         /* A question is not a sync in progress: the badge says a decision is waiting, and
            the question settles whichever way it is closed (see UI.confirm). */
-        setState({running:false, asking:true});
-        let choice='remote';
-        try{ choice=await conflictChoice(remote); }catch(e){ choice='remote'; }
-        if(seq!==syncSeq) return {ok:false, reason:'This sync was superseded'};
-        if(choice==='remote'){ await applyRemote(remote); UI.toast('Register updated from the other device',{type:'ok'}); return {ok:true, action:'pulled'}; }
-        if(choice==='local'){ await publish(); UI.toast('This device published its register',{type:'ok'}); return {ok:true, action:'pushed'}; }
-        return {ok:false, reason:'Kept this device unchanged — the shared copy was not taken, and the changes here still wait', kept:true};
+        return await resolveManualConflict(remote,seq);
       }
       await applyRemote(remote);
       if(!quiet) UI.toast('Register updated from the shared cloud',{type:'ok'});
@@ -1886,9 +2021,9 @@ function conflictChoice(remote){
         +'<button class="btn" data-remote>Use the other device</button>'
         +'<button class="btn primary" data-local>Publish this device</button>',
       onClose:()=>answer('keep'),
-      onMount:(el,close)=>{ el.querySelector('[data-local]').onclick=()=>{ close(); answer('local'); };
-        el.querySelector('[data-remote]').onclick=()=>{ close(); answer('remote'); };
-        el.querySelector('[data-keep]').onclick=()=>{ close(); answer('keep'); }; }});
+      onMount:(el,close)=>{ el.querySelector('[data-local]').onclick=()=>{ answer('local'); close(); };
+        el.querySelector('[data-remote]').onclick=()=>{ answer('remote'); close(); };
+        el.querySelector('[data-keep]').onclick=()=>{ answer('keep'); close(); }; }});
   });
 }
 

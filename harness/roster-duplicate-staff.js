@@ -53,7 +53,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   assert.match(doc.querySelector('[data-wknav="0"]').textContent,/28 Dec.*3 Jan 2027/,'the roster is on the Dec 28–Jan 3 week');
   const auto=doc.querySelector('[data-auto-week]');assert(auto,'Auto-allocate is available');
   auto.click();await wait(350);
-  assert(!doc.body.textContent.includes('Too many day staff'),'the false over-five warning is gone');
+  assert(!doc.body.textContent.includes('More than six non-reserve day staff'),'the duplicate rows do not trigger the 2C review');
   for(const iso of ['2026-12-29','2026-12-30']){
    const assignments=(db.unitRosters[start].assignments||{})[iso]||{};
    const services=S.services().filter(service=>!/^temperature\s+monitoring$/i.test(service.name));

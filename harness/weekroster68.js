@@ -44,12 +44,12 @@ const click=el=>el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('cl
      (26 October), so walk back to it before allocating — the same two presses a manager
      makes. Without this the suite only passed in the week it was written. */
   let guard=0;
-  while(guard++<8){
+  while(guard++<16){
     const label=doc.querySelector('[data-wknav="0"]');
     if(!label||/26 Oct|26 October/.test(label.textContent)) break;
     click(doc.querySelector('[data-wknav="-1"]')); await tick(260);
   }
-  ok(!!doc.querySelector('[data-wknav="0"]')&&/26/.test(doc.querySelector('[data-wknav="0"]').textContent),
+  ok(!!doc.querySelector('[data-wknav="0"]')&&/26 Oct|26 October/.test(doc.querySelector('[data-wknav="0"]').textContent),
      'the manager can walk back to the week of 26 October',doc.querySelector('[data-wknav="0"]')&&doc.querySelector('[data-wknav="0"]').textContent.trim());
   click(doc.querySelector('[data-auto-week]')); await tick(800);
   const alloc=(S.db().unitRosters[START]||{}).assignments||{};

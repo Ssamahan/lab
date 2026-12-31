@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.287';
+const APP_VERSION='6.9.288';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -459,7 +459,33 @@ document.addEventListener('visibilitychange',()=>{
 });
 SH._patience=()=>(SH._guard?{visibleMs:SH._guard.visibleMs,hiddenMs:SH._guard.hiddenMs,fired:SH._guard.fired,id:SH._guard.id}:null);
 
+let screenRefreshPending=false,screenRefreshHash=null;
+function editableForRefresh(el){
+  if(!el) return false;
+  const tag=(el.tagName||'').toLowerCase();
+  return tag==='input'||tag==='textarea'||tag==='select'||el.isContentEditable;
+}
+function deferScreenRefresh(){
+  if(screenRefreshPending) return;
+  screenRefreshPending=true;
+  try{ screenRefreshHash=location.hash; }catch(e){ screenRefreshHash=null; }
+}
+function clearScreenRefresh(){ screenRefreshPending=false; screenRefreshHash=null; }
+function flushScreenRefresh(){
+  if(!screenRefreshPending||document.body.classList.contains('modal-open')||editableForRefresh(document.activeElement)) return;
+  try{ if(screenRefreshHash!==null&&location.hash!==screenRefreshHash){ clearScreenRefresh(); return; } }catch(e){}
+  clearScreenRefresh();
+  SH.route({keepScroll:true});
+}
+document.addEventListener('focusout',()=>{
+  if(screenRefreshPending) setTimeout(flushScreenRefresh,60);
+},true);
+document.addEventListener('ls:layerchange',()=>{
+  if(screenRefreshPending&&!document.body.classList.contains('modal-open')) setTimeout(flushScreenRefresh,180);
+});
+
 SH.route=async function(opts){
+  clearScreenRefresh();
   const sequence=++routeSequence;
   endGuard(SH._guard);
   const {id,params}=parse();
@@ -548,7 +574,11 @@ SH.go=function(id,params){
   const target='#/'+id+q;
   if(location.hash===target) SH.route(); else location.hash=target;
 };
-SH.refresh=function(){ SH.route({keepScroll:true}); };
+SH.refresh=function(){
+  if(document.body.classList.contains('modal-open')||editableForRefresh(document.activeElement)){ deferScreenRefresh(); return; }
+  clearScreenRefresh();
+  SH.route({keepScroll:true});
+};
 /* What each screen cost the last time it was drawn. Cheap to keep, and the only honest
    way to answer "is it slow, or did the tab stop?" after the fact. */
 SH.timings={};
@@ -1158,7 +1188,10 @@ function wireGlobal(){
   window.addEventListener('ls:changed',(e)=>{
     updateBadges();
     const reason=String(e.detail||'');
-    if(reason!=='session'&&reason!=='training.fifo-reassign'&&!/^report(?:\.|$)/.test(reason)) SH.refresh();
+    // A remote import emits ls:changed before sync requests its redraw. Skip this
+    // event while a dialog is open; sync will queue the refresh after importing.
+    if(reason!=='session'&&reason!=='training.fifo-reassign'&&!/^report(?:\.|$)/.test(reason)
+      &&!document.body.classList.contains('modal-open')) SH.refresh();
   });
   // pull-to-refresh (mobile)
   let startY=null, pulling=false;
