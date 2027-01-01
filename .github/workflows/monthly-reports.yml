@@ -1,27 +1,25 @@
-# This legacy job still targets the separate private snapshot project, not the app's
-# lab_report_months feed. Keep source review approval hard-off until the app target,
-# policies and exact credentials are verified. The 30-minute schedule is dormant: the
-# job-level guard currently permits only a manual dry-run dispatch.
-# Scheduled runs can be delayed by GitHub; they are not real-time.
-name: Protected monthly report refresh
+# Intentionally manual only: the prior dormant cron remains disabled. The workflow
+# reads the fixed read-only Drive workbook and stages only new aggregate-only months.
+# Publishing is a separate explicit Admin source-review action; this job never writes
+# lab_report_months. Production staging also requires the protected repo variable
+# REPORT_WORKBOOK_SOURCE_APPROVED=true, which is not set by this code change.
+name: Stage monthly workbook imports
 on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Check and merge in memory without saving'
+        description: 'Read and validate the source without staging a review candidate'
         type: boolean
         default: true
         required: true
-  schedule:
-    - cron: '*/30 * * * *'
 permissions:
   contents: read
 concurrency:
-  group: protected-monthly-report-refresh
+  group: monthly-workbook-import
   cancel-in-progress: false
 jobs:
-  refresh:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.dry_run == true
+  stage:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -34,10 +32,10 @@ jobs:
       - name: Install pinned reader dependencies
         working-directory: harness
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-      - name: Refresh protected history
+      - name: Read, validate, and stage new aggregate months
         env:
           REPORT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-          REPORT_SOURCE_REVIEW_APPROVED: 'false'
-          REPORT_PUBLISHER_SECRET: ${{ secrets.REPORT_PUBLISHER_SECRET }}
+          REPORT_WORKBOOK_SOURCE_APPROVED: ${{ vars.REPORT_WORKBOOK_SOURCE_APPROVED }}
           REPORT_DRIVE_SERVICE_ACCOUNT: ${{ secrets.REPORT_DRIVE_SERVICE_ACCOUNT }}
-        run: node scripts/report-runner.cjs
+          REPORT_FEED_IMPORT_SECRET: ${{ secrets.REPORT_FEED_IMPORT_SECRET }}
+        run: node scripts/report-feed-runner.cjs

@@ -63,6 +63,20 @@ assert.equal(deploy.assets.run_worker_first,true,'Cloudflare must run the route 
  assert.equal(logout.status,200);
  assert.equal(calls[4].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/logout');
  assert.equal(calls[4].options.method,'POST');
+ const imports=await handler(new Request(origin+'/api/lab-auth/rest/v1/lab_report_imports',{
+  method:'GET',headers:{origin,apikey:'public-key',cookie:'__Host-lab_session=opaque'}
+ }),{});
+ assert.equal(imports.status,200);
+ assert.equal(calls[5].url,'https://lkjwztvhmzhasclmlocx.supabase.co/functions/v1/lab-auth/rest/v1/lab_report_imports',
+  'the Worker forwards the fixed Admin candidate queue route');
+ assert.equal(calls[5].options.method,'GET');
+ const review=await handler(new Request(origin+'/api/lab-auth/rest/v1/lab_report_imports',{
+  method:'POST',headers:{origin,apikey:'public-key','content-type':'application/json',cookie:'__Host-lab_session=opaque'},
+  body:JSON.stringify({action:'approve',candidateId:'11111111-1111-4111-8111-111111111111',sourceHash:'a'.repeat(64),monthKeys:['2026-12']})
+ }),{});
+ assert.equal(review.status,200);
+ assert.equal(calls[6].options.method,'POST');
+ assert.equal(calls[6].options.headers.get('cookie'),'__Host-lab_session=opaque');
  const preflight=await handler(new Request(origin+'/api/lab-auth/rest/v1/lab_registers?on_conflict=id',{
   method:'OPTIONS',headers:{origin:'https://ssamahan.github.io','access-control-request-headers':'apikey,content-type,if-match'}
  }),{});

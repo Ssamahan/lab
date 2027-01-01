@@ -24,7 +24,9 @@ const HIV_FEED='https://lab-hiv-timeliness.smhnklvn.workers.dev/';
 const HIV_CENTRES=['Coko HC','Minazi HC','Muhondo HC','Muyongwe HC','Nyange HC','Ruli HC','Rushashi HC','Rwankuba HC'];
 let hivData=null,hivError='',hivLoading=false,hivPeriod=null,hivTimer=null;
 let historyLoading=false, historyChecked=0, historyError='', historyTimer=null, historyRenderPending=false;
+let importLoading=false, importChecked=0, importError='', importCandidates=[];
 const HISTORY_CHECK_MS=5*60*1000;
+const REPORT_IMPORT_CHECK_MS=5*60*1000;
 
 const MODES={
   pn:   {cols:['pos','neg'], heads:['Positives','Negatives']},
@@ -685,6 +687,11 @@ function renderInner(root){
      without it, and the screen says so instead of showing an empty month. */
   const refresh=root.querySelector('[data-report-refresh]'); if(refresh) refresh.onclick=()=>refreshProtectedHistory(true);
   const cloudRefresh=root.querySelector('[data-report-cloud-refresh]'); if(cloudRefresh) cloudRefresh.onclick=()=>refreshCloudReports(cloudRefresh);
+  const importReview=root.querySelector('[data-report-import-review]'); if(importReview) importReview.onclick=()=>{
+    if(importLoading)return;
+    if(importChecked&&Date.now()-importChecked<REPORT_IMPORT_CHECK_MS)reportImportModal();
+    else refreshReportImports(true).then(reportImportModal);
+  };
   const signin=root.querySelector('[data-report-signin]'); if(signin) signin.onclick=async()=>{
     signin.disabled=true;
     try{
@@ -2431,23 +2438,129 @@ M.render=async function(root,params){
   monthKey=pickMonth();
   renderInner(root);
   startHistoryRefresh();
+  if(serverReportAdmin()){
+    /* New official rows are read automatically on opening Reports; the explicit
+       button remains available for an immediate manual re-read. */
+    refreshCloudReports(null,true);
+    refreshReportImports(false);
+  }
 };
 /* The workbook is a protected snapshot, not a live connection to Excel. Refresh it
    only with an authorised private session; never copy it into the shared register. */
+function reportImportButton(){
+  const pending=importCandidates.reduce((sum,candidate)=>sum+Object.keys(candidate.months||{}).filter(key=>!candidate.decisions||!candidate.decisions[key]).length,0);
+  return '<button class="btn" type="button" data-report-import-review '+(importLoading?'disabled':'')+
+    ' title="Review automatically staged aggregate-only workbook months before they enter the official feed">'
+    +UI.ic('clipboard-list',15)+(importLoading?'Checking imports…':'Review workbook imports')
+    +(pending?' <span class="pill amber" aria-label="'+pending+' pending month'+(pending===1?'':'s')+'">'+pending+'</span>':'')+'</button>';
+}
 function workbookButton(){
   const P=LS.privateNames, adapter=LS.authAdapter;
   if(adapter&&adapter.provider==='supabase-bff'){
     const admin=!!(LS.auth.user&&LS.auth.user.role==='Admin'&&adapter.hasServerSession&&adapter.hasServerSession());
     if(!admin)return '';
     return '<button class="btn" data-report-cloud-refresh '+(historyLoading?'disabled':'')+' title="Read the official monthly rows through the server-backed session">'
-      +UI.ic('refresh-cw',15)+(historyLoading?'Reading…':'Refresh official months')+'</button>';
+      +UI.ic('refresh-cw',15)+(historyLoading?'Reading…':'Refresh official months')+'</button>'+reportImportButton();
   }
   const allowed=!!(LS.auth.user&&LS.auth.user.id==='u1');
   if(!allowed) return '';
   if(P&&P.connected()) return '<button class="btn" data-private-reports data-report-refresh '+(historyLoading?'disabled':'')+' title="Read the district workbook copy again">'+UI.ic('refresh-cw',15)+(historyLoading?'Reading…':'Refresh data')+'</button>';
   return '<button class="btn" data-report-signin title="The district workbook copy loads during a private session">'+UI.ic('lock',15)+'Load district workbook</button>';
 }
-async function refreshCloudReports(button){
+function serverReportAdmin(){
+  const adapter=LS.authAdapter;
+  return !!(adapter&&adapter.provider==='supabase-bff'&&adapter.hasServerSession&&adapter.hasServerSession()&&
+    LS.auth.user&&LS.auth.user.role==='Admin'&&window.LSBff&&typeof window.LSBff.rest==='function');
+}
+async function refreshReportImports(force){
+  if(!serverReportAdmin()||importLoading)return;
+  if(!force&&importChecked&&Date.now()-importChecked<REPORT_IMPORT_CHECK_MS)return;
+  importLoading=true;importError='';
+  if(historyActive())renderInner(rootEl);
+  try{
+    const response=await window.LSBff.rest('lab_report_imports',{method:'GET'});
+    if(!response||!response.ok)throw Error('The server could not read the pending workbook imports.');
+    const rows=await response.json();
+    if(!Array.isArray(rows)||rows.length>20)throw Error('The server returned an invalid import list.');
+    importCandidates=rows;importChecked=Date.now();
+  }catch(error){importError=error&&error.message||'The pending workbook imports could not be read.';}
+  finally{importLoading=false;if(historyActive())renderInner(rootEl);}
+}
+function reportImportFiguresHTML(month){
+  const lines=S.reportLines(),labels=new Map(lines.map(line=>[line.id,(line.no?line.no+' ':'')+line.label]));
+  const rows=[];
+  Object.entries(month.values||{}).forEach(([id,fields])=>rows.push({label:labels.get(id)||id,fields}));
+  Object.entries(month.blood||{}).forEach(([group,fields])=>rows.push({label:'Blood group '+group,fields}));
+  if(!rows.length)return '<p class="xs faint">No mapped aggregate figures.</p>';
+  return '<details class="rep-import-figures"><summary>Inspect mapped aggregate figures · '+rows.length+' line(s)</summary>'
+    +'<div class="table-wrap" style="margin-top:8px"><table class="table xs"><tbody>'
+    +rows.map(row=>'<tr><th>'+U.esc(row.label)+'</th><td>'+Object.entries(row.fields||{}).map(([field,value])=>
+      '<span class="pill slate mono" style="margin:2px">'+U.esc(field)+' '+U.fmtNum(value)+'</span>').join(' ')+'</td></tr>').join('')
+    +'</tbody></table></div></details>';
+}
+function reportImportModal(){
+  const cards=[];
+  importCandidates.forEach(candidate=>{
+    const pending=Object.keys(candidate.months||{}).filter(key=>!candidate.decisions||!candidate.decisions[key]).sort();
+    if(!pending.length)return;
+    pending.forEach(key=>{
+      const month=candidate.months[key],meta=month.meta||{},warnings=Number(meta.sourceWarningCount)||0;
+      const issueParts=[];
+      if(warnings)issueParts.push(warnings+' source warning(s)');
+      if(candidate.quality&&candidate.quality.issueCount)issueParts.push(candidate.quality.issueCount+' source issue(s)');
+      if(meta.unmappedCount)issueParts.push(meta.unmappedCount+' unmapped row(s)');
+      if(meta.unclearCount)issueParts.push(meta.unclearCount+' unclear figure row(s)');
+      if(meta.populationAmbiguous)issueParts.push('ambiguous population figure');
+      if(meta.populationChangeCount)issueParts.push(meta.populationChangeCount+' population change(s)');
+      const state=meta.sourceStatus==='partial'?'Review required':'Automated checks passed; human source review is still required';
+      cards.push('<article class="card rep-import-month" data-import-month="'+U.esc(key)+'" style="margin:12px 0">'
+        +'<div class="card-head"><div><b>'+U.esc(monthLabel(key))+'</b><div class="xs faint">'+U.esc(state)+'</div></div>'
+        +'<span class="pill '+(meta.sourceStatus==='partial'?'amber':'green')+'">'+U.esc(meta.sourceStatus||'unknown')+'</span></div>'
+        +'<div class="xs" style="margin:8px 0">'+U.esc((issueParts.length?issueParts.join(' · '):'No parser quality flags')
+          +(candidate.privacy&&candidate.privacy.ambiguousLabelFindings?' · workbook has '+candidate.privacy.ambiguousLabelFindings+' ambiguous privacy label(s)':'')
+          +' · '+(Number(meta.rowCount)||0)+' source row(s) · '+Object.keys(month.values||{}).length+' lab line(s) · '+Object.keys(month.blood||{}).length+' blood group(s)')+'</div>'
+        +reportImportFiguresHTML(month)
+        +'<p class="xs faint">Open the original workbook and confirm this month before approval. Only numeric aggregates and bounded review metadata are staged. Existing official month rows are never replaced.</p>'
+        +'<div class="actions"><a class="btn xs" target="_blank" rel="noopener noreferrer" href="https://drive.google.com/file/d/1KHAK1Wsd-xAuIgP3mNcd9100qaf0h15u/view">Open source workbook</a>'
+        +'<button class="btn danger xs" type="button" data-report-import-reject="'+U.esc(key)+'" data-candidate="'+U.esc(candidate.id)+'" data-source-hash="'+U.esc(candidate.sourceHash)+'">Reject month</button>'
+        +'<button class="btn primary xs" type="button" data-report-import-approve="'+U.esc(key)+'" data-candidate="'+U.esc(candidate.id)+'" data-source-hash="'+U.esc(candidate.sourceHash)+'">I reviewed it · publish month</button></div></article>');
+    });
+  });
+  const body=importError?'<div class="notice error" role="alert">'+U.esc(importError)+'</div>'
+    :cards.length?'<p class="small">A manual workbook check can stage aggregate-only candidates after the authoritative-source gate is approved. This dormant schedule is intentionally disabled. A month enters the official feed only after an Admin checks the original workbook and approves it below. Rejected month content is not staged again unless that month document changes.</p>'+cards.join('')
+    :'<p class="small">No new workbook months are waiting for review. The workflow is manual-only; no cron is enabled. This screen reads the private, aggregate-only review queue.</p>';
+  UI.modal({title:'Review workbook imports',sub:'Human source review before publishing to official monthly reports.',
+    width:'min(940px,100%)',body,foot:'<button class="btn" data-close>Close</button>',onMount:(el,close)=>{
+      el.querySelectorAll('[data-report-import-approve]').forEach(button=>button.onclick=()=>reviewReportImport(
+        'approve',button.dataset.candidate,button.dataset.sourceHash,button.dataset.reportImportApprove,close));
+      el.querySelectorAll('[data-report-import-reject]').forEach(button=>button.onclick=()=>reviewReportImport(
+        'reject',button.dataset.candidate,button.dataset.sourceHash,button.dataset.reportImportReject,close));
+    }});
+}
+async function reviewReportImport(action,candidateId,sourceHash,key,close){
+  const publish=action==='approve';
+  const confirmed=await UI.confirm({title:publish?'Publish '+monthLabel(key)+' to official reports?':'Reject '+monthLabel(key)+'?',
+    body:publish?'Confirm that you checked the original workbook. This inserts the aggregate month only if its key is still absent; it cannot replace an existing month.':'This keeps this exact month document out of the official feed. Unchanged content will not be staged again; changed month content can be reviewed as a new candidate.',
+    confirm:publish?'Approve and publish':'Reject month',danger:!publish});
+  if(!confirmed)return;
+  try{
+    const response=await window.LSBff.rest('lab_report_imports',{method:'POST',body:JSON.stringify({
+      action,candidateId,sourceHash,monthKeys:[key]
+    })});
+    if(!response||!response.ok)throw Error('The review action was not accepted. No existing month was replaced.');
+    const result=await response.json();
+    if(publish)await refreshCloudReports(null,true);
+    if(close)close();
+    await refreshReportImports(true);
+    const added=(result.published_months||[]).length,existing=(result.already_present_months||[]).length;
+    const previouslyRejected=(result.rejected_months||[]).length;
+    if(publish)UI.toast(added?monthLabel(key)+' published to the official feed.':existing?'That month already exists; it was not overwritten.'
+      :previouslyRejected?'This exact month snapshot was previously rejected; it was not published.':'Review saved; no existing month was changed.',
+      {type:existing||previouslyRejected?'warn':'ok',duration:8000});
+    else UI.toast(monthLabel(key)+' rejected; it was not published.',{type:'warn',duration:7000});
+  }catch(error){UI.toast(error&&error.message||'The source review could not be saved.',{type:'err',duration:9000});}
+}
+async function refreshCloudReports(button,quiet){
   const adapter=LS.authAdapter;
   if(!adapter||adapter.provider!=='supabase-bff'||!adapter.hasServerSession||!adapter.hasServerSession())
     return UI.toast('Sign in to the server-backed account before refreshing official months',{type:'warn'});
@@ -2459,11 +2572,11 @@ async function refreshCloudReports(button){
   try{
     const result=await LS.sync.vaultMerge();historyChecked=Date.now();
     const loaded=S.reportVaultSourceMonths?S.reportVaultSourceMonths().length:0;
-    UI.toast(loaded+' official month'+(loaded===1?'':'s')+' loaded read-only; the shared register was not changed',
+    if(!quiet)UI.toast(loaded+' official month'+(loaded===1?'':'s')+' loaded read-only; the shared register was not changed',
       {type:result.conflicts&&result.conflicts.length?'warn':'ok',duration:7000});
   }catch(error){
     historyError=error&&error.message||'The server could not read the official monthly rows';
-    UI.toast('Official monthly history could not be refreshed: '+historyError,{type:'warn',duration:9000});
+    if(!quiet)UI.toast('Official monthly history could not be refreshed: '+historyError,{type:'warn',duration:9000});
   }finally{
     historyLoading=false;
     if(historyActive())renderInner(rootEl);
