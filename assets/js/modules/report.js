@@ -24,7 +24,7 @@ const HIV_FEED='https://lab-hiv-timeliness.smhnklvn.workers.dev/';
 const HIV_CENTRES=['Coko HC','Minazi HC','Muhondo HC','Muyongwe HC','Nyange HC','Ruli HC','Rushashi HC','Rwankuba HC'];
 let hivData=null,hivError='',hivLoading=false,hivPeriod=null,hivTimer=null;
 let historyLoading=false, historyChecked=0, historyError='', historyTimer=null, historyRenderPending=false;
-let importLoading=false, importChecked=0, importError='', importCandidates=[];
+let importLoading=false, importChecked=0, importError='', importCandidates=[], candidateReportScope=null;
 const HISTORY_CHECK_MS=5*60*1000;
 const REPORT_IMPORT_CHECK_MS=5*60*1000;
 
@@ -45,14 +45,85 @@ function monthName(k){
   const m=+String(k).slice(5,7);
   return (U.MONTHS?U.MONTHS[m-1]:'');
 }
+function pendingReportImportForMonth(key){
+  if(!serverReportAdmin()||!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(key||'')))return null;
+  const sourceMethod=candidateReportScope&&candidateReportScope.original.reportMonthSource
+    ?candidateReportScope.original.reportMonthSource:S.reportMonthSource;
+  const source=sourceMethod?sourceMethod.call(S,key):'missing';
+  if(source==='cloud')return null;
+  for(const candidate of importCandidates){
+    if(candidate.status&&candidate.status!=='pending')continue;
+    const month=candidate.months&&candidate.months[key];
+    if(!month||candidate.decisions&&candidate.decisions[key])continue;
+    return {key,candidate,month};
+  }
+  return null;
+}
+function pendingReportImportKeys(){
+  if(!serverReportAdmin())return [];
+  const keys=[];
+  importCandidates.forEach(candidate=>{
+    if(candidate.status&&candidate.status!=='pending')return;
+    Object.keys(candidate.months||{}).forEach(key=>{
+      if((!candidate.decisions||!candidate.decisions[key])&&!keys.includes(key))keys.push(key);
+    });
+  });
+  return keys.sort();
+}
+function reportNavigationKeys(){
+  return Array.from(new Set(S.reportMonths().concat(pendingReportImportKeys()))).sort();
+}
+function candidatePreviewMonth(entry){
+  const month=JSON.parse(JSON.stringify(entry.month||{}));
+  month.meta=Object.assign({},month.meta||{}, {source:'Staged aggregate-only candidate'});
+  return month;
+}
+function withCandidateReportScope(entry,render){
+  const original={reportMonth:S.reportMonth,reportMonths:S.reportMonths,reportMonthSource:S.reportMonthSource,
+    hasReportSourceMonth:S.hasReportSourceMonth};
+  const previous=candidateReportScope,scope={key:entry.key,original,candidates:new Map()};
+  candidateReportScope=scope;
+  pendingReportImportKeys().forEach(key=>{
+    const pending=pendingReportImportForMonth(key);
+    if(pending)scope.candidates.set(key,{entry:pending,month:candidatePreviewMonth(pending)});
+  });
+  if(!scope.candidates.has(entry.key))scope.candidates.set(entry.key,{entry,month:candidatePreviewMonth(entry)});
+  S.reportMonth=function(requested){
+    const staged=scope.candidates.get(String(requested||''));
+    return staged?staged.month:original.reportMonth.apply(S,arguments);
+  };
+  S.reportMonths=function(){
+    const keys=original.reportMonths.apply(S,arguments)||[];
+    return Array.from(new Set(keys.concat(Array.from(scope.candidates.keys())))).sort().reverse();
+  };
+  S.reportMonthSource=function(requested){
+    return scope.candidates.has(String(requested||''))?'candidate':original.reportMonthSource.call(S,requested);
+  };
+  S.hasReportSourceMonth=function(requested){
+    return scope.candidates.has(String(requested||''))||original.hasReportSourceMonth.call(S,requested);
+  };
+  try{return render();}
+  finally{
+    S.reportMonth=original.reportMonth;S.reportMonths=original.reportMonths;
+    S.reportMonthSource=original.reportMonthSource;S.hasReportSourceMonth=original.hasReportSourceMonth;
+    candidateReportScope=previous;
+  }
+}
 function pickMonth(){
-  if(monthKey && S.reportMonths().indexOf(monthKey)>=0) return monthKey;
+  if(monthKey && (S.reportMonths().indexOf(monthKey)>=0||pendingReportImportForMonth(monthKey))) return monthKey;
   return months()[0];
 }
 function summary(){ return S.reportSummary(pickMonth()); }
-// Protected source is read-only until edits have a conflict-safe private sync path.
-function canEdit(){ return !!(LS.auth.can && LS.auth.can('edit')) && !(S.hasReportSourceMonth&&S.hasReportSourceMonth(pickMonth())); }
-function canSetPopulation(){ return !!(LS.auth.can&&LS.auth.can('edit'))&&typeof S.reportPopulationSet==='function'; }
+// Protected sources and staged previews are read-only until reviewed and published.
+function canEdit(){
+  const key=pickMonth();
+  return !!(LS.auth.can && LS.auth.can('edit'))&&!pendingReportImportForMonth(key)
+    &&!(S.hasReportSourceMonth&&S.hasReportSourceMonth(key));
+}
+function canSetPopulation(){
+  return !!(LS.auth.can&&LS.auth.can('edit'))&&!pendingReportImportForMonth(pickMonth())
+    &&typeof S.reportPopulationSet==='function';
+}
 
 /* ——— the report itself ————————————————————————————————— */
 function numCell(line,row,field){
@@ -131,7 +202,9 @@ function reviewRowsHTML(rows){
 function reviewCard(key){
   const month=S.reportMonth(key), review=month.sourceReview||[], meta=month.meta||{};
   const pending=review.map((item,index)=>({item,index})).filter(x=>!x.item.reviewedAt);
-  const sourceView=month._sourceView==='workbook-copy', readOnlySource=!!(S.hasReportSourceMonth&&S.hasReportSourceMonth(key));
+  const sourceView=month._sourceView==='workbook-copy', source=S.reportMonthSource?S.reportMonthSource(key):'local';
+  const stagedCandidate=source==='candidate'||!!pendingReportImportForMonth(key);
+  const readOnlySource=!!(S.hasReportSourceMonth&&S.hasReportSourceMonth(key));
   const sourceGroups=month._sourceViewGroups||[], unclearRows=Array.isArray(month.unclearRows)?month.unclearRows:[];
   const details=[];
   if(sourceGroups.length){
@@ -149,11 +222,13 @@ function reviewCard(key){
     details.push('this read-only aggregate does not include row labels or source-cell references');
   if(meta.sourceStatus==='partial'&&!details.length)details.push('the source month is marked partial');
   if(!pending.length&&!details.length&&!unclearRows.length)return '';
-  const note=sourceView
-    ?'Your saved device month has not been overwritten or cleared. The official workbook values shown are read-only; this source month cannot be edited from the report.'
-    :readOnlySource
-      ?'Official aggregate values are read-only. Refreshing them did not change the shared register or the saved device month.'
-      :'Imported figures remain as read. Row-level source cells below preserve missing values as missing; unmapped rows stay separate until placed.';
+  const note=stagedCandidate
+    ?'This staged aggregate-only month is a read-only preview. It has not been published and will not change the shared register.'
+    :sourceView
+      ?'Your saved device month has not been overwritten or cleared. The official workbook values shown are read-only; this source month cannot be edited from the report.'
+      :readOnlySource
+        ?'Official aggregate values are read-only. Refreshing them did not change the shared register or the saved device month.'
+        :'Imported figures remain as read. Row-level source cells below preserve missing values as missing; unmapped rows stay separate until placed.';
   return '<div role="status" data-report-source-view="'+(sourceView?'online':'')+'" data-report-review style="border:1px solid #b42318;color:#b42318;padding:12px;margin:12px 0;border-radius:8px">'
     +'<b>'+(sourceView?'Showing a read-only workbook copy':pending.length?'Needs your review · '+pending.length+' source '+(pending.length===1?'item':'items'):'Workbook figures need review')+'</b>'
     +(details.length?'<p class="xs">'+U.esc(details.join('; '))+'.</p>':'')
@@ -185,7 +260,7 @@ function tableCard(sm){
       +UI.ic(expanded?'chevron-up':'list',13)+(expanded?'Show fewer examinations':'Show all examinations')+'</button>':'';
   return UI.card({title:'The return, filled in',sub:monthLabel(sm.key)+' · '+U.fmtNum(sm.totals.examinations)+' examinations on the form · every total is computed, never typed twice',icon:'clipboard-list',
     cls:'rep-card',
-    tools:toggle+'<button class="btn xs" data-add-line>'+UI.ic('plus',12)+'Add examination</button>',
+    tools:toggle+(canEdit()?'<button class="btn xs" data-add-line>'+UI.ic('plus',12)+'Add examination</button>':''),
     body:reviewCard(sm.key)+'<div class="rep-compact-note" data-examination-summary data-view="'+(expanded?'all':'compact')+'" aria-live="polite">'
       +'<span class="rep-compact-mark" aria-hidden="true">'+UI.ic(expanded?'list-checks':'list',14)+'</span><span>'+U.esc(viewNote)+'</span></div>'
       +'<div class="rep-legend"><span><i class="rep-dot"></i>typed here</span><span><b class="mono">—</b>computed</span>'
@@ -625,15 +700,16 @@ function addLineModal(){
 }
 
 /* ——— paint ————————————————————————————————— */
-function head(sm){
-  const list=S.reportMonths(),blood=bloodReading(sm.key);
+function head(sm,candidatePreview){
+  const list=Array.from(new Set(S.reportMonths().concat(pendingReportImportKeys()))).sort().reverse(),blood=bloodReading(sm.key);
   const opts=(list.length?list:[pickMonth()]).map(k=>'<option value="'+k+'"'+(k===pickMonth()?' selected':'')+'>'+monthLabel(k)+'</option>').join('');
-  const onFile=list.filter(key=>reportMonthHasRecord(key,S.reportMonth(key),S.reportMonthSource?S.reportMonthSource(key):'local'));
-  const drafts=Math.max(0,list.length-onFile.length);
-  const monthsMeta=onFile.length
-    ?onFile.length+' report'+(onFile.length===1?'':'s')+' on file · since '+monthLabel(onFile.slice().sort()[0])
-      +(drafts?' · '+drafts+' draft'+(drafts===1?'':'s'):'')
-    :drafts?drafts+' draft month'+(drafts===1?'':'s')+' · no report on file':'No report history yet';
+  const staged=list.filter(key=>!!pendingReportImportForMonth(key));
+  const onFile=list.filter(key=>!pendingReportImportForMonth(key)&&reportMonthHasRecord(key,S.reportMonth(key),S.reportMonthSource?S.reportMonthSource(key):'local'));
+  const drafts=Math.max(0,list.length-onFile.length-staged.length),metaParts=[];
+  if(onFile.length)metaParts.push(onFile.length+' report'+(onFile.length===1?'':'s')+' on file · since '+monthLabel(onFile.slice().sort()[0]));
+  if(staged.length)metaParts.push(staged.length+' staged for Admin review');
+  if(drafts)metaParts.push(drafts+' draft month'+(drafts===1?'':'s'));
+  const monthsMeta=metaParts.length?metaParts.join(' · '):'No report history yet';
   const status=reportMonthWindowInfo(sm.key,Date.now(),reportSourceChecked());
   const statusIcon=status.state==='recorded'?'circle-check':status.state==='needs_review'?'alert-triangle'
     :status.state==='draft'?'file-text':status.state==='awaiting'?'clock':'circle-help';
@@ -652,11 +728,11 @@ function head(sm){
    +'<div class="sub">The laboratory\u2019s HMIS return to Gakenke District — the form the district receives, the analysis behind it, and an export laid out like the paper sheet.</div></div>'
    +'<div class="actions rep-head-actions">'
      +'<div class="rep-month"><label class="xs faint" for="repMonth">Return for</label><select class="select mono" id="repMonth">'+opts+'</select></div>'
-     +workbookButton()
-     +'<button class="btn" type="button" data-new-month>'+UI.ic('calendar-days',15)+'New month</button>'
-     +'<button class="btn" type="button" data-import>'+UI.ic('upload',15)+'Load a past month</button>'
-     +'<button class="btn primary" type="button" data-export>'+UI.ic('download',15)+'Export return</button>'
-     +more
+     +(candidatePreview?reportImportButton():workbookButton()
+       +'<button class="btn" type="button" data-new-month>'+UI.ic('calendar-days',15)+'New month</button>'
+       +'<button class="btn" type="button" data-import>'+UI.ic('upload',15)+'Load a past month</button>'
+       +'<button class="btn primary" type="button" data-export>'+UI.ic('download',15)+'Export return</button>'
+       +more)
    +'</div></div>'
    +'<div class="rep-tabs" role="tablist" aria-label="Monthly report views">'
      +'<button class="rep-tab'+(tab==='return'?' on':'')+'" type="button" role="tab" id="rep-tab-return" aria-selected="'+(tab==='return'?'true':'false')+'" tabindex="'+(tab==='return'?'0':'-1')+'" aria-controls="rep-current-panel" data-tab="return">'+UI.ic('clipboard-list',14)+'<span>The return</span></button>'
@@ -665,9 +741,10 @@ function head(sm){
    +'</div>'
    +'<div class="rep-tabs-meta xs faint">'+U.esc(monthsMeta)+'</div>'
    +'<div class="rep-strip" aria-label="Selected month summary">'+statusChip
-     +(S.hasReportSourceMonth&&S.hasReportSourceMonth(sm.key)?'<span class="pill amber" data-report-source-readonly>'
-       +(S.hasProtectedReportMonth&&S.hasProtectedReportMonth(sm.key)?'Protected workbook source':'Official workbook aggregate')
-       +' · read-only · saved device figures are unchanged</span>':'')
+     +(candidatePreview?'<span class="pill amber" data-report-candidate-status>Staged aggregate preview · read-only · not published</span>'
+       :S.hasReportSourceMonth&&S.hasReportSourceMonth(sm.key)?'<span class="pill amber" data-report-source-readonly>'
+         +(S.hasProtectedReportMonth&&S.hasProtectedReportMonth(sm.key)?'Protected workbook source':'Official workbook aggregate')
+         +' · read-only · saved device figures are unchanged</span>':'')
      +'<span class="pill slate mono" data-strip-tests>'+U.fmtNum(sm.totals.tests)+' tests</span>'
      +'<span class="pill slate mono" data-strip-positives>'+U.fmtNum(sm.totals.qualPositives)+' positives</span>'
      +'<span class="pill slate mono" data-strip-blood>'+bloodMetricText(blood.metrics.used)+' packs used</span>'
@@ -675,10 +752,17 @@ function head(sm){
     +fetchedLine();
 }
 function renderInner(root){
+  const candidatePreview=pendingReportImportForMonth(pickMonth());
+  return candidatePreview
+    ?withCandidateReportScope(candidatePreview,()=>renderInnerContent(root,candidatePreview))
+    :renderInnerContent(root,null);
+}
+function renderInnerContent(root,candidatePreview){
   const sm=summary();
   const panel=(tab==='return'?windowStrip(sm):'')
+    +(candidatePreview&&tab!=='hiv'?candidatePreviewBanner(candidatePreview):'')
     +(tab==='analysis'?analysisTab(sm):tab==='hiv'?hivTab():returnTab(sm));
-  root.innerHTML=head(sm)+'<div class="rep-panel" id="rep-current-panel" role="tabpanel" tabindex="0" aria-labelledby="rep-tab-'+tab+'">'+panel+'</div>';
+  root.innerHTML=head(sm,candidatePreview)+'<div class="rep-panel" id="rep-current-panel" role="tabpanel" tabindex="0" aria-labelledby="rep-tab-'+tab+'">'+panel+'</div>';
   root.querySelectorAll('[data-report-window] [data-month]').forEach(b=>b.onclick=()=>{ monthKey=b.dataset.month; renderInner(root); });
   const sel=root.querySelector('#repMonth');
   if(sel) sel.onchange=()=>{ monthKey=sel.value; renderInner(root); };
@@ -687,11 +771,9 @@ function renderInner(root){
      without it, and the screen says so instead of showing an empty month. */
   const refresh=root.querySelector('[data-report-refresh]'); if(refresh) refresh.onclick=()=>refreshProtectedHistory(true);
   const cloudRefresh=root.querySelector('[data-report-cloud-refresh]'); if(cloudRefresh) cloudRefresh.onclick=()=>refreshCloudReports(cloudRefresh);
-  const importReview=root.querySelector('[data-report-import-review]'); if(importReview) importReview.onclick=()=>{
-    if(importLoading)return;
-    if(importChecked&&Date.now()-importChecked<REPORT_IMPORT_CHECK_MS)reportImportModal();
-    else refreshReportImports(true).then(reportImportModal);
-  };
+  root.querySelectorAll('[data-report-import-review],[data-open-import-review]').forEach(button=>{
+    button.onclick=openReportImportReview;
+  });
   const signin=root.querySelector('[data-report-signin]'); if(signin) signin.onclick=async()=>{
     signin.disabled=true;
     try{
@@ -714,11 +796,11 @@ function renderInner(root){
 
   root.querySelectorAll('[data-tl]').forEach(b=>b.onclick=()=>{ monthKey=b.dataset.tl; renderInner(root); });
   root.querySelectorAll('[data-tl-step]').forEach(b=>b.onclick=()=>{
-    const list=S.reportSeries();
+    const list=reportNavigationKeys();
     const step=+b.dataset.tlStep;
-    const at=list.findIndex(m=>m.key===pickMonth());
+    const at=list.indexOf(pickMonth());
     const to=list[at+step];
-    if(to){ monthKey=to.key; renderInner(root); }
+    if(to){ monthKey=to; renderInner(root); }
   });
   root.querySelectorAll('[data-map-rows]').forEach(b=>b.onclick=()=>mapModal(b.dataset.mapRows));
   const vs=root.querySelector('[data-vault-save]'); if(vs) vs.onclick=vaultSave;
@@ -914,6 +996,38 @@ async function loadHiv(){
 }
 if(!hivTimer)hivTimer=setInterval(()=>{if(rootEl&&rootEl.isConnected&&tab==='hiv'&&document.visibilityState!=='hidden')loadHiv();},180000);
 
+function candidatePreviewBanner(entry){
+  const candidate=entry.candidate||{},month=entry.month||{},meta=month.meta||{},quality=candidate.quality||{},privacy=candidate.privacy||{};
+  const fmt=value=>U.fmtNum(Number(value)||0);
+  const monthChecks=[
+    meta.sourceStatus==='partial'?'this month is marked partial':null,
+    Number(meta.sourceWarningCount)?fmt(meta.sourceWarningCount)+' source warning'+(Number(meta.sourceWarningCount)===1?'':'s'):null,
+    Number(meta.unclearCount)?fmt(meta.unclearCount)+' unclear figure row'+(Number(meta.unclearCount)===1?'':'s'):null,
+    Number(meta.unmappedCount)?fmt(meta.unmappedCount)+' unmapped aggregate row'+(Number(meta.unmappedCount)===1?'':'s'):null
+  ].filter(Boolean);
+  const qualityChecks=[
+    Number(quality.partialMonths)?fmt(quality.partialMonths)+' partial workbook month'+(Number(quality.partialMonths)===1?'':'s'):null,
+    Number(quality.warningCount)?fmt(quality.warningCount)+' source warning'+(Number(quality.warningCount)===1?'':'s'):null,
+    Number(quality.unmappedCount)?fmt(quality.unmappedCount)+' unmapped row'+(Number(quality.unmappedCount)===1?'':'s'):null,
+    Number(quality.unclearCount)?fmt(quality.unclearCount)+' unclear row'+(Number(quality.unclearCount)===1?'':'s'):null,
+    Number(quality.issueCount)?fmt(quality.issueCount)+' other source issue'+(Number(quality.issueCount)===1?'':'s'):null
+  ].filter(Boolean);
+  const privacyChecks=[
+    fmt(privacy.patientIdentifierFindings)+' patient-identifier finding'+(Number(privacy.patientIdentifierFindings)===1?'':'s'),
+    fmt(privacy.ambiguousLabelFindings)+' ambiguous workbook label'+(Number(privacy.ambiguousLabelFindings)===1?'':'s'),
+    privacy.rawCellsIncluded===false?'raw workbook cells excluded from staging':'raw-cell status not confirmed'
+  ];
+  return '<aside class="rep-candidate-preview" role="note" data-report-candidate-preview="'+U.esc(entry.key)+'">'
+    +'<div class="rep-candidate-preview-icon">'+UI.ic('shield-alert',17)+'</div><div class="rep-candidate-preview-body">'
+    +'<b>Staged preview · not published</b>'
+    +'<p>'+U.esc(monthLabel(entry.key))+' aggregate figures are shown below read-only. They are not part of the official report history; only a trusted Admin can publish after checking the source workbook.</p>'
+    +(monthChecks.length?'<p class="xs"><strong>This month:</strong> '+U.esc(monthChecks.join(' · '))+'.</p>':'')
+    +'<p class="xs"><strong>Workbook checks:</strong> '+U.esc(qualityChecks.length?qualityChecks.join(' · '):'automated checks passed; Admin source review is still required')+'.</p>'
+    +'<p class="xs"><strong>Privacy screen:</strong> '+U.esc(privacyChecks.join(' · '))+'.</p>'
+    +'<div class="actions"><a class="btn xs" target="_blank" rel="noopener noreferrer" href="https://drive.google.com/file/d/1KHAK1Wsd-xAuIgP3mNcd9100qaf0h15u/view">Open original workbook</a>'
+    +'<button class="btn primary xs" type="button" data-open-import-review>'+UI.ic('clipboard-list',13)+'Review source before publishing</button></div>'
+    +'</div></aside>';
+}
 function returnTab(sm){
   return '<div id="repKpis">'+kpis(sm)+'</div>'
     +'<div class="rep-pair">'+tableCard(sm)+'</div>'
@@ -932,9 +1046,10 @@ function dirTag(pct){
   return '<span class="rep-dir '+(flat?'flat':up?'up':'down')+'">'+UI.ic(flat?'arrow-right':up?'arrow-up':'arrow-down',11)+(flat?'no change':(up?'+':'')+pct+'%')+'</span>';
 }
 function monthSourceBadge(key){
-  const origin=S.reportMonthSource?S.reportMonthSource(key):'local';
+  const staged=!!pendingReportImportForMonth(key);
+  const origin=staged?'candidate':S.reportMonthSource?S.reportMonthSource(key):'local';
   const month=S.reportMonth(key),meta=month.meta||{};
-  const label=origin==='protected'?'Workbook':origin==='cloud'?'Cloud':
+  const label=origin==='candidate'?'Staged':origin==='protected'?'Workbook':origin==='cloud'?'Cloud':
     meta.source?/workbook/i.test(meta.source)?'Imported':'Local':
     (month.values&&Object.keys(month.values).length||month.blood&&Object.keys(month.blood).length)?'Device':'Draft';
   return '<span class="rep-source-badge" data-source="'+U.esc(origin)+'" title="Month source: '+U.esc(label)+'">'+U.esc(label)+'</span>';
@@ -1767,6 +1882,8 @@ function reportSourceChecked(){
   return (connected&&!!historyChecked)||cloudLoaded;
 }
 function reportMonthWindowInfo(key,now,sourceChecked){
+  const candidate=pendingReportImportForMonth(key);
+  if(candidate)return {state:'needs_review',label:'Staged · review',tone:'warn',detail:'Preview only · Admin review required',source:'candidate',hasRecord:true};
   const month=S.reportMonth(key)||{},source=S.reportMonthSource?S.reportMonthSource(key):'missing';
   const hasRecord=reportMonthHasRecord(key,month,source);
   const monthExists=S.reportMonths().indexOf(key)>=0;
@@ -2427,11 +2544,11 @@ M.render=async function(root,params){
       const t=ev.target||{};
       if(/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName||'')) return;
       if(ev.key!=='ArrowLeft'&&ev.key!=='ArrowRight') return;
-      const list=S.reportSeries(); if(list.length<2) return;
-      const at=list.findIndex(m=>m.key===pickMonth());
+      const list=reportNavigationKeys(); if(list.length<2) return;
+      const at=list.indexOf(pickMonth());
       const to=list[at+(ev.key==='ArrowLeft'?-1:1)];
       if(!to) return;
-      ev.preventDefault(); monthKey=to.key; renderInner(rootEl);
+      ev.preventDefault(); monthKey=to; renderInner(rootEl);
     });
   }
   if(params&&params.month) monthKey=params.month;
@@ -2471,6 +2588,11 @@ function serverReportAdmin(){
   const adapter=LS.authAdapter;
   return !!(adapter&&adapter.provider==='supabase-bff'&&adapter.hasServerSession&&adapter.hasServerSession()&&
     LS.auth.user&&LS.auth.user.role==='Admin'&&window.LSBff&&typeof window.LSBff.rest==='function');
+}
+function openReportImportReview(){
+  if(importLoading)return;
+  if(importChecked&&Date.now()-importChecked<REPORT_IMPORT_CHECK_MS)reportImportModal();
+  else refreshReportImports(true).then(reportImportModal);
 }
 async function refreshReportImports(force){
   if(!serverReportAdmin()||importLoading)return;
@@ -2610,10 +2732,9 @@ function fetchedLine(){
   }
   return '<p class="xs faint rep-fetched" data-report-fetched role="status">'+U.esc(text)+'</p>';
 }
-/* The reporting window, month by month, newest last: recorded (this device or the
-   workbook copy), awaiting until the 5th of the next month, not reported after it —
-   or, past the deadline without a workbook copy on this device, a request to sign in
-   rather than a claim that the month was never sent. */
+/* The reporting window, newest first: a staged aggregate month appears as a clearly
+   labelled Admin-only preview, while official and device months keep their own source
+   state. Missing periods remain awaiting until the 5th of the next month. */
 function kigaliMonth(now){
   return U.kigaliISO(new Date(now==null?Date.now():now)).slice(0,7);
 }
@@ -2621,12 +2742,12 @@ function windowStrip(sm){
   const P=LS.privateNames, connected=!!(P&&P.connected());
   const cloudLoaded=!!(S.reportVaultSourceMonths&&S.reportVaultSourceMonths().length);
   const checked=reportSourceChecked();
-  const known=S.reportMonths().slice().sort(), current=kigaliMonth();
-  const first=known.length?known[0]:current;
+  const known=Array.from(new Set(S.reportMonths().concat(pendingReportImportKeys()))).sort(),current=kigaliMonth();
+  const first=known.length?known[0]:current,last=known.length?known[known.length-1]:current;
   let start=monthAdd(current,-11); if(first<start) start=first;
   if(sm.key<start) start=sm.key;
-  const chips=[], end=sm.key>current?sm.key:current;
-  for(let k=start;k<=end;k=monthAdd(k,1)){
+  const chips=[],end=[current,last,sm.key].sort().pop();
+  for(let k=end;k>=start;k=monthAdd(k,-1)){
     const info=reportMonthWindowInfo(k,Date.now(),checked);
     const sourceBadge=info.hasRecord?monthSourceBadge(k):'';
     const title=info.label+(info.detail?' · '+info.detail:'');
@@ -2639,8 +2760,8 @@ function windowStrip(sm){
   const sourceNote=cloudLoaded?' · official workbook rows loaded read-only'
     :connected?' · protected workbook history available after refresh':' · official workbook history not loaded on this device';
   return '<div class="rep-win" data-report-window><div class="rep-win-heading"><div><b>Reporting window</b>'
-    +'<span class="rep-win-head-note">Choose a month to open its return</span></div><span class="rep-win-source xs faint">'+U.esc(sourceNote)+'</span></div>'
-    +'<div class="rep-win-row" role="group" aria-label="Monthly reporting status">'+chips.join('')+'</div></div>';
+    +'<span class="rep-win-head-note">Newest month at left · choose a month to open its return</span></div><span class="rep-win-source xs faint">'+U.esc(sourceNote)+'</span></div>'
+    +'<div class="rep-win-row" role="group" aria-label="Monthly reporting status, newest month first">'+chips.join('')+'</div></div>';
 }
 function historyStatus(){
   const connected=!!(LS.privateNames&&LS.privateNames.connected());

@@ -278,8 +278,10 @@ function tab(name,{month,year,population,header=true,results=true,figures=true}=
   ok(page.querySelector('[data-report-signin]')&&!page.querySelector('[data-report-refresh]'),'without a private session the header offers “Load district workbook”, not a refresh that cannot work');
   ok(/sign in to the private project/.test(page.querySelector('[data-report-fetched]').textContent),'the screen says where its months come from and what loads the rest');
   let chips=Array.from(page.querySelectorAll('[data-report-window] [data-month]'));
-  ok(chips.length>=12&&chips[chips.length-1].dataset.month===new Date(Date.now()+2*3600*1000).toISOString().slice(0,7),'the window runs to the current month in Kigali');
-  ok(chips[chips.length-1].dataset.state==='awaiting'&&/Awaiting report/.test(chips[chips.length-1].textContent),'the current month is awaiting, not missing');
+  const currentKey=new Date(Date.now()+2*3600*1000).toISOString().slice(0,7);
+  ok(chips.length>=12&&chips[0].dataset.month===chips.map(chip=>chip.dataset.month).sort().at(-1),'the window starts with the newest available month on the left');
+  const currentChip=chips.find(chip=>chip.dataset.month===currentKey);
+  ok(currentChip&&currentChip.dataset.state==='awaiting'&&/Awaiting report/.test(currentChip.textContent),'the current month is awaiting, not missing');
   ok(chips.filter(c=>c.dataset.state==='not_reported').length===0,'no month is called “not reported” while the workbook copy is not on this device');
   ok(chips.some(c=>c.dataset.state==='unchecked'&&/Check source/.test(c.textContent)),'months past their deadline ask for the workbook copy instead of claiming “not reported”');
   /* with a session the copy loads on open, and the same place offers a refresh */

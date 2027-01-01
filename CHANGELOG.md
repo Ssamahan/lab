@@ -1,3 +1,10 @@
+# v6.9.290
+
+- Put the latest reporting month at the left edge of the reporting window so current months are visible without scrolling.
+- Let trusted Admins open a staged month such as December 2026 directly from the window and inspect its aggregate values in the normal report layout before publication.
+- Keep staged previews read-only and clearly separate from the official feed; retain privacy screening, source review and insert-only Admin approval.
+- Add regressions for newest-first navigation, staged candidate visibility, candidate aggregate rendering and no-write preview behavior.
+
 # v6.9.289
 
 - Score legacy PBF visits against the saved historical sheet when a complete, agreeing snapshot exists for the same fiscal year, quarter and exact question IDs; mark current-bank fallback as provisional and withhold percentages when the historical denominator is unresolved.

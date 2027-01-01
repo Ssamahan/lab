@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.289';
+const APP_VERSION='6.9.290';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -844,7 +844,7 @@ function shortcutMeta(){
 }
 SH.releaseNotes=function(){
   const rows=[
-    [APP_VERSION,'Historical PBF marks scored on their saved sheet','Use each visit’s saved question maxima, or reconstruct them only from an exact same-period saved sheet; unresolved/conflicting maxima are not presented as verified scores. Stored answer marks are left unchanged.','current'],
+    [APP_VERSION,'Staged monthly reports previewed before publication','Put the newest month at the left; trusted Admins can inspect staged aggregate values in the report view before source review and insert-only approval. Previews stay read-only and outside the official feed.','current'],
     ['6.9.280','Training audiences & FIFO attendance','Add Lab Manager plus staff as a training audience; keep queue positions until a session is completed, and count completed mixed-group attendance.','prev'],
     ['6.9.270','Clearer weekly roster exports','Keep Swap allocations visible; identify red holiday columns by holiday name and date.','prev'],
     ['6.9.269','Whole-set, multi-day swaps','Exchange every service allocation between two staff on selected weekdays; Auto-allocate rules are unchanged.','prev'],
