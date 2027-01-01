@@ -1,3 +1,9 @@
+# v6.9.289
+
+- Score legacy PBF visits against the saved historical sheet when a complete, agreeing snapshot exists for the same fiscal year, quarter and exact question IDs; mark current-bank fallback as provisional and withhold percentages when the historical denominator is unresolved.
+- Preserve answer marks, show each saved question’s historical maximum and identify reconstructed-index provenance. No cloud data migration is required.
+- Add regressions for historical denominator reconstruction, period/question-set isolation, missing period metadata, conflicting snapshots and no-sheet records.
+
 # v6.9.288
 
 - Improve monthly Working Plan exports: list every public holiday by date in chronological order, remove the “Before employment” legend key without changing BE hatch cells, add breathing room before sign-off, and enlarge the SVG/XLSX signature text.

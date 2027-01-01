@@ -270,17 +270,13 @@ function domainMarks(k){
   return {count:qs.length, max:U.sum(qs,q=>+q.max||0)};
 }
 function declaredWeightTotal(){ return U.sum(domains(),d=>+d.weight||0); }
-/* ——— A visit is scored on the sheet it was actually marked against ——————
-   The questionnaire is edited between quarters: a question is retired, another is
-   added, a retired one is restored. Until now the index of every visit was computed
-   against whichever questions happened to be live at the moment the page was drawn,
-   so adding one question to the form blanked the score of every supervision ever
-   recorded — six complete visits read as “marks pending” for questions nobody had
-   ever marked them on, and the centres looked unassessed. A visit now carries the
-   list of questions it was marked on (`qids`) with the marks each was worth, and its
-   index is earned over available on that list. Nothing is estimated: a question that
-   was not on the sheet is not counted for or against the centre, and the page says
-   how many questions have been added since. */
+/* ——— A visit is scored on the sheet it was marked against ——————————
+   The questionnaire changes between quarters, so new visits save both their question
+   IDs (`qids`) and per-question maxima (`qmax`). Legacy visits can borrow maxima only
+   from a saved sheet with the same FY, quarter and exact question IDs. Older records
+   with no matching snapshot keep the historical current-bank fallback, which is
+   exposed as provisional rather than presented as a verified historical denominator.
+   A question added later is never counted against a visit that does not list it. */
 function bankById(id){ return (S.db().pbfQuestions||[]).find(q=>q.id===id)||null; }
 function liveQuestionIds(){ return questions().map(q=>q.id); }
 /* The sheet a visit was marked on. Older visits predate qids: their sheet is the
@@ -290,14 +286,59 @@ function sheetOf(visit){
   const a=(visit&&visit.answers)||{};
   return Object.keys(a).filter(k=>a[k]!=null&&a[k]!=='');
 }
-/* The marks a question was worth on that visit's sheet. A stored snapshot wins over
-   the edited maximum, so re-weighting a question later cannot rewrite an old score. */
-function maxOnSheet(visit,id){
-  const snapshot=visit&&visit.qmax?+visit.qmax[id]:NaN;
-  if(snapshot>0) return snapshot;
-  const q=bankById(id);
-  return q&&+q.max>0?+q.max:0;
+function sameVisitPeriod(a,b){
+  const period=v=>{
+    const fy=String(v&&v.fy||'').trim().toUpperCase().replace(/^FY\s*/,'').replace(/\s+/g,'');
+    const quarter=String(v&&v.quarter||'').trim().toUpperCase();
+    return fy&&/^Q[1-4]$/.test(quarter)?fy+'|'+quarter:null;
+  };
+  const left=period(a),right=period(b);
+  return !!left&&left===right;
 }
+function sameQuestionSet(a,b){
+  const aa=sheetOf(a).map(String).sort(), bb=sheetOf(b).map(String).sort();
+  return aa.length>0&&aa.length===bb.length
+    &&new Set(aa).size===aa.length&&new Set(bb).size===bb.length
+    &&aa.every((id,i)=>id===bb[i]);
+}
+/* A legacy visit has no qmax, so today's editable bank is not evidence of the
+   maximum used when it was marked. A same-period visit with the exact same saved
+   question IDs can supply that historical maximum, but only when every matching
+   snapshot is complete and agrees. */
+function positiveMax(value){
+  const n=+value;
+  return Number.isFinite(n)&&n>0?n:0;
+}
+function matchingSheetMax(visit,id){
+  const peers=(S.db().pbfVisits||[]).filter(other=>other&&other!==visit
+    &&(!visit.id||other.id!==visit.id)
+    &&sameVisitPeriod(other,visit)&&Array.isArray(other.qids)&&other.qids.length
+    &&other.qmax&&sameQuestionSet(visit,other));
+  if(!peers.length) return {found:false,max:null};
+  const maxima=peers.map(other=>{
+    const values=other.qids.map(qid=>positiveMax(other.qmax[qid]));
+    if(values.some(value=>!value)) return null;
+    return positiveMax(other.qmax[id])||null;
+  });
+  if(maxima.some(value=>!value)) return {found:true,max:null};
+  return {found:true,max:maxima.every(value=>value===maxima[0])?maxima[0]:null};
+}
+/* Prefer the visit's own maximum, then an agreeing snapshot from an exact,
+   same-period sheet. Legacy records with no such provenance retain the historical
+   current-bank fallback; that source is reported as provisional to callers. */
+function maxInfoOnSheet(visit,id){
+  const snapshot=positiveMax(visit&&visit.qmax&&visit.qmax[id]);
+  if(snapshot) return {max:snapshot,source:'visit'};
+  const inSheet=!!(visit&&sheetOf(visit).indexOf(id)>=0);
+  if(inSheet){
+    const matched=matchingSheetMax(visit,id);
+    if(matched.found) return matched.max
+      ?{max:matched.max,source:'matching-sheet'}:{max:0,source:'unresolved'};
+  }
+  const q=bankById(id), bank=positiveMax(q&&q.max);
+  return bank?{max:bank,source:'current-bank'}:{max:0,source:'unresolved'};
+}
+function maxOnSheet(visit,id){ return maxInfoOnSheet(visit,id).max; }
 function scorecardOf(visit){
   const sheet=sheetOf(visit);
   const a=(visit&&visit.answers)||{};
@@ -307,25 +348,29 @@ function scorecardOf(visit){
     missing:sheet.filter(id=>!marked(id)).map(id=>bankById(id)||{id,text:'(question since removed)'})};
 }
 /* ——— Marks, domain percentages and the index ————————————————
-   Every question is marked out of its own maximum (they add up to 25), so 25/25 is
-   100 % of that question. A domain's percentage is its own marks earned over its
+   Each question uses the maximum resolved for that visit, not a blanket maximum or
+   necessarily today’s value. A domain's percentage is its own marks earned over its
    own marks available — a health centre can score 60 % on a domain without that
    domain being worth 60 % of anything. The index is the whole scorecard's marks
-   earned over the marks available, converted to 100. The domain weights are the
-   wording of the report; they never move the index. */
+   earned over the resolved marks available, converted to 100. The domain weights are
+   the wording of the report; they never move the index. */
 function domainMarksFor(visit,k){
   const sheet=sheetOf(visit), a=(visit&&visit.answers)||{};
-  let got=0,max=0,answered=0,count=0;
+  let got=0,max=0,answered=0,count=0,maxResolved=true;
   sheet.forEach(id=>{
-    const q=bankById(id); if(!q||q.domain!==k) return;
-    const m=maxOnSheet(visit,id); if(!(m>0)) return;
+    const q=bankById(id);
+    if(!q){ maxResolved=false; return; }
+    if(q.domain!==k) return;
+    const v=a[id]; if(v!=null&&v!=='') answered++;
+    const m=maxOnSheet(visit,id);
+    if(!(m>0)){ maxResolved=false; return; }
     count++; max+=m;
-    const v=a[id];
     if(v==null||v==='') return;
-    answered++; got+=U.clamp(+v,0,m);
+    got+=U.clamp(+v,0,m);
   });
-  return {got,max,answered,count,complete:count>0&&answered===count,
-    pct:max?Math.round(got/max*100):null};
+  const scorable=maxResolved&&count>0;
+  return {got,max,answered,count,complete:scorable&&answered===count,scorable,
+    pct:scorable?Math.round(got/max*100):null};
 }
 function visitScore(visit){
   const scores={};
@@ -336,22 +381,34 @@ function visitScore(visit){
    questions are worth, ×100. No weights, no renormalising. */
 function visitMarks(visit){
   const sheet=sheetOf(visit), a=(visit&&visit.answers)||{};
-  let got=0,max=0,answered=0,count=0;
+  let got=0,max=0,answered=0,maxResolved=sheet.length>0;
+  const sources={visit:0,'matching-sheet':0,'current-bank':0,unresolved:sheet.length?0:1};
   sheet.forEach(id=>{
-    const m=maxOnSheet(visit,id); if(!(m>0)) return;
-    count++; max+=m;
-    const v=a[id];
+    const v=a[id]; if(v!=null&&v!=='') answered++;
+    const info=maxInfoOnSheet(visit,id), m=info.max;
+    sources[info.source]=(sources[info.source]||0)+1;
+    if(!(m>0)){ maxResolved=false; return; }
+    max+=m;
     if(v==null||v==='') return;
-    answered++; got+=U.clamp(+v,0,m);
+    got+=U.clamp(+v,0,m);
   });
   const onForm=liveQuestionIds();
   const addedSince=onForm.filter(id=>sheet.indexOf(id)<0);
   const droppedSince=sheet.filter(id=>{ const q=bankById(id); return !q||q.deleted; });
-  return {got,max,answered,total:count,complete:count>0&&answered===count,
-    pct:max?Math.round(got/max*100):null,
+  const complete=sheet.length>0&&answered===sheet.length;
+  const scorable=maxResolved&&max>0;
+  const provenance=sources.unresolved?'unresolved'
+    :sources['current-bank']?(sources.visit||sources['matching-sheet']?'mixed':'current-bank')
+      :sources['matching-sheet']?'matching-sheet':sources.visit?'visit':'unresolved';
+  return {got,max,answered,total:sheet.length,complete,scorable,provenance,sources,
+    pct:scorable?Math.round(got/max*100):null,
     sheet,addedSince,droppedSince,onCurrentForm:addedSince.length===0};
 }
-function visitTotal(v){ const m=visitMarks(v); return m.complete?m.pct:null; }
+function visitTotal(v){ const m=visitMarks(v); return m.complete&&m.scorable?m.pct:null; }
+function visitIndexLabel(v){
+  const m=visitMarks(v);
+  return m.complete?(m.scorable?m.pct+'%':'index unavailable'):'marks pending';
+}
 function visitsFor(name){
   return (S.db().pbfVisits||[]).filter(v=>v.hcName===name).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
 }
@@ -381,7 +438,16 @@ function centreState(name){
     return {key:'not-visited',label:'Not visited',detail:'confirmed '+U.fmtDate(sc.confirmedAt||sc.plannedDate)+(sc.reason?' · '+sc.reason:''),pill:'rose',schedule:sc};
   if(last){
     const card=scorecardOf(last);
-    if(card.complete) return {key:'visited',label:'Visited',detail:U.fmtDate(last.date)+' · '+(last.quarter||''),pill:'teal',schedule:sc,visit:last};
+    if(card.complete){
+      const marks=visitMarks(last), date=U.fmtDate(last.date)+' · '+(last.quarter||'');
+      if(!marks.scorable) return {key:'unscored',label:'Index unavailable',
+        detail:'the saved question maxima are unavailable; no percentage is inferred · '+date,pill:'amber',schedule:sc,visit:last};
+      if(marks.provenance==='matching-sheet') return {key:'reconstructed',label:'Index reconstructed',
+        detail:'maxima matched to a same-period saved sheet with identical question IDs · '+date,pill:'amber',schedule:sc,visit:last};
+      if(marks.provenance==='current-bank'||marks.provenance==='mixed') return {key:'provisional',label:'Provisional index',
+        detail:'one or more maxima use the current question bank, not a verified historical sheet · '+date,pill:'amber',schedule:sc,visit:last};
+      return {key:'visited',label:'Visited',detail:date,pill:'teal',schedule:sc,visit:last};
+    }
     const detail=card.total
       ?'marks pending · '+card.answered+' of '+card.total+' questions marked'
       :'marks pending · scorecard question details are unavailable in this visit record';
@@ -436,8 +502,8 @@ function list(){
    district index is a plain percentage of everything that was marked. */
 function total(row){
   if(!row) return null;
-  if(row.marks) return row.marks.complete?row.marks.pct:null;
-  if(row.answers) return visitMarks(row).pct;
+  if(row.marks) return row.marks.complete&&row.marks.scorable?row.marks.pct:null;
+  if(row.answers){ const marks=visitMarks(row); return marks.complete&&marks.scorable?marks.pct:null; }
   return null;
 }
 /* ——— Bands ————————————————————————————————
@@ -553,7 +619,7 @@ function hero(){
        centre's first quarter the rank stands alone — no placeholder word under it. */
     items:rows.map((r,i)=>({name:r.name.replace(' HC',''),pct:total(r),band:bandOf(total(r)),rank:i+1,
       move:r.prior!=null?((total(r)-r.prior)>=0?'+':'')+(total(r)-r.prior):null}))}));
-  return UI.card({title:'Quarterly index',sub:'Marks earned over marks available · a centre is ranked as soon as it has a scorecard — at question level, or the way the district sheet records it',icon:'building-2',
+  return UI.card({title:'Quarterly index',sub:'Marks earned over the available marks on each visit’s saved sheet · changing today’s question bank does not rescore an old visit',icon:'building-2',
     tools:(waiting.length
       ?'<button class="chip gold" data-awaiting title="Open the visits still waiting for marks">'+UI.ic('file-text',12)+waiting.length+' awaiting marks'+UI.ic('chevron-right',11)+'</button>'
       :'<span class="chip slate">'+UI.ic('check-check',12)+'every visit scored</span>'),
@@ -573,7 +639,7 @@ function hero(){
              nothing: a first scorecard has no movement to report */
           :'<div class="mono xs" aria-hidden="true" style="visibility:hidden">&nbsp;</div>')+'</div>';
     }).join('')+'</div>':'<div class="chart-empty">No centre has a complete scorecard yet — record a visit to start the index</div>')
-    +'<div class="pbf-axis"><span class="xs faint">0 % · no marks earned</span><span class="xs faint">90 %+ greenest · 80–89 green · 75–79 light red · below 75 blood red</span><span class="xs faint">100 % · all '+fmtMarks(totalMarks())+' marks</span></div>'});
+    +'<div class="pbf-axis"><span class="xs faint">0 % · no marks earned</span><span class="xs faint">90 %+ greenest · 80–89 green · 75–79 light red · below 75 blood red</span><span class="xs faint">100 % · full marks on each visit’s saved sheet</span></div>'});
 }
 function rowData(){
   return list().filter(r=>!q||r.name.toLowerCase().indexOf(q)>=0).slice().sort((a,b)=>{
@@ -593,6 +659,7 @@ function centreRowHTML(r){
       return '<td class="num" title="'+U.esc(domain.label)+(m?' · '+fmtMarks(m.got)+' of '+fmtMarks(m.max)+' marks':'')+'"><span class="idx-chip '+bandOf(v)+'">'+(v==null?'—':v)+'</span></td>'; }).join('')
     +'<td>'+(t!=null?'<span class="pill '+tone(t)+'">'+t+'%</span>'
       :r.state&&r.state.key==='pending'?'<span class="pill amber">marks pending</span>'
+      :r.state&&r.state.key==='unscored'?'<span class="pill amber">sheet maxima unavailable</span>'
       :'<span class="pill blue">not yet visited</span>')+'</td>'
     +'<td class="num xs faint">'+(r.prior==null?'—':r.prior)+'</td>'
     +'<td class="mono xs" style="color:var(--'+(d==null?'text-faint':d>0?'pos':d<0?'crit':'text-faint')+')">'+(d==null?'—':(d>0?'+':'')+d)+'</td>'
@@ -654,6 +721,33 @@ function recommendationBlock(visit){
      :'<div class="xs faint" style="margin-top:8px">First recorded supervision — there are no earlier recommendations to check.</div>')
    +'</div>';
 }
+function indexProvenanceNote(marks){
+  if(!marks) return 'Index provenance is unavailable.';
+  if(marks.provenance==='matching-sheet')
+    return 'The denominator is reconstructed from a same-period saved visit with an identical question-ID set. This supports the sheet maximums but does not authenticate the recorded answer marks.';
+  if(marks.provenance==='current-bank'||marks.provenance==='mixed')
+    return 'At least one denominator uses current question-bank maxima because no usable historical maximum was found. Treat this index as provisional; the current bank may differ from the visit’s sheet, and the answer marks are not independently authenticated.';
+  if(marks.provenance==='unresolved')
+    return 'At least one question maximum cannot be resolved from this visit, an exact same-period sheet, or the current bank. No complete index is calculated; the saved answers are retained.';
+  return 'The denominator uses this visit’s saved question maxima. The recorded answer marks are not independently authenticated by this report.';
+}
+function savedQuestionRows(visit){
+  const answers=(visit&&visit.answers)||{};
+  return sheetOf(visit).map((id,index)=>{
+    const q=bankById(id), max=maxOnSheet(visit,id), value=answers[id];
+    const marked=value!=null&&value!=='';
+    const pct=marked&&max>0?Math.round(U.clamp(+value,0,max)/max*100):null;
+    const ok=pct!=null&&pct>=S.PBF_MIN;
+    const score=!marked?'blank':max>0
+      ?fmtMarks(value)+'/'+fmtMarks(max)+' · '+pct+'%'
+      :fmtMarks(value)+' · maximum unavailable';
+    const toneClass=!marked||max<=0?'slate':ok?'teal':+value>=max*0.5?'amber':'rose';
+    return '<div class="list-row" style="padding:6px 0"><span class="q-no mono" style="margin-right:8px">'+(index+1)+'</span><div class="lr-main">'
+      +'<div class="lr-title" style="font-size:11.6px">'+U.esc(q&&q.text||'(question text unavailable)')+'</div>'
+      +'<div class="lr-sub">'+U.esc(q?domainLabel(q.domain):'Domain unavailable')+' · '+(max>0?'max '+fmtMarks(max)+' marks':'maximum unavailable')+'</div></div>'
+      +'<span class="pill '+toneClass+' mono">'+score+'</span></div>';
+  }).join('');
+}
 function drawer(id){
   const r=list().find(x=>x.id===id); if(!r) return;
   const t=total(r), d=delta(r);
@@ -661,7 +755,7 @@ function drawer(id){
   const st=r.state||centreState(r.name);
   const card=r.visit?scorecardOf(r.visit):{complete:false,answered:0,total:0,missing:[]};
   const cardText=!r.visit?'No visit is recorded; a scorecard is not available.'
-    :card.total?card.total+' markable questions are recorded for this visit'
+    :card.total?card.total+' question IDs are recorded for this visit'
       :'Question-sheet details are unavailable in this visit record; question counts and an index are not inferred.';
   const completeness=!r.visit
     ?'<div class="card pad" style="background:var(--surface-inset);margin-bottom:14px"><div class="row between"><span class="small">Scorecard status</span><span class="pill blue">No visit recorded</span></div><div class="xs faint" style="margin-top:6px">A scorecard is not available until a visit is recorded.</div></div>'
@@ -671,6 +765,9 @@ function drawer(id){
         +(card.complete?'':'<div class="xs faint" style="margin-top:6px">'+card.missing.length+' question'+(card.missing.length===1?'':'s')+' still blank — open the visit and mark them all to calculate the index.</div>')
         +'</div>'
       :'<div class="card pad" style="background:var(--surface-inset);margin-bottom:14px"><div class="row between"><span class="small">Scorecard status</span><span class="pill slate">Question details unavailable</span></div><div class="xs faint" style="margin-top:6px">This visit record does not provide a markable question count. No completeness percentage is shown.</div></div>';
+  const maxWarning=r.visit&&r.marks
+    ?'<div class="hint" style="margin-bottom:14px">'+U.esc(indexProvenanceNote(r.marks))+'</div>'
+    :'';
   const questionHeader=!r.visit?'no visit recorded':card.total?card.answered+' of '+card.total+' questions':'question-sheet details unavailable';
   UI.drawer({title:r.name,eyebrow:'PBF evaluation · '+(r.quarter||'Q1')+' '+U.fyLabel(),
     sub:(st.key==='visited'?'Assessed '+U.fmtDate(r.submitted):st.label+' · '+st.detail)+' · '+U.esc(r.assessor||'District PBF team'),wide:true,body:
@@ -678,8 +775,8 @@ function drawer(id){
     +'<div><div class="row gap-sm">'+(t==null?'<span class="pill amber">Index not calculated</span>':'<span class="pill '+tone(t)+'">Index '+t+'%</span>')
     +(r.prior!=null?'<span class="pill slate">Previous '+r.prior+'%</span>':'')
     +(d!=null?'<span class="delta '+(d<0?'down':'')+'">'+UI.ic(d>=0?'arrow-up':'arrow-down',10)+(d>0?'+':'')+d+' pts</span>':'')+'</div>'
-    +'<div class="xs faint" style="margin-top:8px;max-width:380px">'+cardText+' · '+(r.marks&&r.marks.max>0?fmtMarks(r.marks.got)+' of '+fmtMarks(r.marks.max)+' marks recorded':'No complete index is available from this record')+'. The index is marks earned ÷ marks available ×100 — the only place the weights appear is the report wording. A partial scorecard is never ranked.</div></div></div>'
-    +completeness
+    +'<div class="xs faint" style="margin-top:8px;max-width:380px">'+cardText+' · '+(r.marks&&r.marks.scorable?fmtMarks(r.marks.got)+' of '+fmtMarks(r.marks.max)+' marks recorded':'No verified index is available from this record')+'. The index is marks earned ÷ marks available ×100 — the only place the weights appear is the report wording. A partial scorecard is never ranked.</div></div></div>'
+    +completeness+maxWarning
     +(function(){ if(!r.visit) return ''; const m=visitMarks(r.visit);
       let out='';
       /* A legacy visit with no question IDs or marks does not establish which sheet
@@ -700,22 +797,12 @@ function drawer(id){
     +'<div class="hint" role="note">This visit record does not store separate register-reconciliation, stock-card-audit, staff-interview or district-sign-off evidence. No verification date or status is inferred from the visit date.</div>'
     +recommendationBlock(r.visit)
     +'<div class="section-head"><h2>Questions evaluated</h2><span class="more">'+questionHeader+'</span></div>'
-    +(r.visit&&card.total?liveDomains().slice().sort((a,b)=>{
-        const an=questionNumber((domainQuestions(a.key)[0]||{}).id)||999, bn=questionNumber((domainQuestions(b.key)[0]||{}).id)||999;
-        return an-bn;
-      }).map(d=>{
-        const k=d.key, label=d.label;
-        const qs=domainQuestions(k); if(!qs.length) return '';
-        return '<div style="margin-bottom:10px"><div class="eyebrow">'+U.esc(label)+'</div>'
-          +qs.map(q=>{ const v=r.visit.answers&&r.visit.answers[q.id]; const pct=v==null?null:Math.round(+v/q.max*100); const ok=pct!=null&&pct>=S.PBF_MIN;
-            return '<div class="list-row" style="padding:6px 0"><span class="q-no mono" style="margin-right:8px">'+questionNumber(q.id)+'</span><div class="lr-main"><div class="lr-title" style="font-size:11.4px">'+U.esc(q.text)+'</div><div class="lr-sub">max '+fmtMarks(q.max)+' marks</div></div><span class="pill '+(v==null?'slate':ok?'teal':+v>=q.max*0.5?'amber':'rose')+' mono">'+(v==null?'blank':fmtMarks(v)+'/'+fmtMarks(q.max)+' · '+pct+'%')+'</span></div>';
-          }).join('')+'</div>';
-      }).join(''):!r.visit?'<p class="xs faint">No question-level visit has been logged for this centre yet.</p>'
+    +(r.visit&&card.total?savedQuestionRows(r.visit):!r.visit?'<p class="xs faint">No question-level visit has been logged for this centre yet.</p>'
         :'<p class="xs faint">Question-sheet details are unavailable in this saved visit. Current questions are not shown as if they were part of it.</p>')
     +'<div class="section-head"><h2>Visit history</h2><span class="more">'+(r.visits||0)+' visit'+(r.visits===1?'':'s')+'</span></div>'
     +(visitsFor(r.name).length?visitsFor(r.name).map(v=>{ const vt=visitTotal(v);
         return '<div class="list-row" data-visit="'+v.id+'" style="cursor:pointer"><div class="lr-main"><div class="lr-title" style="font-size:11.6px">'+U.esc(v.quarter||'')+' · '+U.fmtDate(v.date)+'</div><div class="lr-sub">'+U.esc(v.assessor||'')+(v.recommendations?' · '+U.esc(v.recommendations.slice(0,60)):'')+'</div></div>'
-        +(vt==null?'<span class="pill amber">marks pending</span>':'<span class="pill '+tone(vt)+' mono">'+vt+'%</span>')+'</div>'; }).join(''):'<p class="xs faint">No visits logged.</p>')
+        +'<span class="pill '+tone(vt)+' mono">'+visitIndexLabel(v)+'</span></div>'; }).join(''):'<p class="xs faint">No visits logged.</p>')
     +'<div class="hint" style="margin-top:12px">Adding a visit never overwrites an earlier one — the quarterly history stays intact.</div>',
     foot:'<button class="btn" data-close>Close</button>'
       +(r.visit?'<button class="btn" data-edit>'+UI.ic('sliders',15)+(card.complete?'Adjust marks':'Enter marks')+'</button>':'')
@@ -794,8 +881,12 @@ function visitModal(id,presetCentre,presetQuarter,presetDate){
   const answers=v?(v.answers||{}):{};
   const section=k=>domainQuestions(k).map(q=>{
     const val=answers[q.id];
-    return '<div class="row between gap-sm" style="padding:5px 0;border-bottom:1px solid var(--border)"><span class="q-no mono" style="margin-right:6px">'+questionNumber(q.id)+'</span><span class="small grow" style="max-width:65%">'+U.esc(q.text)+'<span class="xs faint"> · max '+fmtMarks(q.max)+'</span></span>'
-      +'<span class="row gap-sm"><input class="input mono" data-q="'+q.id+'" type="number" min="0" max="'+q.max+'" step="0.5" value="'+(val==null?'':val)+'" style="width:64px" placeholder="—" aria-label="'+U.esc(q.text)+'"><span class="xs faint">/'+fmtMarks(q.max)+'</span><span class="pill slate mono" data-qpct="'+q.id+'">'+(val==null?'—':Math.round(val/q.max*100)+'%')+'</span></span></div>';
+    const info=v?maxInfoOnSheet(v,q.id):{max:positiveMax(q.max),source:'current-bank'};
+    const max=info.max, inputMax=max||positiveMax(q.max)||Q_MARK_DEFAULT;
+    const shownMax=max>0?'max '+fmtMarks(max)+' marks':'historical maximum unavailable';
+    const pct=val==null||!(max>0)?'—':Math.round(U.clamp(+val,0,max)/max*100)+'%';
+    return '<div class="row between gap-sm" style="padding:5px 0;border-bottom:1px solid var(--border)"><span class="q-no mono" style="margin-right:6px">'+questionNumber(q.id)+'</span><span class="small grow" style="max-width:65%">'+U.esc(q.text)+'<span class="xs faint"> · '+shownMax+'</span></span>'
+      +'<span class="row gap-sm"><input class="input mono" data-q="'+q.id+'" type="number" min="0" max="'+inputMax+'" step="0.5" value="'+(val==null?'':val)+'" style="width:64px" placeholder="—" aria-label="'+U.esc(q.text)+'"><span class="xs faint">/'+(max>0?fmtMarks(max):'—')+'</span><span class="pill slate mono" data-qpct="'+q.id+'">'+pct+'</span></span></div>';
   }).join('');
   UI.modal({title:v?'Edit PBF visit':'Record PBF visit',
     sub:'Every question must carry a mark — a supervision only counts once the scorecard is complete.',width:'min(800px,100%)',
@@ -832,22 +923,44 @@ function visitModal(id,presetCentre,presetQuarter,presetDate){
       const carried=v&&v.answers?Object.keys(v.answers).filter(id=>v.answers[id]!=null&&v.answers[id]!==''):[];
       const currentAnswers=()=>{ const a={}; inputs().forEach(i=>{
         if(i.value==='') return;
+        const original=v&&v.answers?v.answers[i.dataset.q]:null;
+        if(original!=null&&original!==''&&Number.isFinite(+original)&&Number.isFinite(+i.value)&&+i.value===+original){
+          a[i.dataset.q]=original; return; // a no-op edit must preserve the stored source mark byte-for-byte
+        }
         const m=+(i.max||Q_MARK_DEFAULT);
         a[i.dataset.q]=U.clamp(Math.round(+i.value*2)/2,0,m); });
         carried.forEach(id=>{ if(!(id in a)) a[id]=v.answers[id]; });
         return a; };
       const pct=i=>{ const cell=el.querySelector('[data-qpct="'+i.dataset.q+'"]'); if(!cell) return;
-        const q=qById(i.dataset.q); const m=q?+q.max:Q_MARK_DEFAULT;
-        /* the mark is held to the nearest half and inside the question's maximum, so
-           the percentage shown is the percentage that will be saved */
-        const v=i.value===''?null:U.clamp(Math.round(+i.value*2)/2,0,m);
-        cell.textContent = v==null?'—':Math.round(v/m*100)+'%';
-        cell.className='pill '+(v==null?'slate':'mono')+(v==null?'':' '+(v>=m?'teal':v>=m*0.5?'amber':'rose')); };
+        const inputMax=+(i.max||Q_MARK_DEFAULT);
+        const scoreMax=v?maxInfoOnSheet(v,i.dataset.q).max:inputMax;
+        /* The displayed percentage follows this visit's saved or matched maximum,
+           not the edited bank value. Unknown historical maxima stay visibly blank. */
+        const mark=i.value===''?null:U.clamp(Math.round(+i.value*2)/2,0,inputMax);
+        const scored=mark==null||!(scoreMax>0)?null:U.clamp(mark,0,scoreMax);
+        cell.textContent = scored==null?'—':Math.round(scored/scoreMax*100)+'%';
+        cell.className='pill '+(scored==null?'slate':'mono')+(scored==null?'':' '+(scored>=scoreMax?'teal':scored>=scoreMax*0.5?'amber':'rose')); };
       /* The form on screen IS the sheet this visit is being marked on, so it is handed
          over explicitly: the preview and the completeness check must never fall back to
          “what has an answer” while someone is still typing. */
       const sheet=qs.map(q=>q.id).concat(carried.filter(id=>qs.every(q=>q.id!==id)));
-      const maxes=()=>Object.assign({},v&&v.qmax?v.qmax:{},snapshotMaxes());
+      const maxes=()=>{
+        const out=snapshotMaxes();
+        if(v){
+          const previous=Object.assign({},v.qmax||{});
+          sheetOf(v).forEach(id=>{
+            const own=positiveMax(previous[id]);
+            if(own){ previous[id]=own; return; }
+            const info=maxInfoOnSheet(v,id);
+            if(info.source==='matching-sheet') previous[id]=info.max;
+            else if(info.source==='unresolved') previous[id]=0;
+            else delete previous[id];
+            if(info.source==='current-bank'||info.source==='unresolved') delete out[id];
+          });
+          Object.assign(out,previous); // the visit's saved or matched maxima beat today's bank
+        }
+        return out;
+      };
       const draft=()=>{ const a=currentAnswers(); return {answers:a,qids:sheet,qmax:maxes()}; };
       const preview=()=>{ const a=currentAnswers(); const n=inputs().filter(i=>i.value!=='').length;
         const card=scorecardOf(draft());
@@ -876,7 +989,7 @@ function visitModal(id,presetCentre,presetQuarter,presetDate){
       };
       paintPrev();
       el.querySelector('#pvCentre').addEventListener('change',paintPrev);
-      el.querySelector('[data-all-max]').onclick=()=>{ inputs().forEach(i=>{ const q=qById(i.dataset.q); i.value=q?q.max:Q_MARK_DEFAULT; pct(i); }); preview(); };
+      el.querySelector('[data-all-max]').onclick=()=>{ inputs().forEach(i=>{ i.value=i.max||Q_MARK_DEFAULT; pct(i); }); preview(); };
       el.querySelector('[data-clear]').onclick=()=>{ inputs().forEach(i=>{ i.value=''; pct(i); }); preview(); };
       el.querySelector('[data-save]').onclick=()=>{
         const hcName=el.querySelector('#pvCentre').value;
@@ -1274,7 +1387,7 @@ function dayModal(iso){
   UI.modal({title:U.fmtDate(iso),sub:'Supervision plan for this day — record what happened, or add to the plan.',width:'min(560px,100%)',
     body:(ink.slots.length?'<div class="eyebrow">Planned on the calendar</div>'+ink.slots.map(sc=>slotRow(sc,'visit')).join(''):'<p class="xs faint" style="margin:0 0 8px">Nothing planned for this day.</p>')
       +(ink.walkin.length?'<div class="eyebrow" style="margin-top:10px">Visits recorded on this day outside the plan</div>'
-        +ink.walkin.map(v=>'<div class="list-row" style="padding:6px 0"><div class="lr-main"><div class="lr-title" style="font-size:12px">'+U.esc(v.hcName)+'</div><div class="lr-sub">'+U.esc(v.quarter||'')+' · '+U.esc(v.assessor||'')+' · index '+(visitTotal(v)==null?'pending':visitTotal(v)+'%')+'</div></div><span class="pill slate">unscheduled</span></div>').join(''):'')
+        +ink.walkin.map(v=>'<div class="list-row" style="padding:6px 0"><div class="lr-main"><div class="lr-title" style="font-size:12px">'+U.esc(v.hcName)+'</div><div class="lr-sub">'+U.esc(v.quarter||'')+' · '+U.esc(v.assessor||'')+' · index '+visitIndexLabel(v)+'</div></div><span class="pill slate">unscheduled</span></div>').join(''):'')
       +'<div class="row gap-sm" style="margin-top:12px;flex-wrap:wrap"><button class="btn" data-day-record>'+UI.ic('plus',13)+'Record a visit on this day</button>'
       +'<button class="btn" data-day-schedule>'+UI.ic('calendar-plus',13)+'Plan a visit for this day</button></div>'
       +'<div class="hint" style="margin-top:10px">Recording a visit on a day that already has a plan fills that slot in and stamps the assessor’s compliance — on time, or late by the number of days.</div>',
@@ -1417,7 +1530,7 @@ function qSort(a,b){
 function observations(){
   const out=[], seen={};
   (S.db().pbfVisits||[]).forEach(v=>{
-    const m=visitMarks(v); if(!m.complete) return;
+    const m=visitMarks(v); if(!m.complete||!m.scorable) return;
     const k=qKey(v); seen[v.hcName+'|'+k]=1;
     const dom={}; liveDomains().forEach(d=>{ dom[d.key]=domainMarksFor(v,d.key).pct; });
     out.push({key:k,pct:m.pct,dom,hc:v.hcName,date:v.date});
@@ -1527,7 +1640,7 @@ function visitLog(){
     tools:'<button class="btn xs" data-new-visit>'+UI.ic('plus',12)+'Record visit</button>',
     body:visits.length?'<div class="dt-scroll" style="max-height:420px"><table class="dt"><thead><tr><th>Health centre</th><th>Quarter</th><th>Visit date</th><th>Assessor</th><th>Index</th><th></th></tr></thead><tbody>'
       +visits.map(v=>'<tr data-open-visit="'+v.id+'" style="cursor:pointer"><td class="strong">'+U.esc(v.hcName)+'</td><td class="mono xs">'+U.esc(v.quarter||'—')+'</td><td class="num">'+U.fmtDate(v.date)+'</td>'
-        +'<td class="small">'+U.esc(v.assessor||'—')+'</td><td><span class="pill '+tone(visitTotal(v))+'">'+visitTotal(v)+'%</span></td>'
+        +'<td class="small">'+U.esc(v.assessor||'—')+'</td><td><span class="pill '+tone(visitTotal(v))+'">'+visitIndexLabel(v)+'</span></td>'
         +'<td><button class="icon-btn" style="width:26px;height:26px" data-open-visit="'+v.id+'">'+UI.ic('chevron-right',14)+'</button></td></tr>').join('')
       +'</tbody></table></div>':'<p class="xs faint">No visits recorded yet.</p>',
     foot:'<span>Visits are quarterly; the latest visit drives the index shown above.</span><span class="mono">'+visits.length+' visits</span>'});
@@ -1539,17 +1652,18 @@ function printCentre(r){
     '<table><thead><tr><th>Domain</th><th>Weight</th><th>Questions</th><th>Marks earned</th><th>Domain score</th><th>Weighted</th></tr></thead><tbody>'
     +liveDomains().map(d=>{ const k=d.key; const v=r.scores?r.scores[k]:null; const m=r.dm?r.dm[k]:null;
       return '<tr><td>'+U.esc(d.label)+'</td><td>'+w[k]+'%</td><td>'+domainQuestions(k).length+'</td><td>'+(m?fmtMarks(m.got)+' / '+fmtMarks(m.max):'—')+'</td><td>'+(v==null?'—':v+'%')+'</td><td>'+(v==null?'—':(v*w[k]/100).toFixed(1))+'</td></tr>'; }).join('')
-    +'<tr><td colspan="3"><b>Index — marks earned over marks available</b></td><td><b>'+(r.marks?fmtMarks(r.marks.got)+' / '+fmtMarks(r.marks.max):'—')+'</b></td><td colspan="2"><b>'+(total(r)==null?'marks pending':total(r)+'%')+'</b></td></tr></tbody></table>'
+    +'<tr><td colspan="3"><b>Index — marks earned over marks available</b></td><td><b>'+(r.marks&&r.marks.scorable?fmtMarks(r.marks.got)+' / '+fmtMarks(r.marks.max):'—')+'</b></td><td colspan="2"><b>'+(r.visit?visitIndexLabel(r.visit):'no visit recorded')+'</b></td></tr></tbody></table>'
     +'<p style="font-size:8.5px;margin:4px 0">Domain scores are percentages of each domain’s own marks. The index is the whole scorecard’s marks out of the marks available, converted to 100; the weights describe the composition of the report and are not applied to the index.</p>'
+    +'<p style="font-size:8.5px;margin:4px 0">'+U.esc(indexProvenanceNote(r.marks))+'</p>'
     +'<p style="font-size:9px;margin:6px 0">Scorecard '+(card.complete?'complete':'incomplete — '+card.answered+' of '+card.total+' questions marked')+'.</p>'
     +(r.visit?'<h3 style="font-size:9px;margin:10px 0 4px">Questions evaluated — '+U.esc(r.visit.quarter||'')+' · '+U.fmtDate(r.visit.date)+'</h3><table><thead><tr><th>#</th><th>Question</th><th>Domain</th><th>Marks</th></tr></thead><tbody>'
-      +questions().map((q,qi)=>{ const v=r.visit.answers&&r.visit.answers[q.id];
-        return '<tr><td style="text-align:center">'+(qi+1)+'</td><td>'+U.esc(q.text)+'</td><td>'+U.esc(domainLabel(q.domain))+'</td><td style="text-align:center">'+(v==null?'—':v+' / '+q.max)+'</td></tr>'; }).join('')
+      +sheetOf(r.visit).map((qid,qi)=>{ const q=bankById(qid), v=r.visit.answers&&r.visit.answers[qid], max=maxOnSheet(r.visit,qid);
+        return '<tr><td style="text-align:center">'+(qi+1)+'</td><td>'+U.esc(q&&q.text||'(question text unavailable)')+'</td><td>'+U.esc(q?domainLabel(q.domain):'—')+'</td><td style="text-align:center">'+(v==null?'—':max>0?fmtMarks(v)+' / '+fmtMarks(max):fmtMarks(v)+' / maximum unavailable')+'</td></tr>'; }).join('')
       +'</tbody></table>':'')
     +(r.visit&&r.visit.recommendations?'<h3 style="font-size:9px;margin:10px 0 4px">Recommendations</h3><p style="font-size:9px">'+U.esc(r.visit.recommendations)+'</p>':'')
     +(r.visit&&r.visit.previous?'<p style="font-size:9px">Previous ('+U.esc(r.visit.previous.quarter||'')+'): '+U.esc(r.visit.previous.text||'—')+' — addressed: '+U.esc(r.visit.previous.addressed||'not stated')+'</p>':'')
     +'<h3 style="font-size:9px;margin:10px 0 4px">Visit history</h3><table><thead><tr><th>Quarter</th><th>Date</th><th>Assessor</th><th>Index</th></tr></thead><tbody>'
-    +(visitsFor(r.name).length?visitsFor(r.name).map(v=>{ const vt=visitTotal(v); return '<tr><td>'+U.esc(v.quarter||'')+'</td><td>'+U.fmtDate(v.date)+'</td><td>'+U.esc(v.assessor||'')+'</td><td>'+(vt==null?'pending':vt+'%')+'</td></tr>'; }).join(''):'<tr><td colspan="4">No visits recorded</td></tr>')
+    +(visitsFor(r.name).length?visitsFor(r.name).map(v=>'<tr><td>'+U.esc(v.quarter||'')+'</td><td>'+U.fmtDate(v.date)+'</td><td>'+U.esc(v.assessor||'')+'</td><td>'+visitIndexLabel(v)+'</td></tr>').join(''):'<tr><td colspan="4">No visits recorded</td></tr>')
     +'</tbody></table>',
     {meta:'<span>'+(r.submitted?'Assessed '+U.fmtDate(r.submitted):'Not yet visited')+'</span><span>'+U.esc(r.assessor||'District PBF team')+'</span>'});
 }
@@ -1557,7 +1671,8 @@ function printDistrict(){
   const rows=list().filter(r=>total(r)!=null).sort((a,b)=>total(b)-total(a));
   const w=domainWeights();
   U.printDoc('District PBF laboratory report — Q1 FY 2026/2027',
-    '<table><thead><tr><th>Rank</th><th>Health centre</th>'+liveDomains().map(d=>'<th>'+U.esc(d.label.split(' ')[0])+' ('+w[d.key]+'%)</th>').join('')+'<th>Index</th><th>Prev</th><th>Δ</th></tr></thead><tbody>'
+    '<p style="font-size:8.5px;margin:4px 0">Denominators use each visit’s saved maxima where available; legacy maxima may be reconstructed from an exact same-period sheet or provisionally fall back to the current question bank. Recorded answer marks are not independently authenticated by this report.</p>'
+    +'<table><thead><tr><th>Rank</th><th>Health centre</th>'+liveDomains().map(d=>'<th>'+U.esc(d.label.split(' ')[0])+' ('+w[d.key]+'%)</th>').join('')+'<th>Index</th><th>Prev</th><th>Δ</th></tr></thead><tbody>'
     +rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+U.esc(r.name)+'</td>'+liveDomains().map(d=>'<td>'+(r.scores[d.key]==null?'—':r.scores[d.key])+'</td>').join('')+'<td><b>'+total(r)+'</b></td><td>'+(r.prior==null?'—':r.prior)+'</td><td>'+((delta(r)||0)>0?'+':'')+(delta(r)||0)+'</td></tr>').join('')
     +'<tr><td colspan="2"><b>District average</b></td>'+liveDomains().map(d=>{ const vals=rows.map(r=>r.scores[d.key]).filter(v=>v!=null); return '<td>'+(vals.length?Math.round(U.avg(vals)):'—')+'</td>'; }).join('')+'<td><b>'+(rows.length?Math.round(U.avg(rows.map(total))):'—')+'</b></td><td></td><td></td></tr></tbody></table>',
     {landscape:true,meta:'<span>Gakenke District · PBF laboratory indicators</span><span>'+(list().length-rows.length)+' centres without a complete scorecard</span>'});
@@ -1566,7 +1681,7 @@ function printDistrict(){
    The dashboard, the district report and the test harness all ask the same question
    of a visit: what sheet was it marked on, and what does that sheet say? They ask it
    here rather than re-deriving it, so an index cannot mean two things at once. */
-M.marks=visitMarks;          /* earned / available on the visit's own sheet      */
+M.marks=visitMarks;          /* earned / available plus maximum provenance      */
 M.sheetOf=sheetOf;           /* the questions that visit was marked on           */
 M.scorecardOf=scorecardOf;   /* how many of them carry a mark                    */
 M.questions=questions;       /* the questionnaire as it stands today             */
@@ -1576,7 +1691,7 @@ M.visitModal=visitModal;     /* the form, so a harness can open it directly     
 M.render=function(root,params){
   rootEl=root; sort=params.sort||'total'; q=params.q||'';
   ensureSeeded();
-  root.innerHTML='<div class="page-head"><div><h1>PBF evaluation</h1><div class="sub">Performance-based financing. Every centre is scored on the questions you keep in the bank, and a visit only counts once every question carries a mark.</div></div>'
+  root.innerHTML='<div class="page-head"><div><h1>PBF evaluation</h1><div class="sub">Performance-based financing. Each visit is scored against its own saved question sheet, and a centre enters the index only when every question on that sheet is marked.</div></div>'
    +'<div class="actions"><a class="btn" href="#/quality">'+UI.ic('shield-check',15)+' Quality</a><button class="btn" data-district>'+UI.ic('printer',15)+' District report</button><button class="btn primary" data-new-visit>'+UI.ic('plus',15)+' Record visit</button></div></div>'
    +noMarksCard()
    +kpis()
