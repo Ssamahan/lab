@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.290';
+const APP_VERSION='6.9.291';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -844,7 +844,7 @@ function shortcutMeta(){
 }
 SH.releaseNotes=function(){
   const rows=[
-    [APP_VERSION,'Staged monthly reports previewed before publication','Put the newest month at the left; trusted Admins can inspect staged aggregate values in the report view before source review and insert-only approval. Previews stay read-only and outside the official feed.','current'],
+    [APP_VERSION,'Blood transfusion figures restored to staged reports','Keep Section VIII blood-group data through aggregate sanitization; show corrected immutable candidates first, with blood-group coverage, read-only previews and Admin source review before insert-only publication.','current'],
     ['6.9.280','Training audiences & FIFO attendance','Add Lab Manager plus staff as a training audience; keep queue positions until a session is completed, and count completed mixed-group attendance.','prev'],
     ['6.9.270','Clearer weekly roster exports','Keep Swap allocations visible; identify red holiday columns by holiday name and date.','prev'],
     ['6.9.269','Whole-set, multi-day swaps','Exchange every service allocation between two staff on selected weekdays; Auto-allocate rules are unchanged.','prev'],

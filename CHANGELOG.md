@@ -1,3 +1,10 @@
+# v6.9.291
+
+- Preserve valid blood-group identifiers such as A+ and AB- through aggregate sanitization so Section VIII blood-supply and transfusion figures reach staged monthly reports.
+- When a corrected month is re-staged as a new immutable candidate, show the newest snapshot first in its read-only preview and Admin review queue; retain older snapshots for audit.
+- State blood-group coverage and treat missing values as missing, never as zero; retain privacy, source-review and insert-only publication safeguards.
+- Add regressions for blood-group parsing/sanitization, corrected-candidate precedence, read-only transfusion figures and approval hash binding.
+
 # v6.9.290
 
 - Put the latest reporting month at the left edge of the reporting window so current months are visible without scrolling.
