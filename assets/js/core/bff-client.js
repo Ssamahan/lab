@@ -141,7 +141,9 @@ function rest(path,options){
   const reportQuery='lab_report_months?select=ym,data,updated_at,updated_by&order=ym.asc&limit=100';
   const isRegister=/^lab_registers(?:\?|$)/.test(route);
   const isReportRead=route===reportQuery&&method==='GET'&&options.body===undefined;
-  if((!isRegister&&!isReportRead)||/[\\\r\n]/.test(route))
+  const isReportImportRead=route==='lab_report_imports'&&method==='GET'&&options.body===undefined;
+  const isReportImportReview=route==='lab_report_imports'&&method==='POST'&&typeof options.body==='string'&&options.body.length<=12000;
+  if((!isRegister&&!isReportRead&&!isReportImportRead&&!isReportImportReview)||/[\\\r\n]/.test(route))
     return Promise.reject(new Error('The secure sync endpoint refused this request.'));
   const rootUrl=base();
   if(!rootUrl) return Promise.reject(new Error('Secure sync is not configured.'));

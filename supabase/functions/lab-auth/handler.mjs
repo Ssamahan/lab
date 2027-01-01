@@ -2,6 +2,8 @@ const COOKIE = '__Host-lab_session';
 const COOKIE_PATH = '/';
 const LEGACY_COOKIE = 'lab_session';
 const LEGACY_COOKIE_PATH = '/api/lab-auth';
+import { feedCandidateHash, feedMonthHash, validateFeedCandidate } from './report-feed.mjs';
+
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const dayMs = 24 * 60 * 60 * 1000;
@@ -151,6 +153,8 @@ export function createHandler(config) {
   const base = String(env.SUPABASE_URL || '').replace(/\/+$/, '');
   const anonKey = String(env.SUPABASE_ANON_KEY || '');
   const serviceKey = String(env.SUPABASE_SERVICE_ROLE_KEY || '');
+  const reportFeedSecret = String(env.REPORT_FEED_IMPORT_SECRET || '');
+  const reportWorkbookSourceApproved = String(env.REPORT_WORKBOOK_SOURCE_APPROVED || '') === 'true';
   if (!/^https:\/\//i.test(base) || !anonKey || !serviceKey) throw new Error('server_configuration');
 
   async function call(path, options) {
@@ -487,6 +491,176 @@ export function createHandler(config) {
         'report_read_failed');
     }
   }
+  async function reportFeedSecretMatches(request) {
+    const supplied = String(request.headers.get('x-report-feed-secret') || '');
+    if (!reportFeedSecret || !supplied || supplied.length > 512) return false;
+    const expectedHash = await sha256(reportFeedSecret);
+    const suppliedHash = await sha256(supplied);
+    let difference = expectedHash.length ^ suppliedHash.length;
+    for (let index = 0; index < expectedHash.length; index++)
+      difference |= expectedHash.charCodeAt(index) ^ (suppliedHash.charCodeAt(index) || 0);
+    return difference === 0;
+  }
+  async function reportFeedMonthKeys() {
+    const rows = await call('/rest/v1/lab_report_months?select=ym&order=ym.asc&limit=101', { service: true });
+    if (!Array.isArray(rows) || rows.length > 100 ||
+        !rows.every(row => row && typeof row.ym === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(row.ym)))
+      throw new Error('report_feed_read_invalid');
+    return rows.map(row => row.ym);
+  }
+  async function reportFeedRejectedHashes(monthKeys) {
+    if (!Array.isArray(monthKeys) || !monthKeys.length) return new Set();
+    const query = new URLSearchParams({
+      select: 'ym,month_hash',
+      ym: 'in.(' + monthKeys.join(',') + ')',
+      limit: '1001'
+    });
+    const rows = await call('/rest/v1/lab_report_import_rejections?' + query, {service: true});
+    if (!Array.isArray(rows) || rows.length > 1000 ||
+        !rows.every(row => row && monthKeys.includes(row.ym) && /^[0-9a-f]{64}$/.test(row.month_hash || '')))
+      throw new Error('report_rejection_read_invalid');
+    return new Set(rows.map(row => row.ym + ':' + row.month_hash));
+  }
+  async function reportFeedMonthHashes(months, monthHashes) {
+    if (!months || typeof months !== 'object' || Array.isArray(months) ||
+        !monthHashes || typeof monthHashes !== 'object' || Array.isArray(monthHashes)) return false;
+    const keys = Object.keys(months).sort();
+    if (keys.length !== Object.keys(monthHashes).length ||
+        keys.some(key => !Object.hasOwn(monthHashes, key))) return false;
+    for (const key of keys) {
+      if (!/^[0-9a-f]{64}$/.test(monthHashes[key] || '') ||
+          await feedMonthHash(key, months[key]) !== monthHashes[key]) return false;
+    }
+    return true;
+  }
+  async function handleReportFeedStage(request, url) {
+    if (!['GET', 'POST'].includes(request.method)) return fail(405, 'method_not_allowed');
+    if (url.search) return fail(400, 'invalid_request');
+    if (!(await reportFeedSecretMatches(request))) return fail(401, 'not_authorized');
+    if (request.method === 'GET') {
+      try { return json(200, { existingMonths: await reportFeedMonthKeys() }); }
+      catch (_) { return fail(503, 'report_feed_unavailable'); }
+    }
+    if (!reportWorkbookSourceApproved) return fail(409, 'source_not_approved');
+    if (!isJsonRequest(request)) return fail(415, 'invalid_request');
+    let body;
+    try { body = JSON.parse(await readLimitedText(request, 1_500_000)); }
+    catch (error) { return fail(Number(error && error.status) === 413 ? 413 : 400, 'invalid_request'); }
+    if (!validateFeedCandidate(body)) return fail(422, 'invalid_candidate');
+    try {
+      const existing = new Set(await reportFeedMonthKeys());
+      const keys = Object.keys(body.months).sort();
+      const conflicts = keys.filter(key => existing.has(key));
+      if (conflicts.length === keys.length) return json(200, { status: 'no-new-months', monthKeys: [] });
+      if (conflicts.length) return fail(409, 'report_feed_conflict');
+      const rejectedHashes = await reportFeedRejectedHashes(keys);
+      const eligibleKeys = [];
+      const monthHashes = {};
+      for (const key of keys) {
+        const monthHash = await feedMonthHash(key, body.months[key]);
+        if (rejectedHashes.has(key + ':' + monthHash)) continue;
+        eligibleKeys.push(key);
+        monthHashes[key] = monthHash;
+      }
+      if (!eligibleKeys.length) return json(200, {status: 'no-new-months', monthKeys: []});
+      const months = Object.fromEntries(eligibleKeys.map(key => [key, body.months[key]]));
+      const stagedCandidate = {fetchedAt: body.fetchedAt, months, privacy: body.privacy, quality: body.quality};
+      if (!validateFeedCandidate(stagedCandidate)) return fail(422, 'invalid_candidate');
+      const sourceHash = await feedCandidateHash(stagedCandidate);
+      const inserted = await call('/rest/v1/lab_report_import_candidates?on_conflict=source_hash', {
+        method: 'POST', service: true,
+        headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+        body: [{ source_hash: sourceHash, fetched_at: stagedCandidate.fetchedAt, months: stagedCandidate.months,
+          month_hashes: monthHashes, quality: stagedCandidate.quality, privacy: stagedCandidate.privacy,
+          status: 'pending', decisions: {} }]
+      });
+      let row = Array.isArray(inserted) ? inserted[0] : null;
+      let status = row ? 'staged' : 'already-staged';
+      if (!row) {
+        const query = new URLSearchParams({source_hash: 'eq.' + sourceHash, select: 'id,source_hash,status', limit: '1'});
+        const rows = await call('/rest/v1/lab_report_import_candidates?' + query, {service: true});
+        row = Array.isArray(rows) ? rows[0] : null;
+      }
+      if (!row || typeof row.id !== 'string') return fail(503, 'report_feed_unavailable');
+      return json(200, {status, candidateId: row.id, sourceHash, monthKeys: eligibleKeys});
+    } catch (_) {
+      return fail(503, 'report_feed_unavailable');
+    }
+  }
+  async function handleReportImports(request, url) {
+    if (!['GET', 'POST'].includes(request.method)) return fail(405, 'method_not_allowed');
+    if (url.search) return fail(400, 'invalid_request');
+    const session = await authorize(request);
+    if (session.error) return session.error;
+    if (session.role !== 'Admin') return fail(403, 'not_authorized');
+    if (request.method === 'GET') {
+      try {
+        const query = new URLSearchParams({
+          status: 'eq.pending',
+          select: 'id,source_hash,fetched_at,staged_at,months,month_hashes,quality,privacy,decisions,status',
+          order: 'staged_at.asc', limit: '20'
+        });
+        const rows = await call('/rest/v1/lab_report_import_candidates?' + query, {service: true});
+        if (!Array.isArray(rows) || rows.length > 20) return fail(502, 'report_import_read_failed');
+        const output = [];
+        for (const row of rows) {
+          const candidate = {fetchedAt: row && row.fetched_at, months: row && row.months,
+            quality: row && row.quality, privacy: row && row.privacy};
+          if (!row || typeof row.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(row.id) ||
+              !/^[0-9a-f]{64}$/.test(row.source_hash || '') || row.status !== 'pending' ||
+              !validateFeedCandidate(candidate) || await feedCandidateHash(candidate) !== row.source_hash ||
+              !await reportFeedMonthHashes(row.months, row.month_hashes) ||
+              !row.decisions || typeof row.decisions !== 'object' || Array.isArray(row.decisions))
+            return fail(502, 'report_import_read_failed');
+          output.push({id: row.id, sourceHash: row.source_hash, fetchedAt: row.fetched_at,
+            stagedAt: row.staged_at, months: row.months, quality: row.quality,
+            privacy: row.privacy, decisions: row.decisions, status: row.status});
+        }
+        return json(200, output);
+      } catch (_) {
+        return fail(502, 'report_import_read_failed');
+      }
+    }
+    if (!isJsonRequest(request)) return fail(415, 'invalid_request');
+    let body;
+    try { body = JSON.parse(await readLimitedText(request, 12000)); }
+    catch (error) { return fail(Number(error && error.status) === 413 ? 413 : 400, 'invalid_request'); }
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        Object.keys(body).some(key => !['action', 'candidateId', 'sourceHash', 'monthKeys'].includes(key)) ||
+        !['approve', 'reject'].includes(body.action) || !/^[0-9a-f-]{36}$/i.test(body.candidateId || '') ||
+        !/^[0-9a-f]{64}$/.test(body.sourceHash || '') ||
+        !Array.isArray(body.monthKeys) || !body.monthKeys.length || body.monthKeys.length > 120 ||
+        !body.monthKeys.every(key => typeof key === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(key)) ||
+        new Set(body.monthKeys).size !== body.monthKeys.length)
+      return fail(400, 'invalid_request');
+    const reviewer = String(session.displayName || session.username || 'Admin').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) || 'Admin';
+    try {
+      const query = new URLSearchParams({
+        id: 'eq.' + body.candidateId,
+        select: 'id,source_hash,fetched_at,months,month_hashes,quality,privacy,status',
+        limit: '1'
+      });
+      const rows = await call('/rest/v1/lab_report_import_candidates?' + query, {service: true});
+      const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+      if (!row || row.status !== 'pending' || row.source_hash !== body.sourceHash) return fail(409, 'report_candidate_changed');
+      const candidate = {fetchedAt: row.fetched_at, months: row.months, quality: row.quality, privacy: row.privacy};
+      if (!validateFeedCandidate(candidate) || await feedCandidateHash(candidate) !== body.sourceHash ||
+          !await reportFeedMonthHashes(row.months, row.month_hashes))
+        return fail(409, 'report_candidate_changed');
+      const result = await call('/rest/v1/rpc/lab_report_review_candidate', {service: true, body: {
+        p_candidate_id: body.candidateId, p_source_hash: body.sourceHash,
+        p_month_keys: body.monthKeys, p_decision: body.action, p_reviewed_by: reviewer
+      }});
+      if (!result || typeof result !== 'object' || Array.isArray(result)) return fail(502, 'report_review_failed');
+      return json(200, result);
+    } catch (error) {
+      if (error && error.code === 'P0002') return fail(404, 'report_candidate_not_found');
+      if (error && error.code === '22023') return fail(400, 'invalid_request');
+      if (error && error.code === '40001') return fail(409, 'report_candidate_changed');
+      if (error && error.code === '42501') return fail(403, 'not_authorized');
+      return fail(502, 'report_review_failed');
+    }
+  }
   async function handleRegister(request, url) {
     const session = await authorize(request);
     if (session.error) return session.error;
@@ -556,6 +730,8 @@ export function createHandler(config) {
       if (routePath === '/logout' && request.method === 'POST') return handleLogout(request);
       if (routePath === '/rest/v1/lab_registers') return handleRegister(request, url);
       if (routePath === '/rest/v1/lab_report_months') return handleReportMonths(request, url);
+      if (routePath === '/rest/v1/lab_report_imports') return handleReportImports(request, url);
+      if (routePath === '/report-feed-stage') return handleReportFeedStage(request, url);
       return fail(404, 'not_found');
     } catch (_) {
       return fail(503, 'auth_service_unavailable');

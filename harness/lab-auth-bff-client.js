@@ -49,6 +49,18 @@ async function clientAt(origin){
  const logout=await w.LSBff.signOut();
  assert.equal(logout.ok,true,'successful BFF logout is distinguishable from a network failure');
  assert.equal(calls[4].url,'/api/lab-auth/logout');
+ const importQueue=await w.LSBff.rest('lab_report_imports',{method:'GET'});
+ assert.equal(importQueue.status,200);
+ assert.equal(calls[5].url,'/api/lab-auth/rest/v1/lab_report_imports','the BFF client exposes only the fixed Admin review queue');
+ assert.equal(calls[5].options.method,'GET');
+ const reviewBody=JSON.stringify({action:'approve',candidateId:'11111111-1111-4111-8111-111111111111',
+  sourceHash:'a'.repeat(64),monthKeys:['2026-12']});
+ await w.LSBff.rest('lab_report_imports',{method:'POST',body:reviewBody});
+ assert.equal(calls[6].url,'/api/lab-auth/rest/v1/lab_report_imports');
+ assert.equal(calls[6].options.method,'POST');
+ assert.equal(calls[6].body,reviewBody,'the bounded source-hash-bound Admin decision reaches the server');
+ await assert.rejects(()=>w.LSBff.rest('lab_report_imports?select=*'),/refused/);
+ await assert.rejects(()=>w.LSBff.rest('lab_report_imports',{method:'DELETE'}),/refused/);
  await assert.rejects(()=>w.LSBff.rest('rpc/lab_admin_write_register'),/refused/);
  dom.window.close();
  const cookieRejected=await clientAt('https://lab.smhnklvn.workers.dev/');

@@ -79,6 +79,14 @@ jobs:
           node private-csp215.js
           node --check ../workers/lab/src.mjs
           node --check ../supabase/functions/lab-auth/handler.mjs
+          node --check ../supabase/functions/lab-auth/report-feed.mjs
+          node --check ../scripts/report-feed-runner.cjs
+          node --check ../scripts/report-feed-transport.cjs
+          node report-feed-sql.js
+          node report-feed-handler.js
+          node report-feed-ui.js
+          node report-feed-runner.js
+          node report-feed-workflow.js
           node restore-points.js
           node device-backup-encryption.js
           node device-backup-ui.js
