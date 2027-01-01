@@ -51,7 +51,10 @@ function pendingReportImportForMonth(key){
     ?candidateReportScope.original.reportMonthSource:S.reportMonthSource;
   const source=sourceMethod?sourceMethod.call(S,key):'missing';
   if(source==='cloud')return null;
-  for(const candidate of importCandidates){
+  /* The BFF returns pending candidates oldest-first. If a source rerun fixes a
+     candidate, preview the newest immutable snapshot rather than its stale predecessor. */
+  for(let i=importCandidates.length-1;i>=0;i--){
+    const candidate=importCandidates[i];
     if(candidate.status&&candidate.status!=='pending')continue;
     const month=candidate.months&&candidate.months[key];
     if(!month||candidate.decisions&&candidate.decisions[key])continue;
@@ -998,6 +1001,10 @@ if(!hivTimer)hivTimer=setInterval(()=>{if(rootEl&&rootEl.isConnected&&tab==='hiv
 
 function candidatePreviewBanner(entry){
   const candidate=entry.candidate||{},month=entry.month||{},meta=month.meta||{},quality=candidate.quality||{},privacy=candidate.privacy||{};
+  const bloodGroupCount=Object.keys(month.blood||{}).length;
+  const bloodSummary=bloodGroupCount
+    ?bloodGroupCount+' blood group'+(bloodGroupCount===1?'':'s')+' mapped; blank fields remain missing, not zero'
+    :'no blood-group figures in this snapshot; verify Section VIII in the workbook (not assumed zero)';
   const fmt=value=>U.fmtNum(Number(value)||0);
   const monthChecks=[
     meta.sourceStatus==='partial'?'this month is marked partial':null,
@@ -1022,6 +1029,7 @@ function candidatePreviewBanner(entry){
     +'<b>Staged preview · not published</b>'
     +'<p>'+U.esc(monthLabel(entry.key))+' aggregate figures are shown below read-only. They are not part of the official report history; only a trusted Admin can publish after checking the source workbook.</p>'
     +(monthChecks.length?'<p class="xs"><strong>This month:</strong> '+U.esc(monthChecks.join(' · '))+'.</p>':'')
+    +'<p class="xs"><strong>Section VIII · blood supply:</strong> '+U.esc(bloodSummary)+'.</p>'
     +'<p class="xs"><strong>Workbook checks:</strong> '+U.esc(qualityChecks.length?qualityChecks.join(' · '):'automated checks passed; Admin source review is still required')+'.</p>'
     +'<p class="xs"><strong>Privacy screen:</strong> '+U.esc(privacyChecks.join(' · '))+'.</p>'
     +'<div class="actions"><a class="btn xs" target="_blank" rel="noopener noreferrer" href="https://drive.google.com/file/d/1KHAK1Wsd-xAuIgP3mNcd9100qaf0h15u/view">Open original workbook</a>'
@@ -2622,7 +2630,9 @@ function reportImportFiguresHTML(month){
 }
 function reportImportModal(){
   const cards=[];
-  importCandidates.forEach(candidate=>{
+  /* A corrected candidate is staged as a new immutable snapshot. Show the newest
+     source first so the current review is the clearest one in a same-month queue. */
+  importCandidates.slice().reverse().forEach(candidate=>{
     const pending=Object.keys(candidate.months||{}).filter(key=>!candidate.decisions||!candidate.decisions[key]).sort();
     if(!pending.length)return;
     pending.forEach(key=>{

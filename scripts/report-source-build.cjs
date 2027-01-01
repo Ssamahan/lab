@@ -66,7 +66,7 @@ function safeCount(value){
 function cleanMetricMap(value,{blood=false}={}){
   const out={};
   for(const [id,row] of Object.entries(safeObject(value))){
-    if(forbidden.has(id)||!SAFE_ID.test(id)||(blood&&!BLOOD_GROUPS.has(id)))continue;
+    if(forbidden.has(id)||(blood?!BLOOD_GROUPS.has(id):!SAFE_ID.test(id)))continue;
     const clean={};
     for(const [field,v] of Object.entries(safeObject(row))){
       if(forbidden.has(field)||!SAFE_FIELD.test(field))continue;

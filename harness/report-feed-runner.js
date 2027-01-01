@@ -1,6 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {validSnapshot}=require('../scripts/report-source-merge.cjs');
+const {cleanPayload}=require('../scripts/report-source-build.cjs');
 const {candidateFromSnapshot,run}=require('../scripts/report-feed-runner.cjs');
 const {makeFeedTransport,ENDPOINT}=require('../scripts/report-feed-transport.cjs');
 
@@ -29,6 +30,13 @@ const reply=(body,status=200)=>new Response(JSON.stringify(body),{status,headers
 (async()=>{
  const {validateFeedCandidate,feedCandidateHash,feedMonthHash}=await import('../supabase/functions/lab-auth/report-feed.mjs');
  const source=snapshot({ambiguous:2});
+ const normalized=cleanPayload('2026-12',{values:{x64:{total:42}},blood:{
+  'A+':{open:10,req:4,recv:3,used:5,expired:1,returned:0},
+  'AB-':{recv:2,used:1},A0:{used:99}
+ }});
+ assert.deepEqual(normalized.blood,{
+  'A+':{open:10,req:4,recv:3,used:5,expired:1,returned:0},'AB-':{recv:2,used:1}
+ },'aggregate sanitization preserves valid blood-group ids with +/- while rejecting invalid groups');
  assert.equal(validSnapshot(source),true,'fixture follows the aggregate-only source contract');
  const candidate=candidateFromSnapshot(source,['2026-11']);
  assert.deepEqual(Object.keys(candidate.months),['2026-12'],'only a month absent from the official feed is staged');

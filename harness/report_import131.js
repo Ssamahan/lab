@@ -5,6 +5,8 @@ const {boot,ok,done}=require('./env');
  const R=w.LS.modules.reports.__read;
  const row=(cells)=>{let a=[];for(const [c,v] of Object.entries(cells))a[+c]=v;return a;};
  const rows=[row({10:'I. Laboratory',22:'4. Urine',35:'6. Blood',46:'VIII. Blood Supply'}),
+  row({46:'A+',47:10,48:4,49:3,50:5,51:1,52:0}),
+  row({46:'AB-',47:2,48:1,49:0,50:1,51:0,52:0}),
   row({10:'1. Blood Smears Plasmodium',15:2,16:86,17:51,18:37}),
   row({10:'1.1 Blood Smears Plasmodium Falciparum',15:2,16:' ',17:0,18:2,24:'4.2 Albumin',27:41,28:78,35:'6.2 HIV final Result',39:0,40:0}),
   row({10:'2. Rapid Diagnostic Tests for Malaria',15:'NA',16:'NA',17:'NA',18:'NA',24:'4.1 Sugar',27:8,28:59,35:'6.6 Creatinine',41:938}),
@@ -24,6 +26,8 @@ const {boot,ok,done}=require('./env');
   row({35:'BT',40:0,41:55,42:55}),
   row({35:'TB Smears & GXP',40:9,41:76,42:85})];
  const m=R.matchSheet(rows);
+ ok(m.blood['A+']&&m.blood['A+'].open===10&&m.blood['A+'].used===5&&m.blood['A+'].returned===0
+   &&m.blood['AB-']&&m.blood['AB-'].recv===0,'Section VIII blood-supply groups retain their distinct report fields');
  ok(m.values.m11 && m.values.m11.pos===2 && !('neg' in m.values.m11) && m.values.m11.a1===2,'preserve blank negative and column positions');
  ok(!m.values.r1,'NA does not borrow figures from a neighbouring block');
  ok(m.values.x66&&m.values.x66.total===938,'quantitative result stays in its own column');
