@@ -1,3 +1,10 @@
+# v6.9.292
+
+- Restrict automatic reserve classification to the exact Laboratory Manager title; add a one-time, fingerprinted correction for the legacy Lab Quality Manager reserve flag without overwriting customized thresholds.
+- Retain the selected weekly roster date in the route and tab session state so saved weeks remain visible after navigation or reload.
+- Keep Biochemistry and Serology as separate assignments from four non-reserve day staff onward, matching the staffing level after Jean Paul is correctly counted as core.
+- Add regression coverage for the Jan 5–6 allocator decision, separate Biochemistry/Serology assignments, local weekly-roster persistence and week restoration; no cloud sync behavior is changed.
+
 # v6.9.291
 
 - Preserve valid blood-group identifiers such as A+ and AB- through aggregate sanitization so Section VIII blood-supply and transfusion figures reach staged monthly reports.

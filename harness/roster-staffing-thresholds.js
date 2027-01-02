@@ -28,10 +28,10 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
    return assignments;
   }
   const four=await allocate(4);
-  assert.equal(four.Biochemistry,four.Serology,'four non-reserve staff remain below the Bio/Ser split threshold');
+  assert.notEqual(four.Biochemistry,four.Serology,'four non-reserve staff split Biochemistry and Serology');
   assert.equal(four.Phlebotomy,four.Hematology,'four non-reserve staff still combine phlebotomy and hematology');
   assert.equal(four.Parasitology,four['TB/Molecular'],'Parasitology and TB/Molecular stay paired');
-  assert.equal(new Set([four.Reception,four.Phlebotomy,four.Biochemistry,four.Parasitology]).size,4,'four people cover the four combined posts');
+  assert.equal(new Set([four.Reception,four.Phlebotomy,four.Biochemistry,four.Serology,four.Parasitology]).size,4,'four core staff cover the split Bio/Ser posts while sharing Phlebotomy/Hematology and Parasitology/TB');
   const five=await allocate(5);
   assert.equal(five.Phlebotomy,five.Hematology,'at five non-Kelvin staff phlebotomy and hematology remain one post');
   assert.equal(five.Parasitology,five['TB/Molecular'],'the fifth post combines Parasitology and TB/Molecular');

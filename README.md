@@ -5,7 +5,7 @@ The laboratory operating console for **Ruli District Hospital, Laboratory Depart
 rosters and leave, EQA and ISO 15189 quality, equipment, PBF evaluation, training revenue.
 Offline-first — it installs as a PWA and works with no network.
 
-**Version 6.9.291** · FY 2026/2027 · no build step for the static application; release builds also prepare Worker assets.
+**Version 6.9.292** · FY 2026/2027 · no build step for the static application; release builds also prepare Worker assets.
 
 ---
 
@@ -152,7 +152,7 @@ generator, courier and receiver on one signature line),
 **Print / PDF prints the sheet you are looking at** — the very node on screen, not a second copy
 built somewhere else. On a phone, where a browser may print the page instead of a hidden frame, the
 console's print stylesheet hides everything except the open sheet, so the button, the browser menu
-and Ctrl+P all give the same page. Module URLs carry the app version (`samples.js?v=6.9.291`), so a
+and Ctrl+P all give the same page. Module URLs carry the app version (`samples.js?v=6.9.292`), so a
 cached module can never survive a deploy and print an old layout.
 
 Duplicates are removable: tick the orders, then **Delete selected** sits beside **Clear** in the
@@ -325,9 +325,10 @@ register records.
 - **A post is held by name.** The laboratory manager, laboratory quality manager (Jean) and
   laboratory safety officer (Dieudonné) go when training is aimed at their post; they never
   wait in the FIFO queue for it.
-- **Posts follow the head-count** (excluding the manager): ≥6 → six posts; 5 → Phlebotomy +
-  Haematology as one post; 4 → Biochemistry + Serology also merge; 3 → Reception joins
-  Parasitology + TB; ≤2 → the manager takes Biochemistry + Serology.
+- **Posts follow core head-count** (reserve staff do not consume core capacity): ≥6 → six
+  posts; 4–5 → Biochemistry and Serology stay separate while Phlebotomy + Haematology
+  combine; below 4 → the short-staff groups combine; at two or fewer total day staff,
+  Reception joins Parasitology + TB and the manager takes Biochemistry + Serology.
 - **Beatrice takes Reception** whenever a Reception post is open; never Biochemistry or
   Serology; Phlebotomy only alone or by manual override.
 - **New staff rotate for thirty days**: W1 phlebotomy ×3 then reception ×2, W2 Haematology /
