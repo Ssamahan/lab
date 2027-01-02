@@ -1,3 +1,8 @@
+# v6.9.293
+
+- Reopen a saved same-staff Biochemistry/Serology pair during Auto-allocate when four or more non-reserve staff require separate posts; keep explicitly overridden pairs and unrelated manual assignments intact.
+- Add regression coverage for a five-person day including Kelvin, the legacy untagged Bio/Ser pair, and explicit override preservation.
+
 # v6.9.292
 
 - Restrict automatic reserve classification to the exact Laboratory Manager title; add a one-time, fingerprinted correction for the legacy Lab Quality Manager reserve flag without overwriting customized thresholds.
