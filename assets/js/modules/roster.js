@@ -43,25 +43,31 @@ function monthKeyOf(){ return mk||U.monthKey(); }
 const ROSTER_ROUTE_STATE_KEY='labSystems.workingPlanRoute.v1';
 const ROSTER_VIEWS=['grid','sheet','week','services','fairness','swaps'];
 function validMonthKey(value){ return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(value||'')); }
-/* The selected plan month used to live only in this module's memory. Keep this
-   non-sensitive view state in both the route and this tab's session storage: the
-   URL survives reloads, while the session copy is a fallback if another screen or
-   an older WebView strips the query before a save-triggered shell refresh. */
+function validWeekStart(value){
+  const iso=String(value||'');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const date=U.parseISO(iso);
+  return !isNaN(date.getTime())&&U.isoLocal(date)===iso&&S.weekStart(iso)===iso;
+}
+/* Keep the selected month, tab and week in non-sensitive route state and this
+   tab's session storage: the URL survives reloads, while the session copy is a
+   fallback if another screen or an older WebView strips the query. */
 function rememberedRouteState(){
   try{
     const saved=JSON.parse(window.sessionStorage.getItem(ROSTER_ROUTE_STATE_KEY)||'null');
     if(saved&&typeof saved==='object') return {
       month:validMonthKey(saved.month)?saved.month:'',
-      tab:ROSTER_VIEWS.includes(saved.tab)?saved.tab:''
+      tab:ROSTER_VIEWS.includes(saved.tab)?saved.tab:'',
+      week:validWeekStart(saved.week)?saved.week:''
     };
   }catch(e){}
-  return {month:'',tab:''};
+  return {month:'',tab:'',week:''};
 }
 function rememberRouteState(){
   if(!rootEl||!window.location) return;
-  const month=monthKeyOf(), tab=ROSTER_VIEWS.includes(view)?view:'grid';
-  try{ window.sessionStorage.setItem(ROSTER_ROUTE_STATE_KEY,JSON.stringify({month,tab})); }catch(e){}
-  const target='#/roster?month='+encodeURIComponent(month)+'&tab='+encodeURIComponent(tab);
+  const month=monthKeyOf(), tab=ROSTER_VIEWS.includes(view)?view:'grid', week=weekStart();
+  try{ window.sessionStorage.setItem(ROSTER_ROUTE_STATE_KEY,JSON.stringify({month,tab,week})); }catch(e){}
+  const target='#/roster?month='+encodeURIComponent(month)+'&tab='+encodeURIComponent(tab)+'&week='+encodeURIComponent(week);
   if(window.location.hash===target) return;
   let updated=false;
   try{
@@ -688,6 +694,7 @@ function weekNavLabel(start){
 }
 function shiftWeek(delta){
   const d=U.parseISO(weekStart()); wk=U.isoLocal(new Date(d.getFullYear(),d.getMonth(),d.getDate()+7*delta));
+  rememberRouteState();
   paint();
 }
 // Keep historical entries intact, but never roster temperature monitoring as a service.
@@ -965,7 +972,7 @@ function postModelModal(){
       +field('pmSplit','Phlebotomy and haematology split at',m.splitManyAt,2,20)
       +field('pmBioSer','Biochemistry + serology merge below',m.mergeBioSerBelow,2,20)
       +'</div>'
-      +'<div class="hint" style="margin-top:12px">Three or fewer day staff (including the manager): Phlebotomy + Haematology + Parasitology and Biochemistry + Serology + TB. Reception can join Parasitology only at two or fewer. The five/six split thresholds count non-reserve staff; reserve staff remain candidates only when their reserve limits allow.</div>'
+      +'<div class="hint" style="margin-top:12px">Three or fewer day staff (including the manager): Phlebotomy + Haematology + Parasitology and Biochemistry + Serology + TB. Reception can join Parasitology only at two or fewer. The four/six split thresholds count non-reserve staff; reserve staff remain candidates only when their reserve limits allow.</div>'
       +'<div class="hint" style="margin-top:8px">A post is one person covering every bench in it. Existing manual assignments remain for review.</div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-pm-save>'+UI.ic('check',15)+'Save model</button>',
     onMount:(el,close)=>{
@@ -973,7 +980,7 @@ function postModelModal(){
         const num=(id,d)=>{ const v=+el.querySelector('#'+id).value; return isFinite(v)&&v>=0?v:d; };
         S.commit(d=>{
           d.settings=d.settings||{};
-          d.settings.rosterModel={splitManyAt:num('pmSplit',6), mergeBioSerBelow:num('pmBioSer',5), mergeReceptionBelow:2};
+          d.settings.rosterModel={splitManyAt:num('pmSplit',6), mergeBioSerBelow:num('pmBioSer',4), mergeReceptionBelow:2};
         },{action:'roster.postmodel',entity:'settings',detail:'Post model updated'});
         close(); paint(); UI.toast('Post model saved · auto-allocate follows it',{type:'ok'});
       };
@@ -991,7 +998,7 @@ function benchRulesCard(){
         +'<div class="lr-sub">'+U.esc(ruleLine(r))+'</div></div>'
         +'<span class="pill '+tone+'">'+UI.ic('pencil',10)+'</span></div>';
     }).join('')
-    +'<div class="hint" style="margin-top:8px">Biochemistry and Serology are the scarcity pair: on a day with fewer staff than benches, one person covers both rather than leaving one empty.</div>'});
+    +'<div class="hint" style="margin-top:8px">Biochemistry and Serology split at four non-reserve day staff; on shorter days, the short-staff groups combine benches.</div>'});
 }
 function benchRulesModal(name){
   if(!LS.auth.guard('edit')) return;
@@ -1445,8 +1452,8 @@ function staffAllocationSwapModal(){
      never  — a hard block; only a recorded manual override may place them
      solo   — allowed only when they are the only person on duty that day
      reserve— on the roster only when the day's plan carries no more than N staff
-   Biochemistry + Serology are the scarcity pair: when a day has fewer people than
-   benches, one person covers both rather than leaving one empty. */
+   Biochemistry and Serology stay separate from four core staff onward; below that,
+   the short-day groups combine benches so fewer people still cover the unit. */
 const SCARCITY_PAIRS=[['Biochemistry','Serology']];
 function rulesOf(name){
   const st=S.staffByName(name)||{};
@@ -1492,7 +1499,7 @@ function altUsedThisMonth(name, bench, monthKey){
 /* Posts combine benches by available day staff. On three or fewer (including
    reserve staff), Phlebotomy + Hematology cover Parasitology and Bio + Serology
    cover TB. Reception can share Parasitology only at two or fewer. Larger-day
-   thresholds count non-reserve staff: five keep Bio and Serology separate, while
+   thresholds count non-reserve staff: four keep Bio and Serology separate, while
    six also split Phlebotomy and Hematology. */
 const POST_BASE=[
   {key:'REC', services:['Reception']},
@@ -1502,7 +1509,7 @@ const POST_BASE=[
   {key:'SER', services:['Serology']},
   {key:'PBT', services:['Parasitology','TB/Molecular']}
 ];
-const POST_DEFAULTS={splitManyAt:6, mergeBioSerBelow:5, mergeReceptionBelow:4};
+const POST_DEFAULTS={splitManyAt:6, mergeBioSerBelow:4, mergeReceptionBelow:4};
 const MAX_CORE_DAY_STAFF_BEFORE_2C_REVIEW=6;
 function postModel(){
   const st=(S.settings&&S.settings())||{};
@@ -2433,7 +2440,7 @@ function wireBody(){
     },{action:'roster.blank',entity:'workingPlans',entityId:mk,detail:'Blank month created for '+U.monthLabel(mk)});
     paint(); UI.toast('Blank month created · click any cell to assign shifts',{type:'ok'});
   });
-  r.querySelectorAll('[data-wknav]').forEach(b=>b.onclick=()=>{ const d=+b.dataset.wknav; if(d===0){ wk=S.weekStart(U.todayISO()); paint(); } else shiftWeek(d); });
+  r.querySelectorAll('[data-wknav]').forEach(b=>b.onclick=()=>{ const d=+b.dataset.wknav; if(d===0){ wk=S.weekStart(U.todayISO()); rememberRouteState(); paint(); } else shiftWeek(d); });
   r.querySelectorAll('[data-wcell]').forEach(td=>{
     const open=()=>{ const [iso,svc]=td.dataset.wcell.split('|'); servicePicker(iso,svc); };
     td.onclick=open;
@@ -2518,6 +2525,8 @@ M.render=function(root,params){
   const saved=rememberedRouteState(), route=params||{};
   view=ROSTER_VIEWS.includes(route.tab)?route.tab:(saved.tab||'grid');
   mk=validMonthKey(route.month)?route.month:(saved.month||U.monthKey());
+  const savedWeek=(!route.tab||route.tab===saved.tab)?saved.week:'';
+  wk=validWeekStart(route.week)?route.week:(validWeekStart(savedWeek)?savedWeek:null);
   rememberRouteState();
   root.innerHTML='<div id="roHead">'+header()+'</div><div id="roBody"></div>';
   paint();

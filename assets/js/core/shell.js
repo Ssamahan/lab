@@ -4,7 +4,7 @@
 (function(){
 'use strict';
 const U=window.LSU; const UI=LS.ui; const S=LS.store; const SH={}; LS.shell=SH;
-const APP_VERSION='6.9.291';
+const APP_VERSION='6.9.292';
 window.LS.modules = window.LS.modules || {};
 
 const ICON={
@@ -844,7 +844,8 @@ function shortcutMeta(){
 }
 SH.releaseNotes=function(){
   const rows=[
-    [APP_VERSION,'Blood transfusion figures restored to staged reports','Keep Section VIII blood-group data through aggregate sanitization; show corrected immutable candidates first, with blood-group coverage, read-only previews and Admin source review before insert-only publication.','current'],
+    [APP_VERSION,'Weekly roster reliability','Apply reserve cover only to the exact Laboratory Manager role, correct the known legacy quality-manager flag, keep Biochemistry and Serology split from four core staff, and remember the selected week across revisits.','current'],
+    ['6.9.291','Blood transfusion figures restored to staged reports','Keep Section VIII blood-group data through aggregate sanitization; show corrected immutable candidates first, with blood-group coverage, read-only previews and Admin source review before insert-only publication.','prev'],
     ['6.9.280','Training audiences & FIFO attendance','Add Lab Manager plus staff as a training audience; keep queue positions until a session is completed, and count completed mixed-group attendance.','prev'],
     ['6.9.270','Clearer weekly roster exports','Keep Swap allocations visible; identify red holiday columns by holiday name and date.','prev'],
     ['6.9.269','Whole-set, multi-day swaps','Exchange every service allocation between two staff on selected weekdays; Auto-allocate rules are unchanged.','prev'],

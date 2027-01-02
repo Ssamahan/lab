@@ -1941,7 +1941,7 @@ function normalize(db){
       bench.altMaxMonth=2;
       bench.avoidBench=['Phlebotomy','TB/Molecular'];
     }
-    const manager=db.staff.find(x=>/manager/i.test(x.role||''));
+    const manager=db.staff.find(x=>/^laboratory manager$/i.test(x.role||''));
     if(manager){ manager.reserveOnly=true; manager.reserveMinDay=2; }
     db.leaves=(db.leaves||[]).filter(l=>['lreq1','lreq2'].indexOf(l.id)<0);
     db.meta.workforceV63=1;
@@ -1958,7 +1958,7 @@ function normalize(db){
       bea.avoidBench=['Phlebotomy','TB/Molecular'];
       bea.rareBench=['Biochemistry'];
     }
-    db.staff.forEach(x=>{ if(/manager/i.test(x.role||'')){ x.reserveOnly=true; x.reserveMinDay=2; } });
+    db.staff.forEach(x=>{ if(/^laboratory manager$/i.test(x.role||'')){ x.reserveOnly=true; x.reserveMinDay=2; } });
     (db.trainings||[]).forEach(t=>{ if(/Rwanda Biomedical/i.test(t.organizer||'')) t.organizer='RBC'; });
     db.meta.workforceV69=1;
   }
@@ -1981,9 +1981,23 @@ function normalize(db){
     (db.staff||[]).forEach(x=>{
       x.neverBench=[].concat(x.neverBench||[]);
       x.soloBench=[].concat(x.soloBench||[]);
-      if(/manager/i.test(x.role||'')){ x.reserveOnly=true; if(x.reserveMinDay==null) x.reserveMinDay=2; }
+      if(/^laboratory manager$/i.test(x.role||'')){ x.reserveOnly=true; if(x.reserveMinDay==null) x.reserveMinDay=2; }
     });
     db.meta.workforceV610=1;
+  }
+  /* v6.9.292 — an older workforce migration matched every role containing
+     “manager”, although the reserve contract above is specifically Kelvin's
+     Laboratory Manager post. Jean Paul (s6) is the Lab Quality Manager, a post
+     holder, not reserve cover. Correct only the legacy fingerprint produced by
+     that migration; a different role or a customized reserve threshold is left
+     untouched. */
+  if(!db.meta.reserveRoleFixV69292){
+    const jean=(db.staff||[]).find(x=>x&&x.id==='s6');
+    if(jean&&/^lab quality manager$/i.test(String(jean.role||''))
+       &&jean.reserveOnly===true&&Number(jean.reserveMinDay)===2){
+      jean.reserveOnly=false;
+    }
+    db.meta.reserveRoleFixV69292=1;
   }
   // EQA/PT rounds are source records, not forecasts. Never invent dispatch dates,
   // testing events or provider notes during normalisation; only an explicit user save
