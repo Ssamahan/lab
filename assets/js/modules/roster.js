@@ -1638,7 +1638,7 @@ function autoAllocate(){
   if(!LS.auth.can('edit')&&!LS.auth.guard('roster_generate')) return;
   const start=weekStart(), dates=S.weekDates(start), mkOf=String(start).slice(0,7);
   const rules=benchPlan();
-  let posts=0, servicesFilled=0, skipped=0, reservePosts=0, cleared=0, split=0, weekendCleared=0, weekendKept=0;
+  let posts=0, servicesFilled=0, skipped=0, reservePosts=0, cleared=0, split=0, reallocatedBioSerPairs=0, weekendCleared=0, weekendKept=0;
   const openNames=[], overLimit=dates.filter(iso=>needsSecondCallReview(iso));
   S.commit(d=>{
     d.unitRosters=d.unitRosters||{}; if(!d.unitRosters[start]) d.unitRosters[start]={weekStart:start,assignments:{}};
@@ -1676,6 +1676,18 @@ function autoAllocate(){
       const prevAuto=w.auto[iso]||{};
       Object.keys(prevAuto).forEach(b=>{ if(!isTemperatureTask(b)&&day[b]===prevAuto[b] && !ovr[b]){ delete day[b]; cleared++; } });
       w.auto[iso]=Object.fromEntries(Object.entries(prevAuto).filter(([b])=>isTemperatureTask(b)));
+      /* A legacy allocator may have left both benches on one saved name without
+         auto markers. When today's staffing model calls them separate posts, reopen
+         that unoverridden pair so Auto-allocate can assign each one independently.
+         Explicit per-service overrides remain untouched. */
+      const bioSerSeparate=groups.some(g=>g.services.length===1&&g.services[0]==='Biochemistry')
+        &&groups.some(g=>g.services.length===1&&g.services[0]==='Serology');
+      if(bioSerSeparate&&day.Biochemistry&&day.Biochemistry===day.Serology
+         &&!ovr.Biochemistry&&!ovr.Serology){
+        delete day.Biochemistry; delete day.Serology;
+        delete w.auto[iso].Biochemistry; delete w.auto[iso].Serology;
+        reallocatedBioSerPairs++;
+      }
       const held=()=>U.uniq(Object.keys(day).filter(b=>!isTemperatureTask(b)).map(b=>day[b]).filter(Boolean));
       const placedOn=bench=>day[bench]||'';
       const gateFor=(name,bench)=>{
@@ -1807,12 +1819,14 @@ function autoAllocate(){
       skipped+=rosterServices().filter(sv=>!placedOn(sv.name)).length;
     });
   },{action:'roster.allocate.auto',entity:'unitRosters',entityId:start,
-     detail:'Auto-allocation by staffing and bench rules, week of '+start});
+     detail:'Auto-allocation by staffing and bench rules, week of '+start
+       +(reallocatedBioSerPairs?'; reopened '+reallocatedBioSerPairs+' saved same-staff Biochemistry/Serology pair'+(reallocatedBioSerPairs===1?'':'s'):'' )});
   paint();
   const bits=[servicesFilled+' benches covered in '+posts+' posts'];
   if(split) bits.push(split+' post'+(split===1?'':'s')+' combining two benches');
   if(reservePosts) bits.push('manager on '+reservePosts+' post'+(reservePosts===1?'':'s'));
   if(cleared) bits.push(cleared+' auto slot'+(cleared===1?'':'s')+' withdrawn by a bench rule');
+  if(reallocatedBioSerPairs) bits.push(reallocatedBioSerPairs+' saved combined Bio/Ser pair'+(reallocatedBioSerPairs===1?'':'s')+' reallocated');
   if(weekendCleared) bits.push(weekendCleared+' weekend cell'+(weekendCleared===1?'':'s')+' cleared — the unit runs as one duty there');
   if(weekendKept) bits.push(weekendKept+' weekend cell'+(weekendKept===1?'':'s')+' kept from a by-hand allocation');
   if(overLimit.length) bits.push('Review 2C before allocating: '+overLimit.map(U.fmtDateShort).join(', '));
