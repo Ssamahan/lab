@@ -972,7 +972,7 @@ function postModelModal(){
       +field('pmSplit','Phlebotomy and haematology split at',m.splitManyAt,2,20)
       +field('pmBioSer','Biochemistry + serology merge below',m.mergeBioSerBelow,2,20)
       +'</div>'
-      +'<div class="hint" style="margin-top:12px">Three or fewer day staff (including the manager): Phlebotomy + Haematology + Parasitology and Biochemistry + Serology + TB. Reception can join Parasitology only at two or fewer. The four/six split thresholds count non-reserve staff; reserve staff remain candidates only when their reserve limits allow.</div>'
+      +'<div class="hint" style="margin-top:12px">Three or fewer day staff (including the manager): Phlebotomy + Haematology + Parasitology and Biochemistry + Serology + TB. Reception can join Parasitology only at two or fewer. The five/six split thresholds count non-reserve staff: Bio/Ser split at five and Phlebotomy/Haematology at six. Reserve staff remain candidates only when their reserve limits allow.</div>'
       +'<div class="hint" style="margin-top:8px">A post is one person covering every bench in it. Existing manual assignments remain for review.</div>',
     foot:'<button class="btn" data-close>Cancel</button><button class="btn primary" data-pm-save>'+UI.ic('check',15)+'Save model</button>',
     onMount:(el,close)=>{
@@ -980,7 +980,7 @@ function postModelModal(){
         const num=(id,d)=>{ const v=+el.querySelector('#'+id).value; return isFinite(v)&&v>=0?v:d; };
         S.commit(d=>{
           d.settings=d.settings||{};
-          d.settings.rosterModel={splitManyAt:num('pmSplit',6), mergeBioSerBelow:num('pmBioSer',4), mergeReceptionBelow:2};
+          d.settings.rosterModel={splitManyAt:num('pmSplit',6), mergeBioSerBelow:num('pmBioSer',5), mergeReceptionBelow:2};
         },{action:'roster.postmodel',entity:'settings',detail:'Post model updated'});
         close(); paint(); UI.toast('Post model saved · auto-allocate follows it',{type:'ok'});
       };
@@ -998,7 +998,7 @@ function benchRulesCard(){
         +'<div class="lr-sub">'+U.esc(ruleLine(r))+'</div></div>'
         +'<span class="pill '+tone+'">'+UI.ic('pencil',10)+'</span></div>';
     }).join('')
-    +'<div class="hint" style="margin-top:8px">Biochemistry and Serology split at four non-reserve day staff; on shorter days, the short-staff groups combine benches.</div>'});
+    +'<div class="hint" style="margin-top:8px">Biochemistry and Serology share one post with four non-reserve day staff and split at five; shorter days use the short-staff groups.</div>'});
 }
 function benchRulesModal(name){
   if(!LS.auth.guard('edit')) return;
@@ -1452,8 +1452,8 @@ function staffAllocationSwapModal(){
      never  — a hard block; only a recorded manual override may place them
      solo   — allowed only when they are the only person on duty that day
      reserve— on the roster only when the day's plan carries no more than N staff
-   Biochemistry and Serology stay separate from four core staff onward; below that,
-   the short-day groups combine benches so fewer people still cover the unit. */
+   Biochemistry and Serology stay together through four core staff and split from
+   five core staff onward; below that, short-day groups combine more benches. */
 const SCARCITY_PAIRS=[['Biochemistry','Serology']];
 function rulesOf(name){
   const st=S.staffByName(name)||{};
@@ -1499,8 +1499,8 @@ function altUsedThisMonth(name, bench, monthKey){
 /* Posts combine benches by available day staff. On three or fewer (including
    reserve staff), Phlebotomy + Hematology cover Parasitology and Bio + Serology
    cover TB. Reception can share Parasitology only at two or fewer. Larger-day
-   thresholds count non-reserve staff: four keep Bio and Serology separate, while
-   six also split Phlebotomy and Hematology. */
+   thresholds count non-reserve staff: five split Bio and Serology, while six also
+   split Phlebotomy and Hematology. */
 const POST_BASE=[
   {key:'REC', services:['Reception']},
   {key:'PHL', services:['Phlebotomy']},
@@ -1509,7 +1509,7 @@ const POST_BASE=[
   {key:'SER', services:['Serology']},
   {key:'PBT', services:['Parasitology','TB/Molecular']}
 ];
-const POST_DEFAULTS={splitManyAt:6, mergeBioSerBelow:4, mergeReceptionBelow:4};
+const POST_DEFAULTS={splitManyAt:6, mergeBioSerBelow:5, mergeReceptionBelow:4};
 const MAX_CORE_DAY_STAFF_BEFORE_2C_REVIEW=6;
 function postModel(){
   const st=(S.settings&&S.settings())||{};

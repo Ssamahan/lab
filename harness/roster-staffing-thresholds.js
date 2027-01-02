@@ -41,10 +41,11 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
    return {assignments:week.assignments[start],auto:week.auto[start],overrides:week.overrides[start]||{}};
   }
   const four=await allocate(4);
-  assert.notEqual(four.Biochemistry,four.Serology,'four non-reserve staff split Biochemistry and Serology');
-  assert.equal(four.Phlebotomy,four.Hematology,'four non-reserve staff still combine phlebotomy and hematology');
+  assert.equal(four.Biochemistry,four.Serology,'four non-reserve staff assign Biochemistry and Serology to the same person');
+  assert.equal(four.Phlebotomy,four.Hematology,'four non-reserve staff also combine phlebotomy and hematology');
   assert.equal(four.Parasitology,four['TB/Molecular'],'Parasitology and TB/Molecular stay paired');
-  assert.equal(new Set([four.Reception,four.Phlebotomy,four.Biochemistry,four.Serology,four.Parasitology]).size,4,'four core staff cover the split Bio/Ser posts while sharing Phlebotomy/Hematology and Parasitology/TB');
+  assert.equal(new Set([four.Reception,four.Phlebotomy,four.Biochemistry,four.Parasitology]).size,4,'four core staff cover four posts: Reception, combined Phlebotomy/Hematology, combined Bio/Ser, and combined Parasitology/TB');
+  assert(doc.body.textContent.includes('Short · 4 non-reserve staff'),'four core staff are shown as short with Bio/Ser combined');
   const five=await allocate(5);
   assert.equal(five.Phlebotomy,five.Hematology,'at five non-Kelvin staff phlebotomy and hematology remain one post');
   assert.equal(five.Parasitology,five['TB/Molecular'],'the fifth post combines Parasitology and TB/Molecular');
@@ -57,16 +58,19 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
   assert.notEqual(six.Biochemistry,six.Serology,'Biochemistry and Serology remain separate at six');
   assert.equal(new Set([six.Reception,six.Phlebotomy,six.Hematology,six.Biochemistry,six.Serology,six.Parasitology]).size,6,'six non-Kelvin staff cover six distinct posts');
   assert(doc.body.textContent.includes('Many · 6 non-reserve staff'),'the posting summary reports six non-reserve staff');
-  const reopened=await allocateSavedPair(4,false);
+  const retainedPair=await allocateSavedPair(4,false);
+  assert.equal(retainedPair.assignments.Biochemistry,retainedPair.assignments.Serology,
+   'at four core staff, Auto-allocate keeps Bio/Ser as one combined post');
+  const reopened=await allocateSavedPair(5,false);
   assert.notEqual(reopened.assignments.Biochemistry,reopened.assignments.Serology,
-   'at four core staff, Auto-allocate reopens a saved same-person Bio/Ser pair that has no explicit override');
+   'at five core staff, Auto-allocate reopens a saved same-person Bio/Ser pair without an explicit override');
   assert(reopened.auto.Biochemistry&&reopened.auto.Serology,
    'both reallocated Bio/Ser services are recorded as automatic assignments');
   assert.equal(reopened.assignments.Reception,crew[1].name,'an unrelated saved manual assignment is preserved');
-  const protectedPair=await allocateSavedPair(4,true);
+  const protectedPair=await allocateSavedPair(5,true);
   assert.equal(protectedPair.assignments.Biochemistry,protectedPair.assignments.Serology,
-   'a recorded per-service override protects an intentional saved Bio/Ser pair');
+   'a recorded per-service override protects an intentional saved Bio/Ser pair even at five core staff');
   assert.equal(protectedPair.overrides.Biochemistry.kind,'admin-manual','the explicit override remains recorded');
-  console.log('roster-staffing-thresholds: four/five/six core thresholds, legacy saved-pair reallocation, override preservation and Kelvin reserve limits passed');
+  console.log('roster-staffing-thresholds: five-person combined and six-person split Bio/Ser, core/staffing thresholds, saved-pair reallocation, override preservation and Kelvin reserve limits passed');
  }finally{await wait(80);dom.window.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -1,3 +1,9 @@
+# v6.9.294
+
+- Keep Biochemistry and Serology together with four non-reserve day staff (five total including Kelvin) and split them from five core staff (six total including Kelvin); Phlebotomy/Haematology still split at six core staff.
+- Reallocate Tuesday/Wednesday legacy assignments to one Bio/Ser holder at the five-total staffing level, preserving the current post model and recorded overrides.
+- Update staffing-threshold and Jan 5–6 regressions to cover the five-total combined and six-total split behavior.
+
 # v6.9.293
 
 - Reopen a saved same-staff Biochemistry/Serology pair during Auto-allocate when four or more non-reserve staff require separate posts; keep explicitly overridden pairs and unrelated manual assignments intact.
