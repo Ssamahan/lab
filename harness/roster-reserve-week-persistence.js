@@ -53,7 +53,7 @@ Object.assign(kelvinRow,{reserveOnly:true,reserveMinDay:2});
   for(const iso of ['2027-01-05','2027-01-06']){
    const assignments=(generated.assignments||{})[iso]||{};
    assert(Object.values(assignments).includes(jean.name),iso+' now allocates Jean instead of blocking him as reserve');
-   assert.notEqual(assignments.Biochemistry,assignments.Serology,iso+' keeps Biochemistry and Serology on separate assignments');
+   assert.equal(assignments.Biochemistry,assignments.Serology,iso+' gives the combined Bio/Ser post to one person with four core staff');
   }
   const stored=JSON.parse(w.localStorage.getItem(S.STORAGE_KEY)||'{}');
   assert(stored.unitRosters&&stored.unitRosters[start],
